@@ -431,6 +431,7 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
             shadow_generation: 0,
         };
         let cuda_graphs = decoder.thor_dynamic_fp8_decode()
+            || decoder.thor_bf16_decode_graphs()
             || std::env::var("APXINF_QWEN35_CUDA_GRAPHS").as_deref() == Ok("1");
         let eager_verify_sessions = !cuda_graphs
             && std::env::var("APXINF_QWEN35_VERIFY_EXECUTION_SESSIONS").as_deref() == Ok("1");
