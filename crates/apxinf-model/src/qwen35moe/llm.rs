@@ -439,7 +439,10 @@ impl Qwen35Moe {
         }
         let thor_dynamic_fp8_decode =
             execution.uses_thor_dynamic_fp8_decode(ctx.device_id(), kv_capacity);
-        let decoder = Qwen35Decoder::with_execution(&config, thor_dynamic_fp8_decode)?;
+        let thor_bf16_decode_graphs =
+            execution.uses_thor_bf16_decode_graphs(ctx.device_id(), ctx.caps().sm, kv_capacity);
+        let decoder = Qwen35Decoder::with_execution(&config, thor_dynamic_fp8_decode)?
+            .with_bf16_decode_graphs(thor_bf16_decode_graphs);
         let attention =
             Qwen35Fp8AttentionBackend::with_kv_cache(&config, execution.kv_cache, kv_cache_scales)?;
         let target = Qwen35Session::new(&ctx, &decoder, &weights, attention, kv_capacity)?;
@@ -1137,7 +1140,9 @@ impl Qwen35Moe {
         profile.record_first_token();
         profile.run_unprofiled(|| on_token(first));
 
-        let mut adaptive = AdaptiveMtpController::new(self.decoder.thor_dynamic_fp8_decode());
+        let mut adaptive = AdaptiveMtpController::new(
+            self.decoder.thor_dynamic_fp8_decode() || self.decoder.thor_bf16_decode_graphs(),
+        );
         let mut scalar_fallback = false;
         while tokens.len() < policy.max_new_tokens && !self.runtime.is_finished() {
             if policy

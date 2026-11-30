@@ -107,7 +107,7 @@ pub struct Qwen35ExecutionOptions {
 impl Qwen35ExecutionOptions {
     /// The fixed Thor profile requires the validated Edge NVFP4 kernels and
     /// enough room for the largest captured verifier shape.
-    pub fn uses_thor_dynamic_fp8_decode(self, device: usize, capacity: usize) -> bool {
+    fn supports_thor_decode_graphs(self, device: usize, capacity: usize) -> bool {
         #[cfg(not(any(feature = "cuda", feature = "qwen35-cuda")))]
         {
             let _ = (device, capacity);
@@ -119,8 +119,20 @@ impl Qwen35ExecutionOptions {
                 && device == 0
                 && capacity >= super::mtp_schedule::QWEN35_MTP_VERIFY_ROWS
                 && self.moe_activation == Qwen35MoeActivation::Nvfp4
-                && self.kv_cache == Qwen35KvCacheDType::Fp8Dynamic
         }
+    }
+
+    pub fn uses_thor_dynamic_fp8_decode(self, device: usize, capacity: usize) -> bool {
+        self.kv_cache == Qwen35KvCacheDType::Fp8Dynamic
+            && self.supports_thor_decode_graphs(device, capacity)
+    }
+
+    /// BF16 target KV uses the same proven Thor capture boundary as the
+    /// explicit Graph path, without selecting the dynamic-FP8-only kernels.
+    pub fn uses_thor_bf16_decode_graphs(self, device: usize, sm: u32, capacity: usize) -> bool {
+        self.kv_cache == Qwen35KvCacheDType::Bf16
+            && matches!(sm, 101 | 110)
+            && self.supports_thor_decode_graphs(device, capacity)
     }
 }
 

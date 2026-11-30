@@ -425,6 +425,7 @@ pub struct Qwen35Decoder {
     architecture: Qwen35MoeArchitecture,
     rms_norm_eps: f32,
     thor_dynamic_fp8_decode: bool,
+    thor_bf16_decode_graphs: bool,
 }
 
 impl Qwen35Decoder {
@@ -440,7 +441,17 @@ impl Qwen35Decoder {
             architecture: Qwen35MoeArchitecture::from_config(config)?,
             rms_norm_eps: config.text_config.rms_norm_eps,
             thor_dynamic_fp8_decode,
+            thor_bf16_decode_graphs: false,
         })
+    }
+
+    pub(super) fn with_bf16_decode_graphs(mut self, enabled: bool) -> Self {
+        self.thor_bf16_decode_graphs = enabled;
+        self
+    }
+
+    pub(super) fn thor_bf16_decode_graphs(&self) -> bool {
+        self.thor_bf16_decode_graphs
     }
 
     pub(super) fn thor_dynamic_fp8_decode(&self) -> bool {
