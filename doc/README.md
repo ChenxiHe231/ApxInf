@@ -69,3 +69,6 @@ ignored `devlocal/<feat-name>/` according to [AGENTS.md](../AGENTS.md).
 - [GR00T N1.7](gr00t-n1.7.md)
 - [Python API and policies](../python/apxinf/README.md)
 - [Native binding](../crates/apxinf-py/README.md)
+
+[OpenAI Chat Completions compatibility](openai-compatibility.md) documents the
+public response format and repeatable OpenAI / Agents SDK protocol tests.

@@ -1,4 +1,4 @@
-//! Strict request validation and Qwen3 XML tool-call parsing.
+//! Request validation and conversion of model-native tool calls to OpenAI calls.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -138,7 +138,9 @@ fn require_tools(names: &BTreeSet<&str>, choice: &str) -> Result<(), ApiError> {
     }
 }
 
-/// Parse the XML-like protocol emitted by Qwen3 provider templates.
+/// Parse Qwen XML parameters and Qwen JSON tool-call bodies.
+///
+/// These are model-internal formats; callers serialize only OpenAI `tool_calls`.
 ///
 /// Natural-language content may precede the first call. Nothing except
 /// whitespace may follow the final call, which prevents accidental execution of
@@ -170,6 +172,11 @@ pub fn parse_qwen3_xml(
     }
 
     let first = first.expect("checked above");
+    if contains_tool_marker(&text[..first]) {
+        return Err(protocol_error(
+            "malformed marker before the first tool call",
+        ));
+    }
     let prefix = nonempty(&text[..first]);
     let mut cursor = Cursor::new(&text[first..]);
     let mut calls = Vec::new();
@@ -177,8 +184,30 @@ pub fn parse_qwen3_xml(
         cursor.skip_ws();
         cursor.expect("<tool_call>")?;
         cursor.skip_ws();
-        cursor.expect("<function=")?;
-        let name = cursor.take_until(">")?.trim().to_owned();
+        let (name, arguments) = if cursor.remaining().starts_with('{') {
+            // Consume a JSON value rather than searching for </tool_call>:
+            // that text is also legal inside a JSON string argument.
+            let mut values =
+                serde_json::Deserializer::from_str(cursor.remaining()).into_iter::<Value>();
+            let value = values
+                .next()
+                .ok_or_else(|| protocol_error("missing JSON tool call"))?
+                .map_err(|error| protocol_error(format!("invalid JSON tool call: {error}")))?;
+            cursor.offset += values.byte_offset();
+            let name = value
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| protocol_error("JSON tool call requires a function name"))?
+                .to_owned();
+            let arguments = value
+                .get("arguments")
+                .and_then(Value::as_object)
+                .ok_or_else(|| protocol_error("JSON tool-call arguments must be an object"))?
+                .clone();
+            (name, arguments)
+        } else {
+            parse_xml_function(&mut cursor, registry)?
+        };
         if !valid_identifier(&name) {
             return Err(protocol_error("invalid function name in tool call"));
         }
@@ -191,7 +220,9 @@ pub fn parse_qwen3_xml(
             Some(definition) => Some(definition),
             None if lenient => None,
             None => {
-                return Err(protocol_error(format!("model called unknown function '{name}'")))
+                return Err(protocol_error(format!(
+                    "model called unknown function '{name}'"
+                )))
             }
         };
         if let ToolChoice::Function(required) = choice {
@@ -202,33 +233,6 @@ pub fn parse_qwen3_xml(
             }
         }
 
-        let mut arguments = Map::new();
-        loop {
-            cursor.skip_ws();
-            if cursor.remaining().starts_with("</function>") {
-                break;
-            }
-            cursor.expect("<parameter=")?;
-            let parameter = cursor.take_until(">")?.trim().to_owned();
-            if !valid_identifier(&parameter) {
-                return Err(protocol_error("invalid parameter name in tool call"));
-            }
-            let raw = cursor.take_until("</parameter>")?.trim();
-            let declared = definition.and_then(|d| parameter_type(&d.parameters, &parameter));
-            let value = if lenient && declared == Some("string") {
-                // Qwen XML carries every value as text; keep it a string when the
-                // schema says so (e.g. radius=5000 for a string-typed parameter).
-                Value::String(raw.to_owned())
-            } else {
-                serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_owned()))
-            };
-            if arguments.insert(parameter.clone(), value).is_some() {
-                return Err(protocol_error(format!(
-                    "duplicate parameter '{parameter}' in call to '{name}'"
-                )));
-            }
-        }
-        cursor.expect("</function>")?;
         cursor.skip_ws();
         cursor.expect("</tool_call>")?;
         if let Some(definition) = definition {
@@ -267,12 +271,64 @@ pub fn parse_qwen3_xml(
     })
 }
 
+fn parse_xml_function(
+    cursor: &mut Cursor<'_>,
+    registry: &ToolRegistry,
+) -> Result<(String, Map<String, Value>), ApiError> {
+    cursor.expect("<function=")?;
+    let name = cursor.take_until(">")?.trim().to_owned();
+    let definition = registry.get(&name);
+    let mut arguments = Map::new();
+    loop {
+        cursor.skip_ws();
+        if cursor.remaining().starts_with("</function>") {
+            break;
+        }
+        cursor.expect("<parameter=")?;
+        let parameter = cursor.take_until(">")?.trim().to_owned();
+        if !valid_identifier(&parameter) {
+            return Err(protocol_error("invalid parameter name in tool call"));
+        }
+        let raw = cursor.take_until("</parameter>")?.trim();
+        let declared = definition.and_then(|d| parameter_type(&d.parameters, &parameter));
+        // XML parameter values are text. A schema-declared string such as an
+        // ID, "true", or "null" must never be coerced into a JSON scalar.
+        let value = if declared == Some("string") {
+            Value::String(raw.to_owned())
+        } else {
+            serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_owned()))
+        };
+        if arguments.insert(parameter.clone(), value).is_some() {
+            return Err(protocol_error(format!(
+                "duplicate parameter '{parameter}' in call to '{name}'"
+            )));
+        }
+    }
+    cursor.expect("</function>")?;
+    Ok((name, arguments))
+}
+
+// The streaming adapter must withhold every protocol marker, including a
+// malformed marker, until it can convert the call or return a JSON error.
+pub(crate) const TOOL_MARKERS: &[&str] = &[
+    "<tool_call",
+    "</tool_call",
+    "<function=",
+    "</function>",
+    "<parameter=",
+    "</parameter>",
+];
+
 fn tool_call_lenient() -> bool {
     std::env::var("APXINF_TOOL_CALL_LENIENT").is_ok_and(|v| v == "1")
 }
 
 fn parameter_type<'s>(schema: &'s Value, parameter: &str) -> Option<&'s str> {
-    schema.get("properties")?.get(parameter)?.get("type")?.as_str()
+    schema
+        .get("properties")?
+        .get(parameter)?
+        .get("type")?
+        .as_str()
 }
 
 fn protocol_error(message: impl Into<String>) -> ApiError {
@@ -280,16 +336,7 @@ fn protocol_error(message: impl Into<String>) -> ApiError {
 }
 
 fn contains_tool_marker(text: &str) -> bool {
-    [
-        "<tool_call",
-        "</tool_call",
-        "<function=",
-        "</function>",
-        "<parameter=",
-        "</parameter>",
-    ]
-    .iter()
-    .any(|marker| text.contains(marker))
+    TOOL_MARKERS.iter().any(|marker| text.contains(marker))
 }
 
 fn nonempty(text: &str) -> Option<String> {
@@ -547,6 +594,63 @@ mod tests {
             serde_json::from_str::<Value>(&parsed.tool_calls[0].function.arguments).unwrap(),
             serde_json::json!({"city":"上海","days":2})
         );
+    }
+
+    #[test]
+    fn preserves_xml_string_scalars_without_lenient_mode() {
+        for raw in [
+            "5000",
+            "true",
+            "false",
+            "null",
+            "1.25",
+            "[1,2]",
+            "{\"x\":1}",
+            "\"quoted\"",
+        ] {
+            let output = format!("<tool_call><function=weather.get><parameter=city>{raw}</parameter></function></tool_call>");
+            let parsed = parse_qwen3_xml(&output, &registry(), &ToolChoice::Auto).unwrap();
+            let arguments: Value =
+                serde_json::from_str(&parsed.tool_calls[0].function.arguments).unwrap();
+            assert_eq!(arguments["city"], raw);
+        }
+    }
+
+    #[test]
+    fn converts_qwen_json_and_mixed_calls_to_openai_arguments() {
+        let output = r#"checking
+<tool_call>{"name":"weather.get","arguments":{"city":"上海 </tool_call>","days":2}}</tool_call>
+<tool_call><function=weather.get><parameter=city>5000</parameter></function></tool_call>"#;
+        let parsed = parse_qwen3_xml(output, &registry(), &ToolChoice::Required).unwrap();
+        assert_eq!(parsed.content.as_deref(), Some("checking"));
+        assert_eq!(parsed.tool_calls.len(), 2);
+        let args: Value = serde_json::from_str(&parsed.tool_calls[0].function.arguments).unwrap();
+        assert_eq!(
+            args,
+            serde_json::json!({"city":"上海 </tool_call>","days":2})
+        );
+    }
+
+    #[test]
+    fn json_calls_keep_strict_schema_and_tool_choice_checks() {
+        for body in [
+            r#"{"name":"weather.get","arguments":{"city":5000}}"#,
+            r#"{"name":"weather.get","arguments":{}}"#,
+            r#"{"name":"unknown","arguments":{"city":"上海"}}"#,
+            r#"{"name":"weather.get","arguments":[]}"#,
+            r#"{"name":"weather.get","arguments":{"city":"上海","days":"2"}}"#,
+            r#"{"name":"weather.get","arguments":{"city":"上海","extra":true}}"#,
+        ] {
+            let output = format!("<tool_call>{body}</tool_call>");
+            assert!(
+                parse_qwen3_xml(&output, &registry(), &ToolChoice::Auto).is_err(),
+                "accepted {output}"
+            );
+        }
+        let output = r#"<tool_call>{"name":"weather.get","arguments":{"city":"上海"}}</tool_call>"#;
+        for choice in [ToolChoice::None, ToolChoice::Function("other".into())] {
+            assert!(parse_qwen3_xml(output, &registry(), &choice).is_err());
+        }
     }
 
     #[test]

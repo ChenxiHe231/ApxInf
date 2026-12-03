@@ -775,3 +775,209 @@ async fn accepts_base64_sized_image_bodies_and_keeps_a_bounded_limit() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+struct ProtocolFixtureEngine {
+    text: String,
+}
+
+impl ChatEngine for ProtocolFixtureEngine {
+    fn complete(&mut self, _: EngineRequest) -> Result<EngineOutput, ApiError> {
+        Ok(EngineOutput {
+            text: self.text.clone(),
+            prompt_tokens: 9,
+            reused_prompt_tokens: 0,
+            completion_tokens: 10,
+            hit_length: false,
+            ttft_ms: None,
+            tpot_ms: None,
+            generation_tps: None,
+            total_latency_ms: None,
+        })
+    }
+
+    fn complete_stream(
+        &mut self,
+        request: EngineRequest,
+        on_text: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<EngineOutput, ApiError> {
+        let output = self.complete(request)?;
+        // Exercise every tag boundary and UTF-8 character boundary.
+        for character in output.text.chars() {
+            if !on_text(&character.to_string()) {
+                break;
+            }
+        }
+        Ok(output)
+    }
+}
+
+async fn protocol_fixture(text: &str) -> axum::Router {
+    let text = text.to_owned();
+    let worker = WorkerClient::spawn(2, move || {
+        Ok(Box::new(ProtocolFixtureEngine { text }) as Box<dyn ChatEngine>)
+    });
+    wait_until_ready(&worker).await;
+    router(
+        ApiConfig {
+            served_model_name: "fixture".into(),
+            max_output_tokens: 128,
+        },
+        worker,
+    )
+}
+
+fn protocol_request(stream: bool) -> Value {
+    serde_json::json!({
+        "messages":[{"role":"user","content":"Find ID 5000"}],
+        "tools":[{"type":"function","function":{
+            "name":"lookup", "parameters":{
+                "type":"object", "properties":{"id":{"type":"string"}},
+                "required":["id"], "additionalProperties":false
+            }
+        }}],
+        "stream":stream
+    })
+}
+
+#[tokio::test]
+async fn normalizes_both_native_formats_in_json_and_character_split_sse() {
+    for text in [
+        "<tool_call><function=lookup><parameter=id>5000</parameter></function></tool_call>",
+        r#"<tool_call>{"name":"lookup","arguments":{"id":"5000"}}</tool_call>"#,
+    ] {
+        let app = protocol_fixture(text).await;
+        let (status, response) = json_response(app.clone(), protocol_request(false)).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert_eq!(response["object"], "chat.completion");
+        let choice = &response["choices"][0];
+        assert_eq!(choice["finish_reason"], "tool_calls");
+        assert!(choice["message"]["content"].is_null());
+        let call = &choice["message"]["tool_calls"][0];
+        assert!(call["id"].as_str().unwrap().starts_with("call-"));
+        assert_eq!(call["type"], "function");
+        assert_eq!(call["function"]["name"], "lookup");
+        assert_eq!(
+            serde_json::from_str::<Value>(call["function"]["arguments"].as_str().unwrap()).unwrap(),
+            serde_json::json!({"id":"5000"})
+        );
+
+        let (status, chunks, done) = sse_response(app, protocol_request(true)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(done);
+        assert!(
+            chunks.iter().all(|chunk| chunk.get("error").is_none()),
+            "{chunks:?}"
+        );
+        let content: String = chunks
+            .iter()
+            .filter_map(|c| c["choices"][0]["delta"]["content"].as_str())
+            .collect();
+        assert!(content.is_empty(), "native protocol leaked: {content}");
+        let calls: Vec<_> = chunks
+            .iter()
+            .filter_map(|c| c["choices"][0]["delta"]["tool_calls"].as_array())
+            .flatten()
+            .collect();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["index"], 0);
+        assert_eq!(calls[0]["function"], call["function"]);
+        assert!(chunks
+            .iter()
+            .any(|c| c["choices"][0]["finish_reason"] == "tool_calls"));
+    }
+}
+
+#[tokio::test]
+async fn json_argument_containing_a_closing_tag_does_not_abort_the_stream() {
+    let app = protocol_fixture(r#"<tool_call>{"name":"lookup","arguments":{"id":"literal </tool_call> value"}}</tool_call>"#).await;
+    let (_, chunks, done) = sse_response(app, protocol_request(true)).await;
+    assert!(done);
+    assert!(
+        chunks.iter().all(|chunk| chunk.get("error").is_none()),
+        "{chunks:?}"
+    );
+    assert!(chunks
+        .iter()
+        .any(|c| c["choices"][0]["finish_reason"] == "tool_calls"));
+}
+
+#[tokio::test]
+async fn malformed_native_markers_return_json_errors_without_leaking_xml() {
+    for text in [
+        "<function=lookup>",
+        "<tool_call typo>",
+        "</tool_call>",
+        "<parameter=id>5000</parameter>",
+    ] {
+        let app = protocol_fixture(text).await;
+        let (status, response) = json_response(app.clone(), protocol_request(false)).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(response["error"]["type"], "server_error");
+        let (_, chunks, done) = sse_response(app, protocol_request(true)).await;
+        assert!(done);
+        assert!(chunks.iter().any(|chunk| chunk.get("error").is_some()));
+        assert!(
+            chunks.iter().all(|c| c["choices"][0]["delta"]["content"]
+                .as_str()
+                .unwrap_or("")
+                .is_empty()),
+            "{chunks:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn parallel_mixed_native_calls_have_distinct_openai_ids_and_indexes() {
+    let app = protocol_fixture(concat!(
+        "<tool_call><function=lookup><parameter=id>5000</parameter></function></tool_call>\n",
+        "<tool_call>{\"name\":\"lookup\",\"arguments\":{\"id\":\"5001\"}}</tool_call>"
+    ))
+    .await;
+    let (_, chunks, done) = sse_response(app.clone(), protocol_request(true)).await;
+    assert!(done);
+    assert!(
+        chunks.iter().all(|chunk| chunk.get("error").is_none()),
+        "{chunks:?}"
+    );
+    let calls: Vec<_> = chunks
+        .iter()
+        .filter_map(|c| c["choices"][0]["delta"]["tool_calls"].as_array())
+        .flatten()
+        .collect();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["index"], 0);
+    assert_eq!(calls[1]["index"], 1);
+    assert_ne!(calls[0]["id"], calls[1]["id"]);
+    for (call, id) in calls.iter().zip(["5000", "5001"]) {
+        let arguments: Value =
+            serde_json::from_str(call["function"]["arguments"].as_str().unwrap()).unwrap();
+        assert_eq!(arguments["id"], id);
+    }
+    let mut request = protocol_request(false);
+    request["parallel_tool_calls"] = false.into();
+    let (status, _) = json_response(app.clone(), request.clone()).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    request["stream"] = true.into();
+    let (_, chunks, done) = sse_response(app, request).await;
+    assert!(done);
+    assert!(chunks.iter().any(|chunk| chunk.get("error").is_some()));
+}
+
+#[tokio::test]
+async fn natural_language_prefix_survives_a_character_split_tool_marker() {
+    let app = protocol_fixture("Checking.\n<tool_call><function=lookup><parameter=id>5000</parameter></function></tool_call>").await;
+    let (_, chunks, done) = sse_response(app, protocol_request(true)).await;
+    assert!(done);
+    assert!(
+        chunks.iter().all(|chunk| chunk.get("error").is_none()),
+        "{chunks:?}"
+    );
+    let content: String = chunks
+        .iter()
+        .filter_map(|c| c["choices"][0]["delta"]["content"].as_str())
+        .collect();
+    assert_eq!(content, "Checking.");
+    assert!(chunks
+        .iter()
+        .any(|c| c["choices"][0]["finish_reason"] == "tool_calls"));
+}

@@ -894,6 +894,14 @@ impl ProtocolStreamState {
             if let Some(marker) = self.raw.find(MARKER) {
                 self.mode = ProtocolStreamMode::Tool;
                 let content = self.raw[..marker].trim().to_owned();
+                if crate::tool_calling::TOOL_MARKERS
+                    .iter()
+                    .any(|marker| content.contains(marker))
+                {
+                    return Err(ApiError::internal(
+                        "tool protocol error: malformed marker before the first tool call",
+                    ));
+                }
                 if let Some(content) = self.content_update(&content)? {
                     updates.push(StreamUpdate::Content(content));
                 }
@@ -904,12 +912,23 @@ impl ProtocolStreamState {
             } else {
                 self.mode = ProtocolStreamMode::Text;
                 let content = self.raw.trim_start();
-                let marker_prefix = (1..MARKER.len())
-                    .rev()
-                    .find(|length| content.ends_with(&MARKER[..*length]))
+                let markers = crate::tool_calling::TOOL_MARKERS;
+                let marker_prefix = markers
+                    .iter()
+                    .copied()
+                    .chain(std::iter::once(MARKER))
+                    .flat_map(|marker| (1..marker.len()).map(move |length| &marker[..length]))
+                    .filter(|prefix| content.ends_with(prefix))
+                    .map(str::len)
+                    .max()
                     .unwrap_or(0);
                 let stable_end = content.len() - marker_prefix;
                 let stable = content[..stable_end].trim_end().to_owned();
+                if markers.iter().any(|marker| stable.contains(marker)) {
+                    return Err(ApiError::internal(
+                        "tool protocol error: malformed Qwen tool-call marker",
+                    ));
+                }
                 if let Some(content) = self.content_update(&stable)? {
                     updates.push(StreamUpdate::Content(content));
                 }
@@ -921,7 +940,12 @@ impl ProtocolStreamState {
             return Ok(updates);
         };
         let end = end + "</tool_call>".len();
-        let mut parsed = parse_qwen3_xml(&self.raw[..end], registry, tool_choice)?;
+        let Ok(mut parsed) = parse_qwen3_xml(&self.raw[..end], registry, tool_choice) else {
+            // A closing-tag substring can occur inside a JSON string or an
+            // unfinished parameter. Final validation reports malformed calls;
+            // an incomplete candidate must not abort a valid stream early.
+            return Ok(updates);
+        };
         if !parallel_tool_calls && parsed.tool_calls.len() > 1 {
             return Err(ApiError::internal(
                 "model emitted multiple calls while parallel_tool_calls was false",
