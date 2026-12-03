@@ -5,6 +5,10 @@ Thor（SM110a）、CUDA Graph/full GDN。调查基于 Final
 `b08c3faf01bb1933f727e22ef3044ea00e3c4b3d`。FP8 KV 与投影 GEMM
 的精度是两回事；本模型同时执行 FP8、BF16、NVFP4 GEMM。
 
+**后续更正：** recipe 零 fallback 已核实；完整 AIOS 成功验收未通过。
+此前 44 条 HTTP 200 响应中有 6 条 SSE 流错误，不能称为全部模型请求成功。
+正式性能对比在正确性门禁停止，见 [性能门禁报告](AIOS_RECIPE_PERFORMANCE.md)。
+
 ## 实际缺口
 
 原始服务与原始 recipe 库执行完整 AIOS 流程：12 次 AIOS 请求、50 次模型
@@ -117,7 +121,8 @@ plan 格式：`{"kv_capacity":69635,"cases":[{"id":"append",
 输出边界、64K、Graph replay；另检查 FP8 odd-M、原有 NVFP4 冻结 reference、
 strict 拒绝和旧 namespace 精确恢复。模型侧包含短 prefix、scalar/MTP、
 未调优长度、64K 冷启动/追加和输出尾部验证，完整 AIOS 再单独重放。
-最终完整 AIOS 重放：11 个固定步骤、44 次模型请求均成功，timeline 完整；
+最终 AIOS 重放记录 11 个固定步骤、44 次模型 HTTP 200，timeline 完整；
+后续逐 SSE 审计发现其中 6 条流错误，成功流为 38/44，完整生成成功结论撤回。
 20,370 次 GEMM 准备事件中 fallback 为 0，其中范围恢复 12,870 次。
 导航本轮未触发基线额外的追问，不能按两次请求数量比较性能。
 新增 742 条实测 recipe，连同原库共 1986 条；原库保持不变，最终服务期间

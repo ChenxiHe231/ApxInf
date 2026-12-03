@@ -60,7 +60,6 @@
     "all_http_200": true,
     "all_timeline_complete": true,
     "model_http_calls": 44,
-    "model_http_success": 44,
     "readiness_gets_excluded": 301,
     "demo_sha256": "3e616fc17bed4f61d3ea76aaf1d814f991c9b2705db6546493adf695d39db7ba",
     "traffic_sha256": "37d39dd95591a2adb3b77eaa272b376db52c72cd7f7c13b3d12675f08f63907f",
@@ -73,7 +72,12 @@
     },
     "final_gemm_fallback_prepares": 0,
     "final_attention_prepare_reports": 0,
-    "optional_navigation_followup": "Not triggered in final replay; baseline had one extra followup. Real tool results and sampled outputs vary; do not compare E2E timing."
+    "optional_navigation_followup": "Not triggered in final replay; baseline had one extra followup. Real tool results and sampled outputs vary; do not compare E2E timing.",
+    "model_http_200_responses": 44,
+    "successful_model_streams": 38,
+    "model_stream_errors": 6,
+    "all_model_streams_successful": false,
+    "prior_all_successful_claim_withdrawn": true
   },
   "recipes": {
     "original_files": 1244,
@@ -312,9 +316,11 @@
   "remote_artifacts": "/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage/run-20261203",
   "build_overlays": "Task-specific root binary name points to original src/main.rs; private profiling example changes only exact-only lookup and non-formal metadata. These manifest overlays do not ship.",
   "limitations": [
+    "Post-run SSE audit found 6 tool-protocol stream errors in the 44 HTTP-200 responses; HTTP/timeline completion is not full model-generation success.",
     "No formal model performance or full model-quality matrix acceptance",
     "No claim every eligible M has fastest tactics or universally restorable donors",
     "Default text precision/layout/policy/device only; image, other precision, parallel and Thor-U need separate validation",
     "AIOS HTTP/timeline completion is not independent business-result verification"
-  ]
+  ],
+  "end_to_end_acceptance": "failed; see recipe-performance-gate-20261203.json"
 }

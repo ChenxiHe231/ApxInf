@@ -1,0 +1,97 @@
+{
+  "schema": "apxinf.qwen35.aios_recipe_performance_gate.v1",
+  "accepted": false,
+  "formal_performance_results_available": false,
+  "formal_measured_repeats_per_variant": 0,
+  "planned_warmups": 2,
+  "planned_measured_repeats": 5,
+  "comparison": {
+    "original_commit": "b08c3faf01bb1933f727e22ef3044ea00e3c4b3d",
+    "candidate_commit": "31f6f2d6e7432423bd5487fb8941e8966a9de21c",
+    "remote_branch": "ChenxiHe231/ApxInf:codex/aios-recipe-coverage",
+    "original_binary_sha256": "e46da284a5c9f220046ea6dcc5b54a63dc88adcbcaf96d76eb85b537dfd76403",
+    "candidate_binary_sha256": "fb2897482c4ac8d7502b3c64aae4e4f8af32fb92e8c95d148693c73a0eeb0c5b"
+  },
+  "workload": {
+    "steps": 12,
+    "model_calls": 50,
+    "corpus_sha256": "0b6c2d0dbad9f9d6277041e824cc5c069e705b1be286250a73e0612221970baa",
+    "request_bodies_fixed": true,
+    "seed": 0,
+    "sampling": "checkpoint defaults; same max_tokens=4096",
+    "precision": "NVFP4 MoE / dynamic FP8 KV",
+    "graphs": true,
+    "gdn_graph": "full",
+    "kv_capacity": 69635,
+    "context_reuse": true,
+    "host": "Thor-2",
+    "reference_SSE_drives_fixed_tool_branches": true,
+    "model_generation_real": true,
+    "scope": "Controlled replay of original AIOS trajectory, including its recorded tool errors; not a live business-success certificate"
+  },
+  "preflight": {
+    "original_complete_calls": 50,
+    "original_stream_errors": 0,
+    "original_prompt_cache_and_output_counts_match_capture": true,
+    "candidate_successful_calls_before_error": 9,
+    "candidate_failure": {
+      "model_call_one_based": 10,
+      "case": "1-navi",
+      "request_sha256": "907970b258937a7bcec538e608f2e66f5a183f5381a3f9afe65f62da321b61b3",
+      "prompt_tokens": 10512,
+      "reused_tokens": 8099,
+      "new_prefill_rows": 2413,
+      "http_status": 200,
+      "SSE_error": "tool protocol error: invalid parameter name in tool call",
+      "SSE_usage_absent": true,
+      "direct_replay_reproduced": true,
+      "original_completion_tokens": 63,
+      "candidate_completion_tokens": 55,
+      "candidate_fallback_prepares": 0
+    },
+    "invalid_candidate_warmup_discarded": true,
+    "error_retries_not_timing_samples": true,
+    "formal_timing_gate": "failed: tool-protocol stream error, despite completed generation and no recipe fallback"
+  },
+  "prior_result_correction": {
+    "previous_final_model_http_200": 44,
+    "successful_model_streams": 38,
+    "model_stream_errors": 6,
+    "zero_based_error_call_indices": [
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ],
+    "error_message": "tool protocol error: expected '<parameter='",
+    "previous_all_requests_successful_claim_withdrawn": true,
+    "previous_recipe_zero_fallback_claim_still_supported": true,
+    "baseline_stream_audit": {
+      "calls": 50,
+      "stream_errors": 0
+    }
+  },
+  "TTFT": null,
+  "TPOT": null,
+  "end_to_end": null,
+  "root_cause_status": "The error is raised in serving tool-call parsing after generation. Actual generated parameter text has not been captured; do not infer whether it is a model-format change, a parser compatibility issue, or a numerical-quality regression.",
+  "diagnostic_followup": "A raw-generation diagnostic using existing rlibs was prepared but not run because another task acquired the shared board. No native rebuild or additional GPU sweep performed.",
+  "resources": {
+    "clocks_restored": true,
+    "owners_after": [],
+    "cleanup_errors": []
+  },
+  "recipes_and_indexes_unchanged": {
+    "original": true,
+    "prepared": true
+  },
+  "checkpoint_metadata_sha256": "6eebbcf9f40c110e956bf28070828c6885c7ada1a1d752c58916bc89da721081",
+  "private_artifacts": "devlocal/recipe-coverage/formal-20261203",
+  "remote_artifacts": "/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage/run-20261203/formal-20261203-02",
+  "failed_SSE_sha256": "20b6894b1febc3c98db5e0f37bb618a1567763195f6689de0e0c21a052377cdf",
+  "receipt_sha256": "99b4db43402b2baa71ede3c6c1422cf919f8ea70a24dbacbef13815f7ff98f0d",
+  "interpretation": "No valid complete-demo speedup percentage can be claimed. Fix the reproducible tool-protocol failure before the requested formal timing.",
+  "checkpoint_metadata_and_weight_file_identities_unchanged": true
+}
