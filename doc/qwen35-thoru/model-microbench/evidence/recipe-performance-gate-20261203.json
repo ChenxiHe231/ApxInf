@@ -76,8 +76,8 @@
   "TTFT": null,
   "TPOT": null,
   "end_to_end": null,
-  "root_cause_status": "The error is raised in serving tool-call parsing after generation. Actual generated parameter text has not been captured; do not infer whether it is a model-format change, a parser compatibility issue, or a numerical-quality regression.",
-  "diagnostic_followup": "A raw-generation diagnostic using existing rlibs was prepared but not run because another task acquired the shared board. No native rebuild or additional GPU sweep performed.",
+  "root_cause_status": "Raw generated parameter headers are malformed; parser rejection is correct. Switching recipe banks in the same diagnostic program changes the output. Separately, the old Docker mount hid MCP helpers/schemas, invalidating the captured trajectory as a working-business-demo baseline. A unique numerical/kernel fault is not established.",
+  "diagnostic_followup": "Completed raw generation, same-binary bank A/B, BF16/FP8/NVFP4 family isolation, direct original/JSON-patch parser checks and offline MCP mount/init smoke checks. See recipe-protocol-diagnosis-20261203.json.",
   "resources": {
     "clocks_restored": true,
     "owners_after": [],
@@ -93,5 +93,6 @@
   "failed_SSE_sha256": "20b6894b1febc3c98db5e0f37bb618a1567763195f6689de0e0c21a052377cdf",
   "receipt_sha256": "99b4db43402b2baa71ede3c6c1422cf919f8ea70a24dbacbef13815f7ff98f0d",
   "interpretation": "No valid complete-demo speedup percentage can be claimed. Fix the reproducible tool-protocol failure before the requested formal timing.",
-  "checkpoint_metadata_and_weight_file_identities_unchanged": true
+  "checkpoint_metadata_and_weight_file_identities_unchanged": true,
+  "benchmark_fixture_valid_for_working_business_demo": false
 }

@@ -316,11 +316,13 @@
   "remote_artifacts": "/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage/run-20261203",
   "build_overlays": "Task-specific root binary name points to original src/main.rs; private profiling example changes only exact-only lookup and non-formal metadata. These manifest overlays do not ship.",
   "limitations": [
+    "Follow-up diagnosed a Docker bind mount hiding MCP helpers and schemas; captured unknown-tool trajectory is regression material, not a working business-demo performance baseline. See recipe-protocol-diagnosis-20261203.json.",
     "Post-run SSE audit found 6 tool-protocol stream errors in the 44 HTTP-200 responses; HTTP/timeline completion is not full model-generation success.",
     "No formal model performance or full model-quality matrix acceptance",
     "No claim every eligible M has fastest tactics or universally restorable donors",
     "Default text precision/layout/policy/device only; image, other precision, parallel and Thor-U need separate validation",
     "AIOS HTTP/timeline completion is not independent business-result verification"
   ],
-  "end_to_end_acceptance": "failed; see recipe-performance-gate-20261203.json"
+  "end_to_end_acceptance": "failed; see recipe-performance-gate-20261203.json",
+  "benchmark_fixture_valid_for_working_business_demo": false
 }
