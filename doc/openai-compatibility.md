@@ -75,3 +75,43 @@ ApxInf serves Chat Completions; configure Agents with
 
 Verified on 2026-12-03 with Python 3.12, `openai==3.62.2` and
 `openai-agents==0.26.2`: 36 Rust tests and 8 HTTP SDK checks passed.
+
+## Full AIOS online scenario run
+
+On 2026-12-03, source `2455829` also completed all 11 steps of the existing
+AIOS online suite using real Qwen3.6-35B-A3B-NVFP4 inference on Jetson Thor.
+The scenarios cover navigation, coffee ordering, music recommendation and
+pause/next/previous, video, rear-screen mirroring, weather, news, and Lark
+forwarding. Nine scenarios used Harness; next/previous used the normal SOP
+route. All 11 returned HTTP 200 and nonempty replies.
+
+The 32 model requests and 25 tool calls passed protocol inspection: valid
+OpenAI SSE envelopes, JSON argument strings, matching tool-result IDs,
+terminal `[DONE]`, and no leaked native XML or stream errors. Four observed
+scalar-looking string arguments retained their string types. This run used
+AIOS's bundled `openai==3.30.0`, strict server parsing without
+`APXINF_TOOL_CALL_LENIENT`, and a pass-through capture proxy.
+
+The AIOS image does not include a pytest suite (`--collect-only` found zero
+tests). This result covers its complete online scenario suite. Maps, search,
+and video lookup used existing read-only services; vehicle actions, music,
+ordering, and message sending used local mocks. No real order or message was
+created. The server input limit was 65,536 tokens and the Harness context
+window was 32,768; a 20,000-token server limit rejected the full tool catalog
+at 20,614 tokens during setup.
+
+Protocol compatibility passed; business acceptance still has four issues:
+
+- Navigation reversed the fuel stop and quiet destination.
+- Ordering skipped user confirmation and order preview.
+- Music recommendation also attempted an unrequested Lark send, rejected by
+  the mock.
+- Forwarding omitted 18 trailing characters from the preceding reply. The
+  existing Lark mock substitutes the saved news, so its success cannot prove
+  verbatim model forwarding.
+
+These are model/workflow observations, outside this server-format fix. The
+[validation receipt](evidence/openai-aios-20261203.json) records the image,
+binary, configuration, scenario outcomes, and capture hashes. The isolated
+service and container were stopped, recipes and hugepage settings were
+unchanged, and no clock settings were modified.
