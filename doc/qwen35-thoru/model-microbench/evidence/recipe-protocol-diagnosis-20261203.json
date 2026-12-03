@@ -1,0 +1,246 @@
+{
+  "schema": "apxinf.qwen35.aios_protocol_diagnosis.v1",
+  "status": "blocking output syntax and invalid benchmark fixture confirmed; kernel numerical root cause not established",
+  "performance_result": false,
+  "fixed_case": {
+    "one_based_call": 10,
+    "prompt_tokens": 10512,
+    "reused_prefix_tokens": 8099,
+    "appended_rows": 2413,
+    "seed": 0,
+    "kv": "fp8_dynamic",
+    "activation": "nvfp4",
+    "graphs": true,
+    "max_tokens": 4096
+  },
+  "malformed_output_1": "<parameter=lang=zh-CN\n</parameter>",
+  "malformed_output_2": "<parameter\taddress>",
+  "primary_mechanism": "Malformed parameter headers are present in raw generated tokens, before serving/SSE parsing. Strict rejection is correct.",
+  "existing_json_fix_commit": "2455829f09327a6ad2fbc04993cb9ea77b3edb1e",
+  "existing_json_fix_results": "The actual malformed outputs are rejected by both the original production parser and the JSON-compatibility patch; JSON compatibility does not repair these cases.",
+  "same_diagnostic_binary_bank_control": {
+    "old_bank_completion_tokens": 89,
+    "prepared_bank_completion_tokens": 55,
+    "old_bank_parser_result": "Ok(1)",
+    "prepared_bank_parser_result": "invalid parameter name",
+    "same_binary_sha256": "9a21cc8ab819fea2cc9c91a44d014c88ff98d12e45583a60d4ca43c69462886f",
+    "first_nine_prepared_bank_token_counts_match_production_failed_warmup": true,
+    "full_ten_vs_initial_plus_selected_case_raw_text_identical": true,
+    "raw_diagnostic_is_not_archived_serving_binary": true
+  },
+  "family_ablation": {
+    "scope": "One frozen request, current records for exactly one quantization removed; compatible parent recipes/fallback retained. Not a performance or global accuracy test.",
+    "old_bf16_family": "XML parses",
+    "old_fp8_family": "XML parses",
+    "old_nvfp4_family": "Still malformed; raw output identical to prepared bank",
+    "interpretation": "Prioritize BF16/FP8 projection path interactions. This does not identify a unique wrong kernel or prove numerical error."
+  },
+  "benchmark_fixture": {
+    "original_mount": "TIMELINE_ROOT:/opt/aios-prec",
+    "hidden_assets": [
+      "rr_mcp.py",
+      "mock_mcp.py",
+      "schemas/"
+    ],
+    "distinct_tool_name_argument_entries_in_corpus": 36,
+    "unknown_tool_entries_in_corpus": 30,
+    "previous_corpus_scope": "Error-path regression corpus, not a working MCP/business-demo acceptance corpus.",
+    "fixed_mounts": [
+      "TIMELINE_ROOT/detailed:/opt/aios-prec/detailed",
+      "TIMELINE_ROOT/current_tag:/opt/aios-prec/current_tag"
+    ],
+    "mount_smoke": {
+      "original_mount": {
+        "rr_script": false,
+        "mock_script": false,
+        "schemas": false
+      },
+      "corrected_mount": {
+        "rr_script": true,
+        "mock_script": true,
+        "schemas": true
+      },
+      "tag_visible": true,
+      "timeline_write_visible": true,
+      "no_aios_or_mcp_service_started": true,
+      "launcher_sha256": "5084e53ed51575610d144d30dd1dd387a400bc2d5f6e2b663bf21788bc985a68"
+    },
+    "mock_initialization_checks": [
+      {
+        "server": "luckin",
+        "initialize": true,
+        "tool_schemas": 8,
+        "network_or_business_tool_calls": 0
+      },
+      {
+        "server": "lark",
+        "initialize": true,
+        "tool_schemas": 1,
+        "network_or_business_tool_calls": 0
+      },
+      {
+        "server": "cloudmusic",
+        "initialize": true,
+        "tool_schemas": 12,
+        "network_or_business_tool_calls": 0
+      }
+    ],
+    "full_working_aios_demo_after_mount_fix": "not run",
+    "launcher": "scripts/run_qwen35_aios_online_container.sh",
+    "launcher_sha256": "458b4dd387c781cc5c62609cc066f8e173ff71bab37794ae29ff04cf9900c7b8",
+    "unknown_tool_cause_limit": "Recorded unknown-tool entries can also include model-invented names; the mount hiding configured MCP launch scripts is independently confirmed, not a complete attribution of every tool error."
+  },
+  "diagnostics": {
+    "protocol-raw-diag-03": {
+      "receipt_sha256": "be0736041c49cfb2f5c4616fbbb4674e189aab1003a9a0422b03b6f53111c9af",
+      "resource_cleanup": {
+        "clocks_restored": true,
+        "owners_after": [],
+        "cleanup_errors": []
+      },
+      "raw_files": {
+        "raw-01.txt": "4b4f967c05a0e8d600a8ca0c8b41e67682a5083fed02ad7b45bbbe6d7e448d9d",
+        "raw-04.txt": "d042badce31e51aace93603c994670342b174eac02c4fa85784a97f03700fdb7",
+        "raw-02.txt": "1181f856d9444dda18c2c1432c1fdeec10077e33d5642ce1d9bf8942c2993451",
+        "raw-03.txt": "4c8af54fe10b76efecc68fb33cdbda5cf8ca149677fc7ed667f780d4e2c39aca",
+        "raw-05.txt": "269f88b3095f42fef29e5b0711e4f72519e55b8eac4ddf2e0d95d5ffff7a4c84",
+        "raw-06.txt": "5263c4ec5e98f60dc76b47d7f94f0193de47beaed1d21dc0e55ce57d1c9996a1",
+        "raw-07.txt": "a40dc9ed11a8eb96fa04469c035f15aa7462b96464c55c1703a7c3328fd446d4",
+        "raw-09.txt": "2641b52b38cf90821d95251afd54e374db46aee122f29092038718b4368efafd",
+        "raw-00.txt": "bf823f9bfa0d14765992c99dffccfc83d011ebc7a3a642773266a60e3abf9fc6",
+        "raw-08.txt": "7673b4b5dff8e7822d68648027963d1cfb52a609973072ace4bf0656e02fd4c0"
+      },
+      "output_counters": {
+        "generate/stdout.jsonl": [
+          "row 0 prompt 8576 reused 0 output 20",
+          "row 1 prompt 8786 reused 8099 output 97",
+          "row 2 prompt 9019 reused 8099 output 114",
+          "row 3 prompt 9228 reused 8099 output 98",
+          "row 4 prompt 9444 reused 8099 output 44",
+          "row 5 prompt 9681 reused 8099 output 74",
+          "row 6 prompt 9871 reused 8099 output 46",
+          "row 7 prompt 10109 reused 8099 output 75",
+          "row 8 prompt 10348 reused 8099 output 51",
+          "row 9 prompt 10512 reused 8099 output 55"
+        ]
+      },
+      "binary_sha256": "9a21cc8ab819fea2cc9c91a44d014c88ff98d12e45583a60d4ca43c69462886f"
+    },
+    "protocol-raw-old-bank-01": {
+      "receipt_sha256": "778afd96dd50b67516b84e5f32054afda3849bae756d85ee3ed5429dc7d1dbb3",
+      "resource_cleanup": {
+        "clocks_restored": true,
+        "owners_after": [],
+        "cleanup_errors": []
+      },
+      "raw_files": {
+        "raw-01.txt": "833bdc3bb0c7d15abf6c8c27e07a7047e6b0eda57a6ab351affc755eb5cc7bc1",
+        "raw-04.txt": "50a686605fb63ab2b3c39bee26788b559e8fceaac50dadff053694efac7d23f1",
+        "raw-02.txt": "f989e62022c5a5b36b7418d6948b2be4ac604bd2b26b550eab1d0e17c1607a46",
+        "raw-03.txt": "73e3d8273070aa1dced5f9f6a0b74792eabf605a07f863170aaf114a6969d4d3",
+        "raw-05.txt": "70d6338806e9beb0f59e8c3e6c7039e9f738068721310aa9159887e9aa981ceb",
+        "raw-06.txt": "12fad72d943e6c694d2df216606afc727853fce4052adc0222773c116ced9e65",
+        "raw-07.txt": "838f10b8dbbf1cad5f3253cd49e947ea09582a164eee9c10a3b914705a5e42ea",
+        "raw-09.txt": "0af5062c67ca1afec8fbb0062ed5106b8d1f440e00ed4572c8155727cc6256d2",
+        "raw-00.txt": "7b1293018506e57137a2b65838d195ecaf34d2c96c26356e361be6e4b3771d70",
+        "raw-08.txt": "63542d121feaeae5dcde0657edd701cd58b56b5cf7d0cdd29b6d53f733c19341"
+      },
+      "output_counters": {
+        "generate/stdout.jsonl": [
+          "row 0 prompt 8576 reused 0 output 23",
+          "row 1 prompt 8786 reused 8099 output 56",
+          "row 2 prompt 9019 reused 8099 output 97",
+          "row 3 prompt 9228 reused 8099 output 97",
+          "row 4 prompt 9444 reused 8099 output 46",
+          "row 5 prompt 9681 reused 8099 output 72",
+          "row 6 prompt 9871 reused 8099 output 60",
+          "row 7 prompt 10109 reused 8099 output 72",
+          "row 8 prompt 10348 reused 8099 output 129",
+          "row 9 prompt 10512 reused 8099 output 89"
+        ]
+      },
+      "binary_sha256": "9a21cc8ab819fea2cc9c91a44d014c88ff98d12e45583a60d4ca43c69462886f"
+    },
+    "protocol-format-isolate-01": {
+      "receipt_sha256": "26897db00d66f125f85c2644057bd311dd258576072944341dfe21241bd450a4",
+      "resource_cleanup": {
+        "clocks_restored": true,
+        "owners_after": [],
+        "cleanup_errors": []
+      },
+      "raw_files": {
+        "selected-final-trace/raw-04.txt": "757b24a6a12b87a630a15f060c11486c243d6565057d3f11e6c5a526995b04c7",
+        "selected-final-trace/raw-00.txt": "3130a6c67fe04f00ba61c91707f999d9cad9100188cdb3450da602fefec85e66",
+        "selected-original-trace/raw-09.txt": "2641b52b38cf90821d95251afd54e374db46aee122f29092038718b4368efafd",
+        "selected-original-trace/raw-00.txt": "bf823f9bfa0d14765992c99dffccfc83d011ebc7a3a642773266a60e3abf9fc6"
+      },
+      "output_counters": {
+        "selected-final-trace/generate/stdout.jsonl": [
+          "row 0 prompt 8576 reused 0 output 24",
+          "row 4 prompt 9342 reused 8099 output 69"
+        ],
+        "selected-original-trace/generate/stdout.jsonl": [
+          "row 0 prompt 8576 reused 0 output 20",
+          "row 9 prompt 10512 reused 8099 output 55"
+        ]
+      },
+      "binary_sha256": null,
+      "parser_results": "/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage/run-20261203/protocol-raw-diag-03/raw-09.txt original Err(\"tool protocol error: invalid parameter name in tool call\") json_fix Err(\"tool protocol error: invalid parameter name in tool call\")\n/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage/run-20261203/protocol-raw-old-bank-01/raw-09.txt original Ok(1) json_fix Ok(1)\n/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage/run-20261203/protocol-format-isolate-01/selected-final-trace/raw-04.txt original Err(\"tool protocol error: expected '<parameter='\") json_fix Err(\"tool protocol error: expected '<parameter='\")\n[tool-call] unknown function passed through: mcp__googlemap__maps_text_search\n[tool-call] unknown function passed through: mcp__googlemap__maps_text_search\n"
+    },
+    "protocol-family-isolate-01": {
+      "receipt_sha256": "3a103e85001c97c73f90152da48b6c0164d6fcf4cebbd50ce08316f66eba80f9",
+      "resource_cleanup": {
+        "clocks_restored": true,
+        "owners_after": [],
+        "cleanup_errors": []
+      },
+      "raw_files": {
+        "old-quant-1/raw-09.txt": "28b0759f675a0320bbde2b426f96b1190f1a15fc3fdd62b507c81380ff65c203",
+        "old-quant-1/raw-00.txt": "63201fa8c3703e9cb68279c4d52663a68267c883e9e57a61cde57d851d099e8e",
+        "old-quant-4/raw-09.txt": "2641b52b38cf90821d95251afd54e374db46aee122f29092038718b4368efafd",
+        "old-quant-4/raw-00.txt": "bf823f9bfa0d14765992c99dffccfc83d011ebc7a3a642773266a60e3abf9fc6",
+        "old-quant-0/raw-09.txt": "7673b4b5dff8e7822d68648027963d1cfb52a609973072ace4bf0656e02fd4c0",
+        "old-quant-0/raw-00.txt": "b8e59b7a9793e907b356d4e83d09ec9921c6670758310191b0c166522abb5f82"
+      },
+      "output_counters": {
+        "old-quant-1/generate/stdout.jsonl": [
+          "row 0 prompt 8576 reused 0 output 20",
+          "row 9 prompt 10512 reused 8099 output 63"
+        ],
+        "old-quant-4/generate/stdout.jsonl": [
+          "row 0 prompt 8576 reused 0 output 20",
+          "row 9 prompt 10512 reused 8099 output 55"
+        ],
+        "old-quant-0/generate/stdout.jsonl": [
+          "row 0 prompt 8576 reused 0 output 27",
+          "row 9 prompt 10512 reused 8099 output 51"
+        ]
+      },
+      "binary_sha256": null,
+      "parser_results": "/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage/run-20261203/protocol-family-isolate-01/old-quant-0/raw-09.txt original Ok(1) json_fix Ok(1)\n/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage/run-20261203/protocol-family-isolate-01/old-quant-1/raw-09.txt original Ok(1) json_fix Ok(1)\n/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage/run-20261203/protocol-family-isolate-01/old-quant-4/raw-09.txt original Err(\"tool protocol error: invalid parameter name in tool call\") json_fix Err(\"tool protocol error: invalid parameter name in tool call\")\n[tool-call] unknown function passed through: mcp__amap__maps_text_search\n[tool-call] unknown function passed through: mcp__amap__maps_text_search\n[tool-call] unknown function passed through: mcp__amap__maps_text_search\n[tool-call] unknown function passed through: mcp__amap__maps_text_search\n"
+    }
+  },
+  "no_native_rebuild": true,
+  "no_model_weights_copied": true,
+  "inference_precision_or_sampling_not_changed_to_mask_error": true,
+  "parser_validation_not_relaxed": true,
+  "remaining": [
+    "Establish a valid MCP/schema/replay fixture, then capture a representative frozen workload.",
+    "Validate logits/numerics and tool-output validity on real shapes before any accepted model-speed claim.",
+    "Do not label old error-path workflow timings as full business-demo speedup."
+  ],
+  "program_identities": {
+    "full_sequence": {
+      "sha256": "9a21cc8ab819fea2cc9c91a44d014c88ff98d12e45583a60d4ca43c69462886f",
+      "bytes": 63975576
+    },
+    "selected_cases": {
+      "sha256": "6675bb7af2cb565d525a33d7a192919d3344cf3d78f659c3e296c9649aaef7a4",
+      "bytes": 64026624
+    },
+    "parser_probe": {
+      "sha256": "61fc62720d21c690bcaecd771eeec659beb5dfbfde1787f95122d37f000b7033",
+      "bytes": 5488304
+    }
+  }
+}

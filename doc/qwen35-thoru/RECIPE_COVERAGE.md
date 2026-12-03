@@ -7,7 +7,9 @@ Thor（SM110a）、CUDA Graph/full GDN。调查基于 Final
 
 **后续更正：** recipe 零 fallback 已核实；完整 AIOS 成功验收未通过。
 此前 44 条 HTTP 200 响应中有 6 条 SSE 流错误，不能称为全部模型请求成功。
-正式性能对比在正确性门禁停止，见 [性能门禁报告](AIOS_RECIPE_PERFORMANCE.md)。
+正式性能对比在正确性门禁停止。后续还确认旧测试挂载遮住了 MCP 脚本/
+schema，原轨迹含大量 unknown-tool 错误，不代表正常业务 demo。见
+[性能门禁与诊断报告](AIOS_RECIPE_PERFORMANCE.md)。
 
 ## 实际缺口
 
