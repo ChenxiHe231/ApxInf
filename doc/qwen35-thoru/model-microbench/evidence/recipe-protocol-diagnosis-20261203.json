@@ -1,6 +1,6 @@
 {
   "schema": "apxinf.qwen35.aios_protocol_diagnosis.v1",
-  "status": "blocking output syntax and invalid benchmark fixture confirmed; kernel numerical root cause not established",
+  "status": "Malformed output and invalid fixture confirmed; follow-up located supported-tactic numerical divergence, without proving a wrong kernel or accepting model quality",
   "performance_result": false,
   "fixed_case": {
     "one_based_call": 10,
@@ -242,5 +242,6 @@
       "sha256": "61fc62720d21c690bcaecd771eeec659beb5dfbfde1787f95122d37f000b7033",
       "bytes": 5488304
     }
-  }
+  },
+  "numerical_followup": "recipe-numerics-diagnosis-20261203.json"
 }
