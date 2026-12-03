@@ -635,10 +635,27 @@ extern "C" apxinf_status_t apxinf_gemm_prepare(
       }
     }
 
+    // Serving lengths vary independently of the GEMM's weight/precision
+    // contract. Plain BF16 projections/router and block-scaled NVFP4 shared
+    // experts may reuse an M-neighbor just like FP8 projections. Keep other
+    // numerics and fused/other quantization paths out of this extension.
+    const bool plain_range_contract =
+        weight_layout == nullptr &&
+        normalized_spec.semantic == APXINF_GEMM_SEMANTIC_GEMM &&
+        normalized_spec.numerics == APXINF_GEMM_NUMERICS_DEFAULT &&
+        normalized_spec.accumulation_dtype == APXINF_DTYPE_F32 &&
+        ((normalized_spec.quantization == APXINF_GEMM_QUANT_NONE &&
+          normalized_spec.a_dtype == APXINF_DTYPE_BF16 &&
+          normalized_spec.b_dtype == APXINF_DTYPE_BF16 &&
+          normalized_spec.output_dtype == APXINF_DTYPE_BF16) ||
+         (normalized_spec.quantization == APXINF_GEMM_QUANT_NVFP4_BLOCK &&
+          normalized_spec.output_dtype == APXINF_DTYPE_BF16 &&
+          normalized_spec.sf_vec_size == 16));
     bool persist_recipe = false;
     if (execution == nullptr && !apxinf::framework::require_recipes() &&
         !runtime->allow_online_tune && policy->allow_fallback &&
-        normalized_spec.quantization == APXINF_GEMM_QUANT_FP8_UNIT_SCALE) {
+        (normalized_spec.quantization == APXINF_GEMM_QUANT_FP8_UNIT_SCALE ||
+         plain_range_contract)) {
       // A borrowed configuration is not an exact recipe. Recheck the cache
       // on the next prepare so a newly installed exact recipe keeps priority,
       // and a later strict request cannot consume the borrowed configuration.

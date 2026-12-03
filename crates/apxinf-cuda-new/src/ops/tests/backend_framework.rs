@@ -1136,6 +1136,103 @@ fn gpu_e2e_fp8_recipe_range_prepares_actual_odd_m() {
 }
 
 #[test]
+fn gpu_e2e_bf16_recipe_range_boundaries_and_64k() {
+    // Tiny, signed, independently calculable matrices exercise both real demo
+    // lengths and long-context endpoints without loading model weights.
+    for (donor_m, m, expect_range) in [
+        (128, 1, true),
+        (128, 2, true),
+        (128, 3, true),
+        (128, 4, true),
+        (512, 255, false),
+        (512, 256, true),
+        (512, 477, true),
+        (512, 768, true),
+        (512, 769, false),
+        (8192, 8099, true),
+        (8192, 7282, true),
+        (8192, 7281, false),
+        (65536, 65535, true),
+        (65535, 65536, true),
+    ] {
+        let directory = FrameworkTestDirectory::new();
+        let ctx = CudaContext::new_with_options(0, false, Some(&directory.0)).unwrap();
+        let (n, k) = (32, 64);
+        let pattern = [-1.0, 0.5, 1.0, 2.0];
+        let b = tensor(
+            0,
+            vec![k, n],
+            &(0..k * n).map(|i| pattern[i % n % 4]).collect::<Vec<_>>(),
+        );
+        let donor_a = tensor(0, vec![donor_m, k], &vec![1.0; donor_m * k]);
+        let mut donor_out = zeros_tensor(0, vec![donor_m, n], DType::BF16);
+        let mut args = GemmArgs::new(&donor_a, &b, &mut donor_out);
+        args.policy.online_tune = false;
+        let normalized =
+            super::contracts::normalize(&ctx, args, super::contracts::Semantic::Gemm, None)
+                .unwrap();
+        super::execution::seed_recipe(&ctx, &normalized, 1, 1, 1, 0).unwrap();
+        drop(normalized);
+        let a_values = (0..m * k).map(|i| pattern[(i / k) % 4]).collect::<Vec<_>>();
+        let a = tensor(0, vec![m, k], &a_values);
+        let readonly = |t: &Tensor| {
+            let b = CudaBuffer::from_tensor(t).unwrap();
+            let mut bytes = vec![0; b.len()];
+            b.copy_to_host(&mut bytes).unwrap();
+            bytes
+        };
+        let a_before = readonly(&a);
+        let b_before = readonly(&b);
+        let backing = CudaBuffer::alloc(m * n * 2 + 64, 0).unwrap();
+        let initial = vec![0xA5; m * n * 2 + 64];
+        backing.copy_from_host(&initial).unwrap();
+        let mut output = backing
+            .view(32, m * n * 2)
+            .unwrap()
+            .as_tensor(Shape::new(vec![m, n]), DType::BF16)
+            .unwrap();
+        let mut args = GemmArgs::new(&a, &b, &mut output);
+        args.policy.online_tune = false;
+        let execution = prepare_test_gemm(&ctx, args).unwrap();
+        assert_eq!(
+            execution.summary().contains("source=range-recipe:"),
+            expect_range,
+            "M={m}: {}",
+            execution.summary()
+        );
+        assert_eq!(
+            readonly(&output),
+            initial[32..initial.len() - 32],
+            "prepare wrote output"
+        );
+        execution.enqueue().unwrap();
+        let graph = crate::capture(&ctx, || execution.enqueue()).unwrap();
+        graph.replay().unwrap();
+        ctx.synchronize().unwrap();
+        let actual = values(&output);
+        for row in 0..m {
+            for col in 0..n {
+                assert_eq!(
+                    actual[row * n + col],
+                    k as f32 * pattern[row % 4] * pattern[col % 4]
+                );
+            }
+        }
+        assert_eq!(readonly(&a), a_before);
+        assert_eq!(readonly(&b), b_before);
+        let mut after = vec![0; initial.len()];
+        backing.copy_to_host(&mut after).unwrap();
+        assert_eq!(&after[..32], &initial[..32]);
+        assert_eq!(&after[after.len() - 32..], &initial[initial.len() - 32..]);
+        assert_eq!(
+            std::fs::read_dir(&directory.0).unwrap().count(),
+            1,
+            "range lookup persisted an unmeasured exact recipe"
+        );
+    }
+}
+
+#[test]
 fn gpu_e2e_fp8_recipe_range_handles_reported_gdn_shape() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../devlocal/prefill-range/tests")
@@ -1196,6 +1293,34 @@ fn gpu_e2e_fp8_recipe_range_handles_reported_gdn_shape() {
             "M={actual_m}: range FP8 output differs"
         );
     }
+}
+
+#[test]
+fn gpu_e2e_bf16_range_preserves_repacked_weight_selection() {
+    let directory = FrameworkTestDirectory::new();
+    let ctx = CudaContext::new_with_options(0, false, Some(&directory.0)).unwrap();
+    let b = tensor(0, vec![64, 32], &vec![1.0; 64 * 32]);
+    let layout = crate::ops::RepackedWeight::new(&b).unwrap();
+    let donor_a = tensor(0, vec![128, 64], &vec![1.0; 128 * 64]);
+    let mut donor_out = zeros_tensor(0, vec![128, 32], DType::BF16);
+    let mut args = GemmArgs::new(&donor_a, &b, &mut donor_out)
+        .with_repacked_weight(&layout);
+    args.policy.online_tune = false;
+    let normalized =
+        super::contracts::normalize(&ctx, args, super::contracts::Semantic::Gemm, None)
+            .unwrap();
+    super::execution::seed_recipe(&ctx, &normalized, 1, 1, 1, 0).unwrap();
+    drop(normalized);
+    let a = tensor(0, vec![129, 64], &vec![1.0; 129 * 64]);
+    let mut output = zeros_tensor(0, vec![129, 32], DType::BF16);
+    let mut args = GemmArgs::new(&a, &b, &mut output).with_repacked_weight(&layout);
+    args.policy.online_tune = false;
+    let execution = prepare_test_gemm(&ctx, args).unwrap();
+    assert!(execution.summary().contains("source=fallback"));
+    assert!(!execution.summary().contains("source=range-recipe"));
+    execution.enqueue().unwrap();
+    ctx.synchronize().unwrap();
+    assert!(values(&output).iter().all(|&v| v == 64.0));
 }
 
 #[test]

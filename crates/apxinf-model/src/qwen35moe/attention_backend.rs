@@ -245,13 +245,12 @@ impl Qwen35Fp8AttentionBackend {
         layer_index: usize,
         phase: DecoderPhase,
         tokens: usize,
-        image_prefill: bool,
+        persistent_bindings: bool,
     ) -> Result<Option<Rc<PreparedExecution>>> {
         let fixed_profile = phase == DecoderPhase::Decode
             || (phase == DecoderPhase::Prefill
-                && tokens == ops::QWEN35_MTP_DRAFT_STEPS + 1
-                && !image_prefill);
-        if !fixed_profile {
+                && tokens == ops::QWEN35_MTP_DRAFT_STEPS + 1);
+        if !fixed_profile || !persistent_bindings {
             return Ok(None);
         }
         let key = (ctx.device_id(), layer_index, tokens);
@@ -421,8 +420,9 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
     ) -> Result<()> {
         let tokens = validate_request(ctx, self.hidden_size, &request, cache)?;
         let rope_theta = self.rope_theta;
-        // Image prefix chunks own temporary decoder bindings. A four-row
-        // chunk must not borrow the persistent verifier projection session.
+        // All ordinary prefix chunks own temporary decoder bindings, even
+        // when they happen to have the verifier's four-row shape. Retain
+        // sessions only for the decoder's explicitly persistent scratch.
         let image_prefill =
             self.image_positions.is_some() && request.phase == DecoderPhase::Prefill;
         let pre_projection = Self::projection_session(
@@ -431,7 +431,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
             request.layer_index,
             request.phase,
             tokens,
-            image_prefill,
+            request.persistent_projection_bindings && !image_prefill,
         )?;
         let post_projection = Self::projection_session(
             &mut self.post_projection_sessions,
@@ -439,7 +439,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
             request.layer_index,
             request.phase,
             tokens,
-            image_prefill,
+            request.persistent_projection_bindings && !image_prefill,
         )?;
         let image_positions = self.image_positions.clone();
         let scratch = self.scratch(ctx, tokens, cache.capacity, request.phase)?;
@@ -1916,6 +1916,29 @@ mod tests {
     }
 
     #[test]
+    fn projection_sessions_reject_temporary_prefix_bindings() {
+        let ctx = CudaContext::new_with_autotune(0, false).unwrap();
+        let mut sessions = HashMap::new();
+        for (phase, rows) in [(DecoderPhase::Prefill, 4), (DecoderPhase::Decode, 1)] {
+            assert!(Qwen35Fp8AttentionBackend::projection_session(
+                &mut sessions, &ctx, 3, phase, rows, false,
+            ).unwrap().is_none());
+        }
+        assert!(sessions.is_empty());
+        let first = Qwen35Fp8AttentionBackend::projection_session(
+            &mut sessions, &ctx, 3, DecoderPhase::Prefill, 4, true,
+        ).unwrap().unwrap();
+        assert!(Qwen35Fp8AttentionBackend::projection_session(
+            &mut sessions, &ctx, 3, DecoderPhase::Prefill, 4, false,
+        ).unwrap().is_none());
+        let next = Qwen35Fp8AttentionBackend::projection_session(
+            &mut sessions, &ctx, 3, DecoderPhase::Prefill, 4, true,
+        ).unwrap().unwrap();
+        assert!(Rc::ptr_eq(&first, &next));
+        assert_eq!(sessions.len(), 1);
+    }
+
+    #[test]
     fn only_the_ten_hybrid_full_attention_layers_own_caches() {
         let layers = (0..TARGET_LAYERS)
             .filter(|&layer| validate_full_attention_layer(layer).is_ok())
@@ -1985,6 +2008,7 @@ mod tests {
                     FullAttentionRequest {
                         layer_index: 3,
                         phase,
+                        persistent_projection_bindings: false,
                         start_position: start,
                         geometry: geom,
                         weights: &weights,
