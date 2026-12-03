@@ -39,3 +39,7 @@ creating a cache directory alone does not tune anything. Explicit `cache_dir`
 overrides the default; an empty string disables disk persistence. Paths are
 relative to the process working directory unless explicitly absolute. Generated
 recipes are ignored by Git, and writes require a writable directory.
+
+Qwen3.6 AIOS variable-length preparation, the BF16/NVFP4 range extension,
+64K family domains and fresh-process restore checks are documented in
+[RECIPE_COVERAGE.md](../../doc/qwen35-thoru/RECIPE_COVERAGE.md).

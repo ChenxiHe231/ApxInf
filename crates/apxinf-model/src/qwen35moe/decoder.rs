@@ -221,6 +221,9 @@ pub enum HiddenSelection {
 pub struct FullAttentionRequest<'a> {
     pub layer_index: usize,
     pub phase: DecoderPhase,
+    /// Only session-owned decode/verifier scratch may retain projection
+    /// executions across calls. A short prompt's scratch is temporary.
+    pub persistent_projection_bindings: bool,
     pub start_position: usize,
     pub geometry: AttentionGeometry,
     pub weights: &'a DeviceAttentionWeights<DeviceStaticFp8Linear>,
@@ -658,6 +661,7 @@ impl Qwen35Decoder {
             LogitsSelection::Last,
             HiddenSelection::Last,
         )
+        .map(DecoderScratch::with_persistent_projection_bindings)
     }
 
     pub(super) fn allocate_verify_scratch(
@@ -683,6 +687,7 @@ impl Qwen35Decoder {
             LogitsSelection::All,
             HiddenSelection::All,
         )
+        .map(DecoderScratch::with_persistent_projection_bindings)
     }
 
     /// Target verification with token IDs already resident on CUDA.
@@ -985,6 +990,7 @@ impl Qwen35Decoder {
                         FullAttentionRequest {
                             layer_index: layer.index,
                             phase: DecoderPhase::Prefill,
+                            persistent_projection_bindings: scratch.persistent_projection_bindings,
                             start_position,
                             geometry: *geometry,
                             weights: full_attention,
@@ -1650,6 +1656,7 @@ impl Qwen35Decoder {
                             FullAttentionRequest {
                                 layer_index: layer.index,
                                 phase,
+                                persistent_projection_bindings: scratch.persistent_projection_bindings,
                                 start_position,
                                 geometry: *geometry,
                                 weights: full_attention,
@@ -1796,6 +1803,7 @@ pub(super) struct DecoderScratch {
     vocab_size: usize,
     logit_rows: usize,
     hidden_rows: usize,
+    persistent_projection_bindings: bool,
 }
 
 impl DecoderScratch {
@@ -1827,7 +1835,13 @@ impl DecoderScratch {
             vocab_size,
             logit_rows,
             hidden_rows,
+            persistent_projection_bindings: false,
         })
+    }
+
+    fn with_persistent_projection_bindings(mut self) -> Self {
+        self.persistent_projection_bindings = true;
+        self
     }
 
     fn validate_contract(

@@ -91,6 +91,10 @@ name = "qwen35_mtp_bench"
 required-features = ["qwen35-cuda"]
 
 [[example]]
+name = "qwen35_recipe_prepare"
+required-features = ["qwen35-cuda"]
+
+[[example]]
 name = "d3_smoke"
 required-features = ["cuda"]
 

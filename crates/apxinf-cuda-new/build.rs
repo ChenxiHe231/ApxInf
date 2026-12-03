@@ -451,6 +451,19 @@ fn main() {
     // any later native edit changes the fingerprint and disables the alias.
     let final_gemm_legacy_id = (!build_id_overridden && target == "aarch64-unknown-linux-gnu")
         .then(|| match id.as_str() {
+            // M-only BF16/NVFP4 range selection leaves the reviewed parent's
+            // providers, kernels, configuration IDs and ABI unchanged. These
+            // exact build IDs keep its measured recipes usable; another native
+            // edit invalidates this alias in the usual way.
+            "gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3" => {
+                Some("gemm-kb1-bb23d65e2247664ba58ac5c3284fd7bb")
+            } // SM110a
+            "gemm-kb1-15df54cd86ce6dc7fef36a6e56ed7db6" => {
+                Some("gemm-kb1-0df81e227cb4a241a00bc6edae6f1f8e")
+            } // SM110 / CUTLASS SM110a
+            "gemm-kb1-8b146483d1517a74f6694da94bc5f3da" => {
+                Some("gemm-kb1-a19af47548e6ff4b8f2117ac12252682")
+            } // SM101 / CUTLASS SM101a
             "gemm-kb1-f51573015db23175e0203f8d2c760a8a" => {
                 Some("gemm-kb1-2e8db09abe093fa5281a6de21dc887c4")
             } // SM101

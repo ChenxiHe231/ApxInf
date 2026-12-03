@@ -1,0 +1,320 @@
+{
+  "schema": "apxinf.qwen35.recipe_coverage.v1",
+  "accepted_scope": "Missing-recipe diagnosis and repair, default single-Thor NVFP4 / dynamic FP8 KV text profile",
+  "formal_performance_result": false,
+  "base_commit": "b08c3faf01bb1933f727e22ef3044ea00e3c4b3d",
+  "hardware": {
+    "tested_host": "thor-2",
+    "sm": 110,
+    "cutlass_arch": "sm_110a",
+    "sms": 20,
+    "toolkit": 13020,
+    "cuda": 1302,
+    "driver": 1302,
+    "cublaslt": 130401,
+    "thor_u": "Not run: Shanghai Orin end0 carrier=0"
+  },
+  "runtime": {
+    "model": "Qwen3.6-35B-A3B-NVFP4",
+    "activation": "nvfp4",
+    "kv": "fp8_dynamic",
+    "graphs": true,
+    "gdn_graph": "full",
+    "input_limit": 65536,
+    "output_limit": 4096,
+    "kv_capacity": 69635,
+    "autotune_during_validation_or_live_demo": false,
+    "require_exact_only": false,
+    "allow_fallback_policy_retained": true
+  },
+  "baseline": {
+    "performance_result": false,
+    "completed_aios_requests": 12,
+    "all_http_200": true,
+    "all_timeline_complete": true,
+    "model_http_calls": 50,
+    "fallback_prepare_by_quantization": {
+      "0": 7140,
+      "1": 6240,
+      "4": 6120
+    },
+    "fallback_family_count": 9,
+    "fallback_unique_contracts": 447,
+    "attention_prepare_reports": 0,
+    "sampling": "requests omit temperature; checkpoint do_sample=true; observed scalar system prefix cache path",
+    "baseline_native_id": "gemm-kb1-bb23d65e2247664ba58ac5c3284fd7bb",
+    "causes": [
+      "No current exact recipe for varying scalar prefill/suffix M in BF16/NVFP4; range reuse is disabled for these quantizations",
+      "FP8 projection M falls in gaps between sparse donors; nearest compatible geometry exceeds max(256,M/8)",
+      "No generic Attention recipe fallback observed; dedicated dynamic-FP8 Attention path is separate"
+    ],
+    "limitations": [
+      "HTTP 200 is not business-success proof",
+      "Prepare counts are not kernel time or critical-path share",
+      "Sampling intentionally selects scalar; this is not missing-recipe fallback"
+    ]
+  },
+  "final_demo": {
+    "performance_result": false,
+    "completed_aios_requests": 11,
+    "all_http_200": true,
+    "all_timeline_complete": true,
+    "model_http_calls": 44,
+    "model_http_success": 44,
+    "readiness_gets_excluded": 301,
+    "demo_sha256": "3e616fc17bed4f61d3ea76aaf1d814f991c9b2705db6546493adf695d39db7ba",
+    "traffic_sha256": "37d39dd95591a2adb3b77eaa272b376db52c72cd7f7c13b3d12675f08f63907f",
+    "final_gemm_prepare_reports": 20370,
+    "final_gemm_sources": {
+      "compatible-exact-recipe": 32,
+      "memory-recipe": 7369,
+      "recipe": 99,
+      "range-recipe": 12870
+    },
+    "final_gemm_fallback_prepares": 0,
+    "final_attention_prepare_reports": 0,
+    "optional_navigation_followup": "Not triggered in final replay; baseline had one extra followup. Real tool results and sampled outputs vary; do not compare E2E timing."
+  },
+  "recipes": {
+    "original_files": 1244,
+    "new_measured_files": 742,
+    "total_files": 1986,
+    "original_unchanged": true,
+    "serving_recipes_unchanged": true,
+    "indexes_consistent": true,
+    "build": "gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3",
+    "compatible_parent": "gemm-kb1-bb23d65e2247664ba58ac5c3284fd7bb",
+    "provider_compatibility_hash": "41afa3e4c96d110df0025b89e4195706",
+    "bundle": {
+      "file": "qwen36-thor2-sm110a-64k-recipes.tar.gz",
+      "sha256": "099c29c0a99566f1659d2936af35b6ac215fe083ee136c4a57d3bf58bdb847b7",
+      "bytes": 199325,
+      "recipe_files": 1986
+    }
+  },
+  "shape_analysis": {
+    "full_key_families": 13,
+    "target_families": 9,
+    "target_m_domain": [
+      1,
+      65536
+    ],
+    "mtp_teacher_families": 2,
+    "mtp_teacher_m_domain": [
+      1,
+      2048
+    ],
+    "mtp_small_families": 2,
+    "mtp_small_m_domain": [
+      1,
+      4
+    ],
+    "integer_window_geometry_gaps": 0,
+    "coverage_is_not_universal_restoration_or_fastest_proof": true
+  },
+  "validation_history": {
+    "completed_tuning_cases": 99,
+    "initial_calibration": "65 completed cases retained; 4-row transient/persistent Graph projection-binding bug fixed; remaining 31 completed without retuning the first 65",
+    "initial_independent_cases": 55,
+    "initial_restore_misses": [
+      {
+        "m": 16383,
+        "n": 8192,
+        "k": 2048,
+        "quant": "fp8"
+      },
+      {
+        "m": 16385,
+        "n": 8192,
+        "k": 2048,
+        "quant": "fp8"
+      }
+    ],
+    "expanded_region_cases": 17,
+    "expanded_restore_miss": [
+      {
+        "m": 24001,
+        "n": 2048,
+        "k": 4096,
+        "quant": "fp8"
+      }
+    ],
+    "resolution": "All three observed misses were independently measured and rechecked, with additional nearby lengths. Previous passing unaffected cases retained. No thresholds relaxed.",
+    "final_region_cases": 7,
+    "long_decode_cases": {
+      "cases": 2,
+      "input_tokens": 65536,
+      "output_tokens": 4096,
+      "scalar_and_mtp": true,
+      "zero_fallback": true,
+      "recipes_and_indexes_unchanged": true
+    },
+    "synthetic_outputs": "Token count, token-ID validity and context-commit checks; digests are diagnostic, not a model-quality or scalar/MTP equivalence gate."
+  },
+  "correctness": {
+    "final_native_gate_tests": [
+      "gpu_e2e_bf16_recipe_range_boundaries_and_64k",
+      "gpu_e2e_bf16_range_preserves_repacked_weight_selection",
+      "nvfp4_range_recipe_signed_scales_graph_and_64k",
+      "gpu_e2e_source_verified_legacy_recipe_restores_exact_shape",
+      "strict_recipes integration"
+    ],
+    "reused_unchanged_provider_evidence": [
+      "gpu_e2e_fp8_recipe_range_prepares_actual_odd_m",
+      "nvfp4_all_candidates_match_reference"
+    ],
+    "model_binding_test": "projection_sessions_reject_temporary_prefix_bindings",
+    "cpu_tests": 4,
+    "model_family_boundaries": "passed",
+    "coverage": "signed independent operator oracles, nontrivial scales, finite/guarded outputs, readonly inputs/weights/scales, Graph replay, tiny/window/64K boundaries and strict rejection"
+  },
+  "short_screen": {
+    "formal": false,
+    "provenance": "Earlier candidate; reviewed provider/kernel compatibility unchanged. Final service validated separately.",
+    "warmups": 2,
+    "repeats": 3,
+    "scope": "native TTFT, identical unmodified real streaming requests and system-cache scope, 2 warmup / 3 measured; sampled output lengths may differ, so total HTTP latency is not compared",
+    "cases": [
+      {
+        "case": 0,
+        "same_input_and_cache_scope": true,
+        "original_ttft_ms": 240.376595,
+        "prepared_ttft_ms": 142.483117,
+        "latency_change_percent": -40.72504563100247
+      },
+      {
+        "case": 1,
+        "same_input_and_cache_scope": true,
+        "original_ttft_ms": 272.023272,
+        "prepared_ttft_ms": 176.610961,
+        "latency_change_percent": -35.075054534304705
+      }
+    ],
+    "strong_exact_comparison": "Early range-only screen was about 4–6% slower than per-shape exact-tuned prepared paths; final strategy keeps exact hot shapes and range reuse for unseen lengths."
+  },
+  "paired_profiler": {
+    "formal": false,
+    "scope": "Same final-source diagnostic ELF, two banks; capture excludes prefix setup and includes append477 plus 8 output tokens after prefix8099",
+    "binary_sha256": "e2ce0e35f429ba9276cc95d3e6acfc97415bbff7f2182a91356119e8febeb81d",
+    "sparse_generic_unpack_instances": 260,
+    "prepared_generic_unpack_instances": 0,
+    "no_overlapping_kernel_sum_used_as_critical_path_fraction": true
+  },
+  "source_sha256": {
+    "crates/apxinf-cuda-new/build.rs": "f4d78a2443bba8a4dfd6815c9b87c5d45334538d46a5c48e7638674cffd58e1c",
+    "crates/apxinf-cuda-new/native/adapters/gemm/execution.cpp": "b07b928df6a309ac5c10d9dd743efaa84e1afe41921aa37b5f0de77a306b637c",
+    "crates/apxinf-cuda-new/src/ops/tests/backend_framework.rs": "7a668becf484f6848cafb66e76fea7d50332b306d61ded5cc4052a3488651ad0",
+    "crates/apxinf-cuda-new/src/ops/tests/precision/nvfp4_precision.rs": "dcda46c47c928750228e325ed2faf5e24c75e35d58161ada62be859a4a9a2b3e",
+    "crates/apxinf-model/src/qwen35moe/attention_backend.rs": "a957199ef4d750a1cf923d820dfd95bdc93ab2f7114ed024c80aec73a7c7705c",
+    "crates/apxinf-model/src/qwen35moe/decoder.rs": "6ab41b2627a19dd6c09df3659059df0bff801c8141626668f04c9c627e1283a7",
+    "crates/apxinf-model/examples/qwen35_recipe_prepare.rs": "e6861a62a2f5cce9c2060972eaa2de1a490738163789e85705db0f45c7ff053a",
+    "scripts/plan_qwen35_recipes.py": "f54b0984feb609d776ed17500b91ba0dfed11471d2fd3cfafd5dfc850633dbd9",
+    "scripts/test_plan_qwen35_recipes.py": "495394301ef82a45e4c769da5252e2b6c325b410a17715e12af365101d28f681"
+  },
+  "server_binary_sha256": "fb2897482c4ac8d7502b3c64aae4e4f8af32fb92e8c95d148693c73a0eeb0c5b",
+  "preparer_binary_sha256": "74c0026b55e10c45c027f4770c7eff3feb61a93decb2d765b8076d0500b22dd6",
+  "server_log_sha256": "a9514cd6a451458d6826db00e952f1ed8236e6a86c2581aa101e50309c3511b6",
+  "phase_receipts": {
+    "candidate-gates-01": {
+      "completed": true,
+      "performance_result": false,
+      "strict_recipe_test_passed": true,
+      "receipt_sha256": "382f19c69f74681e7cd50eb9dfe5bb9d88ccd7e436c2ccbfcd86cbf41fa6ef75",
+      "resource_cleanup": {
+        "clocks_restored": true,
+        "owners_after": [],
+        "cleanup_errors": []
+      }
+    },
+    "candidate-gates-02": {
+      "completed": true,
+      "performance_result": false,
+      "strict_recipe_test_passed": true,
+      "receipt_sha256": "86c22f2c77ddd7f1bce866cf0a6b18698d9c3480754871aa49eb030a6c1ae3b7",
+      "resource_cleanup": {
+        "clocks_restored": true,
+        "owners_after": [],
+        "cleanup_errors": []
+      }
+    },
+    "prepare-64k-02": {
+      "completed": false,
+      "performance_result": false,
+      "error": "AssertionError('/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage/run-20261203/prepare-64k-02/validate')",
+      "binary_sha256": "74c0026b55e10c45c027f4770c7eff3feb61a93decb2d765b8076d0500b22dd6",
+      "receipt_sha256": "b66bf45205c71abd50f7144e7b99d39de9ddd37657fc36c70435c294077c9490",
+      "resource_cleanup": {
+        "clocks_restored": true,
+        "owners_after": [],
+        "cleanup_errors": []
+      }
+    },
+    "restore-gaps-01": {
+      "completed": false,
+      "performance_result": false,
+      "error": "AssertionError()",
+      "receipt_sha256": "07a3c50c5498988b58130f953a1766bb73c10ec16a02422751070fce440688dc",
+      "resource_cleanup": {
+        "clocks_restored": true,
+        "owners_after": [],
+        "cleanup_errors": []
+      }
+    },
+    "restore-gaps-02": {
+      "completed": true,
+      "performance_result": false,
+      "validation_cases": 7,
+      "validation_zero_fallback": true,
+      "validation_recipes_unchanged": true,
+      "receipt_sha256": "71d3d2c5727ba047431a1f2a9f6cb3613bb750551be6e5d9a7943b803f1b5550",
+      "resource_cleanup": {
+        "clocks_restored": true,
+        "owners_after": [],
+        "cleanup_errors": []
+      }
+    },
+    "profile-paths-02": {
+      "completed": true,
+      "performance_result": false,
+      "binary_sha256": "e2ce0e35f429ba9276cc95d3e6acfc97415bbff7f2182a91356119e8febeb81d",
+      "receipt_sha256": "fb5f99b6c909f63a29959ca8dc3164a1a57549dc0f1531b557fe7e020e835b9a",
+      "resource_cleanup": {
+        "clocks_restored": true,
+        "owners_after": [],
+        "cleanup_errors": []
+      }
+    },
+    "long-decode-01": {
+      "completed": true,
+      "performance_result": false,
+      "validation_cases": 2,
+      "validation_zero_fallback": true,
+      "validation_recipes_unchanged": true,
+      "receipt_sha256": "0a6407bffb2ea78a553f9908e96c0674e4160c922086f0f2f54ef8ba5d8f457f",
+      "resource_cleanup": {
+        "clocks_restored": true,
+        "owners_after": [],
+        "cleanup_errors": []
+      }
+    },
+    "final-live-01": {
+      "completed": true,
+      "performance_result": false,
+      "binary_sha256": "fb2897482c4ac8d7502b3c64aae4e4f8af32fb92e8c95d148693c73a0eeb0c5b",
+      "receipt_sha256": "14f93f5851f827a9fa71c2b34fb79c309369c59b4701f2c02e7682c296c1c2fd",
+      "resource_cleanup": {
+        "clocks_restored": true,
+        "owners_after": [],
+        "cleanup_errors": []
+      }
+    }
+  },
+  "remote_artifacts": "/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage/run-20261203",
+  "build_overlays": "Task-specific root binary name points to original src/main.rs; private profiling example changes only exact-only lookup and non-formal metadata. These manifest overlays do not ship.",
+  "limitations": [
+    "No formal model performance or full model-quality matrix acceptance",
+    "No claim every eligible M has fastest tactics or universally restorable donors",
+    "Default text precision/layout/policy/device only; image, other precision, parallel and Thor-U need separate validation",
+    "AIOS HTTP/timeline completion is not independent business-result verification"
+  ]
+}

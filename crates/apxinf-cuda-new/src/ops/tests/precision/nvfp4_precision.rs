@@ -131,6 +131,128 @@ fn packed_scale_tensor(
 }
 
 #[test]
+fn nvfp4_range_recipe_signed_scales_graph_and_64k() {
+    if CudaContext::new_with_autotune(0, false).unwrap().caps().sm < 100 {
+        return;
+    }
+    for m in [1, 2, 3, 4, 63, 64, 127, 128, 129, 477, 8099, 65535, 65536] {
+        let directory = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../devlocal/recipe-coverage/tests")
+            .join(format!("nvfp4-range-{}-{m}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let ctx = CudaContext::new_with_options(0, false, Some(&directory)).unwrap();
+        let (n, k, block) = (256usize, 512usize, 16u32);
+        let donor_m = if m == 65536 { m - 1 } else { m + 1 };
+        let activation = |rows| {
+            bytes_tensor(
+                0,
+                vec![rows, k / 2],
+                DType::E2M1Pair,
+                &(0..rows * k / 2)
+                    .map(|i| if (i / (k / 2)) % 2 == 0 { 0x22 } else { 0xAA })
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let scales = |rows| {
+            packed_scale_tensor(
+                &ctx,
+                &(0..rows * k / 16)
+                    .map(|i| if (i / (k / 16)) % 2 == 0 { 0x30 } else { 0x38 })
+                    .collect::<Vec<_>>(),
+                rows,
+                k,
+                block,
+            )
+            .unwrap()
+        };
+        let b = bytes_tensor(
+            0,
+            vec![n, k / 2],
+            DType::E2M1Pair,
+            &(0..n * k / 2)
+                .map(|i| if (i / (k / 2)) % 2 == 0 { 0x22 } else { 0xAA })
+                .collect::<Vec<_>>(),
+        );
+        let bs = packed_scale_tensor(
+            &ctx,
+            &(0..n * k / 16)
+                .map(|i| if (i / (k / 16)) % 2 == 0 { 0x40 } else { 0x38 })
+                .collect::<Vec<_>>(),
+            n,
+            k,
+            block,
+        )
+        .unwrap();
+        let donor_a = activation(donor_m);
+        let donor_s = scales(donor_m);
+        let mut donor_out = zeros_tensor(0, vec![donor_m, n], DType::BF16);
+        let mut args =
+            GemmArgs::block_quantized(&donor_a, &donor_s, &b, &bs, block, 0.375, &mut donor_out);
+        args.policy.online_tune = false;
+        let normalized =
+            super::contracts::normalize(&ctx, args, super::contracts::Semantic::Gemm, None)
+                .unwrap();
+        super::execution::seed_recipe(&ctx, &normalized, 3, 4, 1, 0).unwrap();
+        drop(normalized);
+        let a = activation(m);
+        let a_scales = scales(m);
+        let read = |t: &Tensor| {
+            let b = crate::CudaBuffer::from_tensor(t).unwrap();
+            let mut out = vec![0; b.len()];
+            b.copy_to_host(&mut out).unwrap();
+            out
+        };
+        let before = [read(&a), read(&a_scales), read(&b), read(&bs)];
+        let backing = crate::CudaBuffer::alloc(m * n * 2 + 64, 0).unwrap();
+        let initial = vec![0xA5; m * n * 2 + 64];
+        backing.copy_from_host(&initial).unwrap();
+        let mut out = backing
+            .view(32, m * n * 2)
+            .unwrap()
+            .as_tensor(apxinf_core::Shape::new(vec![m, n]), DType::BF16)
+            .unwrap();
+        let mut args = GemmArgs::block_quantized(&a, &a_scales, &b, &bs, block, 0.375, &mut out);
+        args.policy.online_tune = false;
+        let normalized =
+            super::contracts::normalize(&ctx, args, super::contracts::Semantic::Gemm, None)
+                .unwrap();
+        let execution = super::execution::prepare(&ctx, normalized).unwrap();
+        assert!(
+            execution.summary().contains("source=range-recipe:"),
+            "M={m}: {}",
+            execution.summary()
+        );
+        assert_eq!(read(&out), initial[32..initial.len() - 32]);
+        execution.enqueue().unwrap();
+        let graph = crate::capture(&ctx, || execution.enqueue()).unwrap();
+        graph.replay().unwrap();
+        ctx.synchronize().unwrap();
+        for (i, actual) in values(&out).into_iter().enumerate() {
+            let row = i / n;
+            let col = i % n;
+            let a = if row % 2 == 0 { 0.5 } else { -1.0 };
+            let b = if col % 2 == 0 { 2.0 } else { -1.0 };
+            assert_eq!(
+                actual,
+                k as f32 * 0.375 * a * b,
+                "M={m} row={row} col={col}"
+            );
+        }
+        assert_eq!([read(&a), read(&a_scales), read(&b), read(&bs)], before);
+        let mut after = vec![0; initial.len()];
+        backing.copy_to_host(&mut after).unwrap();
+        assert_eq!(&after[..32], &initial[..32]);
+        assert_eq!(&after[after.len() - 32..], &initial[initial.len() - 32..]);
+        assert_eq!(
+            std::fs::read_dir(&directory).unwrap().count(),
+            1,
+            "borrowed recipe became an exact record"
+        );
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+}
+
+#[test]
 fn nvfp4_all_candidates_match_reference() {
     if CudaContext::new(0).unwrap().caps().sm < 100 {
         return;
