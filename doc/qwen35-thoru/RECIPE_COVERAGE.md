@@ -1,5 +1,9 @@
 # Qwen3.6 AIOS recipe 缺口与 64K 范围
 
+2026-12-04 已在最新 Final 基线上重新完成准备和恢复检查，交付 1,986 条配方。
+最新结果、配套源码与使用方式见 [本轮准备报告](RECIPE_PREPARATION_FINAL_20261204.md)。
+该结果仍不代表完整模型正确性或正式性能验收通过；下文为上一轮记录。
+
 适用配置：Qwen3.6-35B-A3B-NVFP4、NVFP4 MoE、动态 FP8 KV、单卡
 Thor（SM110a）、CUDA Graph/full GDN。调查基于 Final
 `b08c3faf01bb1933f727e22ef3044ea00e3c4b3d`。FP8 KV 与投影 GEMM
