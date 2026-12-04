@@ -555,9 +555,10 @@ fn common_token_prefix(left: &[u32], right: &[u32]) -> usize {
 
 /// Cumulative decoding is required because byte-fallback tokens may not be
 /// valid UTF-8 in isolation. We publish only the prefix that was unchanged by
-/// the following token, then flush the final suffix when generation ends. This
-/// gives token-granular output with a one-token stabilization delay and never
-/// exposes a replacement character that a later token would repair.
+/// the following complete decode, then flush the final suffix when generation
+/// ends. Incomplete UTF-8 can decode to the same U+FFFD across several tokens,
+/// so a one-token delay alone is insufficient.
+/// Literal U+FFFD and incomplete final bytes are preserved by the final flush.
 struct IncrementalTextDecoder<'a> {
     tokenizer: &'a Tokenizer,
     token_ids: Vec<u32>,
@@ -581,6 +582,13 @@ impl<'a> IncrementalTextDecoder<'a> {
             .tokenizer
             .decode_with_options(&self.token_ids, false)
             .map_err(|error| error.to_string())?;
+        // A partial character may produce the same replacement for several
+        // tokens. ByteFallback may even replace the entire pending byte run,
+        // including valid text before that character. Keep the last complete
+        // decode as our comparison point until the byte sequence is complete.
+        if current.ends_with('\u{fffd}') {
+            return Ok(None);
+        }
         let stable_end = common_prefix_bytes(&self.previous, &current);
         if stable_end < self.emitted_bytes {
             return Err("tokenizer changed text that was already streamed".into());
@@ -787,5 +795,193 @@ fn text_content(
             "message content must be text",
             Some(format!("messages[{index}].content")),
         )),
+    }
+}
+
+#[cfg(test)]
+mod incremental_decode_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Fixture {
+        tokenizer: Tokenizer,
+        directory: PathBuf,
+    }
+
+    impl Fixture {
+        fn new(byte_fallback: bool) -> Self {
+            // Use real HF decoders, with one token per byte to force splits
+            // inside UTF-8 characters without depending on model downloads.
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let directory = std::env::temp_dir().join(format!(
+                "apxinf-decode-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&directory).unwrap();
+            let mut vocab = Map::new();
+            let mut extra = 256;
+            for byte in 0u32..256 {
+                let token = if byte_fallback {
+                    format!("<0x{byte:02X}>")
+                } else {
+                    let codepoint = if matches!(byte, 33..=126 | 161..=172 | 174..=255) {
+                        byte
+                    } else {
+                        extra += 1;
+                        extra - 1
+                    };
+                    char::from_u32(codepoint).unwrap().to_string()
+                };
+                vocab.insert(token, Value::from(byte));
+            }
+            vocab.insert("[UNK]".into(), Value::from(256));
+            let path = directory.join("tokenizer.json");
+            std::fs::write(
+                &path,
+                serde_json::json!({
+                    "version": "1.0",
+                    "model": {"type": "WordLevel", "vocab": vocab, "unk_token": "[UNK]"},
+                    "decoder": if byte_fallback {
+                        serde_json::json!({"type": "ByteFallback"})
+                    } else {
+                        serde_json::json!({"type": "ByteLevel", "add_prefix_space": false,
+                            "trim_offsets": true, "use_regex": true})
+                    }
+                })
+                .to_string(),
+            )
+            .unwrap();
+            Self {
+                tokenizer: Tokenizer::from_file(path).unwrap(),
+                directory,
+            }
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.directory).unwrap();
+        }
+    }
+
+    fn check_stream(tokenizer: &Tokenizer, bytes: &[u8]) {
+        let ids: Vec<u32> = bytes.iter().map(|&byte| u32::from(byte)).collect();
+        check_ids(tokenizer, &ids);
+    }
+
+    fn check_ids(tokenizer: &Tokenizer, ids: &[u32]) {
+        let expected = tokenizer.decode_with_options(ids, false).unwrap();
+        let mut decoder = IncrementalTextDecoder::new(tokenizer);
+        let mut streamed = String::new();
+        for &id in ids {
+            if let Some(delta) = decoder.push(id).unwrap() {
+                streamed.push_str(&delta);
+            }
+            assert!(
+                expected.starts_with(&streamed),
+                "premature output: {streamed:?} vs {expected:?}"
+            );
+        }
+        if let Some(delta) = decoder.finish(&expected).unwrap() {
+            streamed.push_str(&delta);
+        }
+        assert_eq!(streamed, expected);
+    }
+
+    #[test]
+    fn split_utf8_never_streams_temporary_replacement_characters() {
+        for byte_fallback in [false, true] {
+            let fixture = Fixture::new(byte_fallback);
+            // Three/four-byte characters remain U+FFFD for multiple tokens.
+            for text in [
+                "你",
+                "😀",
+                "a你好𠮷🦀z",
+                "<tool_call>{\"城市\":\"上海😀\"}</tool_call>",
+            ] {
+                check_stream(&fixture.tokenizer, text.as_bytes());
+            }
+        }
+    }
+
+    #[test]
+    fn literal_replacement_characters_and_incomplete_final_bytes_are_preserved() {
+        for byte_fallback in [false, true] {
+            let fixture = Fixture::new(byte_fallback);
+            for text in ["", "�", "a�", "�你好�!", "a��z"] {
+                check_stream(&fixture.tokenizer, text.as_bytes());
+            }
+            for bytes in [&b"a\xf0\x9f\x98"[..], &b"\xe4\xbd"[..], &b"a\xffb"[..]] {
+                check_stream(&fixture.tokenizer, bytes);
+            }
+        }
+    }
+
+    #[test]
+    fn ascii_and_completed_unicode_stream_before_finish() {
+        for byte_fallback in [false, true] {
+            let fixture = Fixture::new(byte_fallback);
+            let mut decoder = IncrementalTextDecoder::new(&fixture.tokenizer);
+            assert_eq!(decoder.push(u32::from(b'a')).unwrap(), None);
+            assert_eq!(decoder.push(u32::from(b'b')).unwrap().as_deref(), Some("a"));
+            let mut emitted = String::from("a");
+            for &byte in "😀z".as_bytes() {
+                if let Some(delta) = decoder.push(u32::from(byte)).unwrap() {
+                    emitted.push_str(&delta);
+                }
+            }
+            assert_eq!(emitted, "ab😀");
+            assert_eq!(decoder.finish("ab😀z").unwrap().as_deref(), Some("z"));
+        }
+    }
+
+    #[test]
+    fn final_decode_still_rejects_changes_to_published_text() {
+        let fixture = Fixture::new(false);
+        let mut decoder = IncrementalTextDecoder::new(&fixture.tokenizer);
+        decoder.push(u32::from(b'a')).unwrap();
+        assert_eq!(decoder.push(u32::from(b'b')).unwrap().as_deref(), Some("a"));
+        assert!(decoder
+            .finish("xb")
+            .unwrap_err()
+            .contains("already streamed"));
+    }
+
+    #[test]
+    #[ignore = "requires APXINF_TEST_TOKENIZER pointing to a Qwen tokenizer.json"]
+    fn checkpoint_tokenizer_matches_full_decode() {
+        let tokenizer =
+            Tokenizer::from_file(std::env::var("APXINF_TEST_TOKENIZER").unwrap()).unwrap();
+        let mut extra = 256;
+        let mut byte_ids = Vec::new();
+        for byte in 0u32..256 {
+            let codepoint = if matches!(byte, 33..=126 | 161..=172 | 174..=255) {
+                byte
+            } else {
+                extra += 1;
+                extra - 1
+            };
+            byte_ids.push(
+                tokenizer
+                    .token_to_id(&char::from_u32(codepoint).unwrap().to_string())
+                    .unwrap(),
+            );
+        }
+        for text in [
+            "你好，上海！😀𠮷🦀",
+            "a�b",
+            "<tool_call>{\"城市\":\"上海😀\"}</tool_call>",
+        ] {
+            check_ids(&tokenizer, &tokenizer.encode(text).unwrap());
+            // Force one vocabulary token per byte: normal encoding may merge
+            // complete characters and miss the regression entirely.
+            let ids = text
+                .bytes()
+                .map(|byte| byte_ids[usize::from(byte)])
+                .collect::<Vec<_>>();
+            assert_eq!(tokenizer.decode_with_options(&ids, false).unwrap(), text);
+            check_ids(&tokenizer, &ids);
+        }
     }
 }
