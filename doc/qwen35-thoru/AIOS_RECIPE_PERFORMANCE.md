@@ -1,5 +1,9 @@
 # AIOS recipe 修复：正式性能门禁未通过
 
+2026-12-04 补充：旧 50-call fixture 缺少 MCP schema，不能直接代表完整业务
+质量。官方源码整模对照、106-tool 实际运行和 3 个恢复缺口的修复见
+[完整模型参考检查](AIOS_FULL_MODEL_REFERENCE.md)。正式性能验收仍未通过。
+
 `31f6f2d6e7432423bd5487fb8941e8966a9de21c` 已推送至
 `ChenxiHe231/ApxInf:codex/aios-recipe-coverage`。
 目前没有可接受的完整 demo TTFT、TPOT 或端到端加速百分比。

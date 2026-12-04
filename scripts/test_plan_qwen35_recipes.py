@@ -22,6 +22,23 @@ class Coverage(unittest.TestCase):
         self.assertEqual(covered_intervals(old+new, 65536)[1], [])
         self.assertTrue(all(1 <= p <= 65536 for p in new))
 
+    def test_exact_only_repair_is_not_counted_as_range_coverage(self):
+        v = ['9', '0', '128', '32', '2048', '2', '2', '0', '2', '0', '0', '0',
+             '0', '32', '32', '0', '0', '0', '0', '0', '0', '0', '32', '1', '1',
+             '268435456', '1', '0']
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            keys = []
+            for m in [128, 4096]:
+                v[2] = str(m)
+                key = 'gemm-recipe-v11|ns|current|op|' + '|'.join(v)
+                keys.append(key)
+                (root / f'{fnv1a64(key):x}.recipe').write_text(key + '\n1 1 1 0\n')
+            (root / 'gemm-range-exclusions-v1.txt').write_text(keys[0] + '\n')
+            families, excluded = inventory(root, 'current', [], 65536)
+            self.assertEqual(families[0]['donors'], [4096])
+            self.assertIn(keys[0], excluded)
+
     def test_aliases_do_not_merge_other_key_fields(self):
         # version/semantic/M/N/K/types/quant/layout/numerics/immutability,
         # all alignments, scale-vector size, scale predicates and policy.
