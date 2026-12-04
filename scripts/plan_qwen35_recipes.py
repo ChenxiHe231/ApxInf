@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 import re
 
-from build_gemm_range_index import fnv1a64
+from build_gemm_range_index import fnv1a64, read_exclusions
 
 
 def covered_intervals(donors, maximum):
@@ -83,10 +83,14 @@ def family_domain(v, maximum):
 def inventory(directory, current_build, compatible_builds, maximum):
     families, excluded = {}, []
     accepted = {current_build, *compatible_builds}
+    exact_only = read_exclusions(directory, "gemm")
     for path in sorted(directory.glob('*.recipe')):
         lines = path.read_text().splitlines()
         if len(lines) != 2 or path.name != f'{fnv1a64(lines[0]):x}.recipe':
             raise ValueError(f'malformed recipe or filename/key mismatch: {path}')
+        if lines[0] in exact_only:
+            excluded.append(lines[0])
+            continue
         a = lines[0].split('|')
         if a[0] != 'gemm-recipe-v11' or a[2] not in accepted:
             continue
