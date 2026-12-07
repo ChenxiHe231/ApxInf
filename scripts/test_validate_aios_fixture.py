@@ -29,6 +29,19 @@ class FixtureGate(unittest.TestCase):
         self.assertFalse(result["fixture_valid"])
         self.assertEqual(result["fixture_issues"][0]["prefix"], "mcp__bocha__")
 
+    def test_provider_presence_does_not_prove_required_capability(self):
+        result = audit([call()], ["mcp__amap__"], ["mcp__amap__routing"])
+        self.assertFalse(result["fixture_valid"])
+        self.assertEqual(result["fixture_issues"][0]["tool"], "mcp__amap__routing")
+        self.assertTrue(result["model_protocol_valid"])
+
+    def test_required_capability_does_not_whitelist_unknown_response(self):
+        row = call()
+        row["reference_response"]["choices"][0]["message"]["tool_calls"][0]["function"]["name"] = "unknown"
+        result = audit([row], required_names=["mcp__amap__weather"])
+        self.assertTrue(result["fixture_valid"])
+        self.assertFalse(result["model_protocol_valid"])
+
     def test_unknown_response_is_model_failure_not_missing_fixture(self):
         row = call()
         row["reference_response"]["choices"][0]["message"]["tool_calls"][0]["function"]["name"] = "unknown"

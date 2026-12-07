@@ -42,7 +42,7 @@ def read_calls(path):
     return calls
 
 
-def audit(calls, required_prefixes=()):
+def audit(calls, required_prefixes=(), required_names=()):
     fixture, protocol, history = [], [], []
     response_count = 0
     counts = set()
@@ -69,6 +69,9 @@ def audit(calls, required_prefixes=()):
         for prefix in required_prefixes:
             if not any(name.startswith(prefix) for name in names):
                 issue(fixture, "required tool provider absent", prefix=prefix)
+        for name in required_names:
+            if name not in registry:
+                issue(fixture, "required tool absent", tool=name)
         for message in request["messages"]:
             for call in message.get("tool_calls", []) or []:
                 name = call.get("function", {}).get("name")
@@ -126,9 +129,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
     parser.add_argument("--require-tool-prefix", action="append", default=[])
+    parser.add_argument("--require-tool-name", action="append", default=[],
+                        help="Require a concrete capability; a provider prefix alone is insufficient")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    result = audit(read_calls(args.input), args.require_tool_prefix)
+    result = audit(read_calls(args.input), args.require_tool_prefix, args.require_tool_name)
     body = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
     if args.output:
         args.output.write_text(body)
