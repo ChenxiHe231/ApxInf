@@ -41,15 +41,17 @@ relative to the process working directory unless explicitly absolute. Generated
 recipes are ignored by Git except for explicitly curated bundles below, and
 writes require a writable directory.
 
-The opt-in [Thor AIOS dynamic FP8 KV candidate bundle](nvidia/thor-sm110/cuda13.2-cublas13.4/aios-dynamic-fp8-kv-64k/README.md)
-contains 1,994 recipe files and their range indexes. The five exact additions
-are published to Final at the user's request, with acceptance still pending.
-Set `--tuning-dir` explicitly;
-placing this directory in the repository does not enable it by default.
-[Current acceptance](../../doc/qwen35-thoru/AIOS_RECIPE_GAPS_ACCEPTANCE_20261207.md)
-records the five exact repairs, zero fallback in the affected frozen replays,
-894 remaining family/length restoration gaps, and unresolved full-model quality
-and formal performance acceptance. This is not a validated model speedup.
+The opt-in [Thor AIOS dynamic FP8 KV bundle](nvidia/thor-sm110/cuda13.2-cublas13.4/aios-dynamic-fp8-kv-64k/README.md)
+contains 1,997 recipe files, both range indexes and two exact-only GEMM exclusions.
+Its four actual FP8 GEMM families executed natively at every integer M=1..65536:
+262,144 enqueues, zero fallback or unpack-provider selections. The 13-family
+prepare audit also has zero restoration gaps. This applies only to the documented
+Thor-2/model/library/policy compatibility domain, not arbitrary workloads.
+Use `scripts/run_qwen35_aios_fp8_server.py` for compatibility and checksum checks,
+or explicitly set `--tuning-dir`; the bundle is not enabled by its presence alone.
+[Current evidence and fixture corrections](../../doc/qwen35-thoru/AIOS_NATIVE_FP8_DOMAIN_AND_FIXTURE_20261207.md)
+separate native execution coverage from full-model quality and formal timing,
+which remain unaccepted. No model speedup percentage is claimed.
 
 Qwen3.6 AIOS variable-length preparation, the BF16/NVFP4 range extension,
 64K family domains and fresh-process restore checks are documented in

@@ -23,6 +23,8 @@ host_port=${AIOS_HOST_PORT:-8081}
 # playback outside this demo allowlist. An explicit operator override wins.
 cloudmusic_tools=${AIOS_CLOUDMUSIC_TOOLS:-cloud_music_status,cloud_music_search,cloud_music_get_daily_recommend,cloud_music_my_playlists,cloud_music_playlist_detail,cloud_music_album_info,cloud_music_artist_info,cloud_music_my_subscriptions}
 
+# The companion fixture helper may start a fake IVI only on containers explicitly
+# marked for simulation. Real device launches keep their existing behavior.
 # Keep the 64K/4096 model budget and preserve the image's MCP scripts.
 # Bind only timeline outputs; mounting the whole /opt/aios-prec hides
 # rr_mcp.py, mock_mcp.py and schemas, leaving MCP tools unavailable.
@@ -31,6 +33,7 @@ cloudmusic_tools=${AIOS_CLOUDMUSIC_TOOLS:-cloud_music_status,cloud_music_search,
 # settings must be held identical for any baseline-vs-candidate comparison.
 exec docker --context "$docker_context" run --rm --pull=never \
   --platform linux/amd64 --name "$container_name" \
+  --label "apxinf.aios-demo-simulation=${AIOS_DEMO_SIMULATION:-0}" \
   -p "${host_port}:8080" \
   -v "$timeline_root/detailed:/opt/aios-prec/detailed" \
   -v "$timeline_root/current_tag:/opt/aios-prec/current_tag" \

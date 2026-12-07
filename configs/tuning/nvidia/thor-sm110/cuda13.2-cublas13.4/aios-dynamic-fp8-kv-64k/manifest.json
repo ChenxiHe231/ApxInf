@@ -12,11 +12,11 @@
   "input_limit": 65536,
   "output_limit": 4096,
   "kv_capacity": 69635,
-  "base_final": "96c62086b4c12fa5ba6a477dbc7d9afab59e1fcf",
+  "base_final": "1a4dd5a7c50067a285d61e4df7853017d2493467",
   "source_commit": "3f570423414808c84438dd4be0cbd29d36951f32",
   "source_branch": "codex/aios-recipes-final-20261204",
-  "recipe_files": 1994,
-  "new_recipe_files": 8,
+  "recipe_files": 1997,
+  "new_recipe_files": 11,
   "reused_recipe_files": 1986,
   "exact_repairs": [
     {
@@ -28,8 +28,10 @@
       "file": "2cd27fccfe94b4ea.recipe",
       "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|6644|512|2048|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
       "autotuned_choice": "2 2 1 1",
-      "selected_choice": "1 1 1 0",
-      "reason": "freeze the exact cuBLAS/BF16-unpack choice actually used by the live fallback; preserve model numerics"
+      "selected_choice": "2 2 1 1",
+      "reason": "independent native FP8 tuning replaces deliberate unpack path; full-output numerical/safety and domain execution checks passed",
+      "previous_selected_choice": "1 1 1 0",
+      "range_donor": true
     },
     {
       "shape": [
@@ -39,9 +41,11 @@
       ],
       "file": "800b3578b736702d.recipe",
       "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|4664|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
-      "autotuned_choice": "2 2 1 6",
-      "selected_choice": "1 1 1 0",
-      "reason": "freeze the exact cuBLAS/BF16-unpack choice actually used by the live fallback; preserve model numerics"
+      "autotuned_choice": "2 2 1 0",
+      "selected_choice": "2 2 1 0",
+      "reason": "independent native FP8 tuning replaces deliberate unpack path; full-output numerical/safety and domain execution checks passed",
+      "previous_selected_choice": "1 1 1 0",
+      "range_donor": true
     },
     {
       "shape": [
@@ -52,8 +56,10 @@
       "file": "2d9089c1ca271b3b.recipe",
       "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|4459|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
       "autotuned_choice": "2 2 1 0",
-      "selected_choice": "1 1 1 0",
-      "reason": "freeze the exact cuBLAS/BF16-unpack choice actually used by the live fallback; preserve model numerics"
+      "selected_choice": "2 2 1 0",
+      "reason": "independent native FP8 tuning replaces deliberate unpack path; full-output numerical/safety and domain execution checks passed",
+      "previous_selected_choice": "1 1 1 0",
+      "range_donor": true
     },
     {
       "shape": [
@@ -65,7 +71,8 @@
       "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|4598|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
       "autotuned_choice": "2 2 1 2",
       "selected_choice": "2 2 1 2",
-      "reason": "independent exact autotune of a measured live miss; native FP8 candidate, excluded as a range donor; whole-model acceptance pending"
+      "reason": "independent exact autotune of a measured live miss; native FP8 anchor now admitted after full-domain recovery/execution and boundary checks",
+      "range_donor": true
     },
     {
       "shape": [
@@ -77,7 +84,8 @@
       "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|4409|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
       "autotuned_choice": "2 2 1 0",
       "selected_choice": "2 2 1 0",
-      "reason": "independent exact autotune of a measured live miss; native FP8 candidate, excluded as a range donor; whole-model acceptance pending"
+      "reason": "independent exact autotune of a measured live miss; native FP8 anchor now admitted after full-domain recovery/execution and boundary checks",
+      "range_donor": true
     },
     {
       "shape": [
@@ -89,7 +97,8 @@
       "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|4462|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
       "autotuned_choice": "2 2 1 3",
       "selected_choice": "2 2 1 3",
-      "reason": "independent exact autotune of a measured live miss; native FP8 candidate, excluded as a range donor; whole-model acceptance pending"
+      "reason": "independent exact autotune of a measured live miss; native FP8 anchor now admitted after full-domain recovery/execution and boundary checks",
+      "range_donor": true
     },
     {
       "shape": [
@@ -101,7 +110,8 @@
       "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|6631|512|2048|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
       "autotuned_choice": "2 2 1 1",
       "selected_choice": "2 2 1 1",
-      "reason": "independent exact autotune of a measured live miss; native FP8 candidate, excluded as a range donor; whole-model acceptance pending"
+      "reason": "independent exact autotune of a measured live miss; native FP8 anchor now admitted after full-domain recovery/execution and boundary checks",
+      "range_donor": true
     },
     {
       "shape": [
@@ -113,7 +123,47 @@
       "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|6449|512|2048|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
       "autotuned_choice": "2 2 1 2",
       "selected_choice": "2 2 1 2",
-      "reason": "independent exact autotune of a measured live miss; native FP8 candidate, excluded as a range donor; whole-model acceptance pending"
+      "reason": "independent exact autotune of a measured live miss; native FP8 anchor now admitted after full-domain recovery/execution and boundary checks",
+      "range_donor": true
+    },
+    {
+      "shape": [
+        27720,
+        2048,
+        4096
+      ],
+      "file": "6a8af3a11e248cd.recipe",
+      "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|27720|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+      "selected_choice": "2 2 1 2",
+      "autotuned_choice": "2 2 1 2",
+      "range_donor": true,
+      "reason": "single measured native FP8 anchor for the 27K restoration gap"
+    },
+    {
+      "shape": [
+        27889,
+        2048,
+        4096
+      ],
+      "file": "b14ae701a7fb5d99.recipe",
+      "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|27889|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+      "selected_choice": "2 2 1 5",
+      "autotuned_choice": "2 2 1 4",
+      "selection_basis": "fastest valid equal-cache candidate in measured 10-round comparison at this exact Spec; validated numerically below",
+      "range_donor": false
+    },
+    {
+      "shape": [
+        29604,
+        2048,
+        4096
+      ],
+      "file": "9ee576f54b380834.recipe",
+      "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|29604|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+      "selected_choice": "2 2 1 4",
+      "autotuned_choice": "2 2 1 0",
+      "selection_basis": "fastest valid equal-cache candidate in measured 10-round comparison at this exact Spec; validated numerically below",
+      "range_donor": false
     }
   ],
   "range_exclusions": "gemm-range-exclusions-v1.txt",
@@ -638,7 +688,7 @@
     "7eebd39f93c7e2d7.recipe": "988d1d257536c602fa0eff2d2cc7e7b65e2cbf4e6583a4d36d72b0fdfab1ec63",
     "aa1b274f0f2fe5a0.recipe": "361e18be51094d0bbdd14e4fba570cfb734df943fc01930111dafb66dbd49887",
     "dab746dbd1962096.recipe": "611337ac07704ac495def7ee940027f594ff406b800fda14ee12b13130526d0f",
-    "2cd27fccfe94b4ea.recipe": "100a30c3b2d0daa893f48ba4946bd9e11da732b622162ebb3888ec44dddde999",
+    "2cd27fccfe94b4ea.recipe": "26e35c74d0462d657c283d085c90527c7a96de8a6d4130514e462fa93bdd616e",
     "5912414c2b042a58.recipe": "99874de6965ee59b2378fa0d883f639dd4808f5246dd5676761f312e1e8dfd31",
     "17103a7d3cb54e2f.recipe": "8bced7e2ca60bf4f80e092342cb0f6d61907845c592757d5ff97510235eff8f6",
     "eec14d2ec88ae198.recipe": "4ce93ecca7d54331feb7d1f53250dcaa2e75a9908ebffc0594e31e1720aa9096",
@@ -714,7 +764,7 @@
     "5a900af4c9365a7f.recipe": "df13160a8f3f6e03c4cd18e5944eb70ddc887b7f453d13cc826b4e0c959e5f03",
     "64b3aec508ee65c0.recipe": "bfe14136d5656e8eb65c6c9613e0dbcd3473331d395506d7b0625a5f69c14e61",
     "d36fb1e18afb4030.recipe": "54d0bb098b6f39223bb69575504d8561822de40fb23c6ff45ef388bb9d0da87f",
-    "gemm-range-exclusions-v1.txt": "cdd4988a013487783543460a9084739c65d8306e5c82023014b2be245c178d13",
+    "gemm-range-exclusions-v1.txt": "5e6c32820312d4d450a506edfa275e06da33f9f1d3f515e8e6aa1b4e537fb175",
     "c4cc4ee992687bfc.recipe": "e4141d4e6bc578f05e250678f6e7e740b0cee64ba509f7f9258b0a0a6f5cc8ce",
     "2811cc6c00cac3e5.recipe": "491859ba6c4cc2902d0baf5be309eacaa8395e64af582449f17545bd87035e26",
     "37ca9b43ddbff6c3.recipe": "03b870a8e2fa62a8a20b6c6c9a8b38005c372158dfdc642e10b9171674f0ec4f",
@@ -1001,7 +1051,7 @@
     "c2ab2cb0d931125e.recipe": "adfacba8782766fad625203edb86793cf31de1e250f699c689e81433b15ebd4c",
     "d7d7deb193b01ffd.recipe": "1961159c85040612be0165b59a3fb69a89c281f058a77648e1d63144fa9ccb52",
     "18d08901d0f539e7.recipe": "40669f27e0c5f0d827e7d5cd62b40783b9f2e7dfa1b95b5de953d3ec02b3a560",
-    "800b3578b736702d.recipe": "d896a955c4fc2db8d2cefb3c1585034b213856a4ba8beb9d5091a703eafd15de",
+    "800b3578b736702d.recipe": "94270aaef990bd2370246df46491ff3220137c795cb885c5461bdc6911fbe9e5",
     "1d6193f9d3c36e8b.recipe": "b7dcd5ae392992000c6a38cf372a24811adcf2053602e656cf0412c44487ecdb",
     "234ad0c146210b0e.recipe": "9c781d4f5cbe830fd9796782db8dd4b44c87b8d383648211f9539be0a3f23761",
     "fe56b5bfec79939c.recipe": "3457c35956d1f4df0fb46684b809b222db5cd78682a53ac26cea421cd8e108f7",
@@ -1021,7 +1071,7 @@
     "272d2c070ccd5240.recipe": "444612921dd220dcf423bd35e3497765d9867afaadbf89f425336bc0ac93cbc7",
     "cc3e467bff0abb.recipe": "49761486e7864549eb791693412557df2842584ca524c12373a6b01170ebf959",
     "4adcd92934e1781d.recipe": "7645657751a6fb5b4a2ccb5e94e6222ecb381013ea971494907b982b6da9c673",
-    "2d9089c1ca271b3b.recipe": "7b7b670fe478ac86382f92a86ecbe2aa872b79f0f0b98ed2557e72eee668e852",
+    "2d9089c1ca271b3b.recipe": "af17b35cd3f8162a767b1fe357963f2e8c78363651f1e0c7e32cade3618bc3eb",
     "79d3db9c3d749635.recipe": "ac87f1d1c031ce643941ceac067de99c32135927e40cd082c5bb15c67e22e5ff",
     "1220d921af2c26f3.recipe": "f61e4266aae7f2aa8a129ae20e4dc99ff12f834aa3af499654da7b542397026b",
     "8a1dd802e1830e25.recipe": "70e26e659622c03f91d92b31c7ad52343c55a1fd9da152978c7e9b12d54728c7",
@@ -1036,7 +1086,7 @@
     "15cfbecaca870ede.recipe": "ad141a13a91ab576636cc8d244bcb235ee7ae9801684e45dc982f664c7b3ac3b",
     "343bfbb364a96b32.recipe": "379dd825d34d131b202f46aa40695d14838c01a08ab5750ff97b4102d0360945",
     "85a8307fd3410661.recipe": "04c9c92a91baa2693f94e03fd9067e8035518bf25a341b1a4ac867d3049d12ab",
-    "gemm-range-index-v1.txt": "c4bbb0a9fbdba4954b3783aaff968ce48d672188543c5f9750638339d9f6ff59",
+    "gemm-range-index-v1.txt": "aaf5d538d5e2ce873f4076eba70edfa34a1e65fa87720398012f9da11c23d579",
     "188a15168fe1c500.recipe": "42e4b23c14d61edc648ec981b06419db896c81718b9056c0fb4075ff7f8dfc26",
     "996d0aef49da375e.recipe": "3dbe23769a75a163ecb8ef8c9b70c1cfe86fe2397e7fda4989f3d418cf43de3f",
     "16c87b4a1c5bd32c.recipe": "3455e8db69eec9c47bb4cf3cafa6a712b07d987eeb4c7acc647c8dd7595e7b07",
@@ -2114,9 +2164,12 @@
     "1af5819d5600fdc1.recipe": "3308feff97199274b8cceb465c80c623d27a44feaa2721a08e6fa0abd214bf10",
     "7317ffc17a0b72c7.recipe": "c163c8fafdda782048ea3a354af48020b896b39aa8ecd7fb9972c2e4c3fa5c2e",
     "5622776bb8786bd3.recipe": "8df5d39227548c95938d88b1a182e6248e0dbdd98774acd832b042acd9a9d328",
-    "138ee4e13dc35b0a.recipe": "ab4f876104b729011d1b615400edc44f4c38ded0bd6efa56210d089432be3286"
+    "138ee4e13dc35b0a.recipe": "ab4f876104b729011d1b615400edc44f4c38ded0bd6efa56210d089432be3286",
+    "9ee576f54b380834.recipe": "54934f452ffc2f1c354ac7163e7f874aef3eafc15ca449c7fd25881d9b442f6a",
+    "6a8af3a11e248cd.recipe": "dc70796424829fe3e2d04723b5ff0ba3b383a131a7eae37607531a58fb944209",
+    "b14ae701a7fb5d99.recipe": "0d47e6fdaad9e7801f4dfe28310bf07a53432dddbf34c897a6caa579aa1c77c1"
   },
-  "schema": "apxinf.qwen35.recipe_bundle.v5",
+  "schema": "apxinf.qwen35.recipe_bundle.v6",
   "source_archive": {
     "name": "qwen36-thor2-dynamic-fp8-kv-64k-gap-repair-20261204.tar.gz",
     "sha256": "8c17528e4f8f38ddb353a6f2cfdb9b678cd1ce8cfbece71652c837a18e941ad1"
@@ -2128,27 +2181,216 @@
   "usage": "Explicit --tuning-dir only; retain both range indexes and the GEMM exclusion sidecar.",
   "performance_result": false,
   "model_quality_accepted": false,
-  "latest_validation_source_commit": "236c44b1d9f6c86701509440c9dd2b8c83c1278c",
-  "coverage_qualification": "Five measured live misses repaired exactly; original recipes and both primary range indexes unchanged, five new records excluded from donation. Full-domain restore remains incomplete (894 family/length combinations); no all-prompt no-regression guarantee.",
+  "latest_validation_source_commit": "1a4dd5a7c50067a285d61e4df7853017d2493467",
+  "coverage_qualification": "For the tested Thor-2/NVFP4/dynamic-FP8-KV configuration, all four FP8 GEMM families execute natively at every integer M=1..65536. This is complete shape restoration/execution coverage, not universal input-value accuracy, globally fastest algorithm selection or full business acceptance.",
   "restore_audit": {
+    "gemm_families": 13,
     "actual_prepare_calls": 593928,
     "api_errors": 0,
-    "family_length_fallbacks": 894,
-    "fallback_by_family": {
-      "3": 307,
-      "9": 587
-    },
-    "source_recipe_files": 1989,
-    "candidate_recipe_files": 1994,
-    "previous_family_length_fallbacks": 899,
-    "removed_exact_gaps": 5
+    "fallback_prepares": 0,
+    "fp8_non_native_choices": 0,
+    "domains": "9 target families M=1..65536; 2 MTP teacher families M=1..2048; 2 speculative families M=1..4",
+    "full_sweep_bank_recipe_files": 1995,
+    "final_bank_incremental_validation": "two native exact-only performance records, no donor/index changes; both prepared/enqueued and numerically validated, then included in the complete final-bank FP8 execution sweep"
   },
-  "evidence": "doc/qwen35-thoru/AIOS_RECIPE_GAPS_ACCEPTANCE_20261207.md",
-  "classification": "exact restore repairs and fast recipe candidates; not accepted model performance",
-  "candidate_branch": "codex/aios-recipe-gaps-20261207",
-  "candidate_base_final": "236c44b1d9f6c86701509440c9dd2b8c83c1278c",
-  "range_restore_accepted": false,
-  "validation_20261207": {
+  "evidence": "doc/qwen35-thoru/AIOS_NATIVE_FP8_DOMAIN_AND_FIXTURE_20261207.md",
+  "classification": "accepted native FP8 shape execution coverage and operator recipe repair; full model quality and performance unaccepted",
+  "candidate_branch": "codex/aios-native-fp8-domain-20261207",
+  "candidate_base_final": "1a4dd5a7c50067a285d61e4df7853017d2493467",
+  "range_restore_accepted": true,
+  "data_base_commit": "1a4dd5a7c50067a285d61e4df7853017d2493467",
+  "profile_revision": "20261207-native-domain-v1",
+  "native_fp8_coverage_accepted": true,
+  "actual_fp8_execution_audit": {
+    "complete": true,
+    "counts": {
+      "prepare_calls": 262144,
+      "executions": 262144,
+      "api_errors": 0,
+      "fallback_prepares": 0,
+      "non_native_choices": 0
+    },
+    "executions_by_family": {
+      "3": 65536,
+      "5": 65536,
+      "6": 65536,
+      "9": 65536
+    },
+    "each_integer_m_range": [
+      1,
+      65536
+    ],
+    "native_fp8_implementation": "provider2 implementation2 version1",
+    "max_sampled_scaled_error": 0,
+    "sampled_outputs_per_m": 3,
+    "logical_output_redzone_bytes": 256,
+    "input_readonly_samples": true,
+    "bank_unchanged": true,
+    "recipe_files": 1997,
+    "elapsed_seconds": 633.5388645180501,
+    "performance_result": false,
+    "timing_scope": "one diagnostic CUDA event sample per M, not formal A/B",
+    "precision_scope": "constant input finite/analytic smoke checks across all lengths; full-output random checks remain sampled at anchors and boundaries"
+  },
+  "range_update_20261207": {
+    "new_files": [
+      "6a8af3a11e248cd.recipe",
+      "9ee576f54b380834.recipe",
+      "b14ae701a7fb5d99.recipe"
+    ],
+    "modified_data_files": [
+      "2cd27fccfe94b4ea.recipe",
+      "gemm-range-exclusions-v1.txt",
+      "800b3578b736702d.recipe",
+      "2d9089c1ca271b3b.recipe",
+      "gemm-range-index-v1.txt"
+    ],
+    "native_anchor_updates": [
+      {
+        "shape": [
+          6644,
+          512,
+          2048
+        ],
+        "file": "2cd27fccfe94b4ea.recipe",
+        "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|6644|512|2048|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+        "choice": "2 2 1 1"
+      },
+      {
+        "shape": [
+          4664,
+          2048,
+          4096
+        ],
+        "file": "800b3578b736702d.recipe",
+        "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|4664|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+        "choice": "2 2 1 0"
+      },
+      {
+        "shape": [
+          4459,
+          2048,
+          4096
+        ],
+        "file": "2d9089c1ca271b3b.recipe",
+        "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|4459|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+        "choice": "2 2 1 0"
+      },
+      {
+        "shape": [
+          27720,
+          2048,
+          4096
+        ],
+        "file": "6a8af3a11e248cd.recipe",
+        "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|27720|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+        "choice": "2 2 1 2"
+      }
+    ],
+    "exact_only_performance_repairs": [
+      {
+        "shape": [
+          27889,
+          2048,
+          4096
+        ],
+        "file": "b14ae701a7fb5d99.recipe",
+        "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|27889|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+        "selected_choice": "2 2 1 5",
+        "autotuned_choice": "2 2 1 4",
+        "selection_basis": "fastest valid equal-cache candidate in measured 10-round comparison at this exact Spec; validated numerically below"
+      },
+      {
+        "shape": [
+          29604,
+          2048,
+          4096
+        ],
+        "file": "9ee576f54b380834.recipe",
+        "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|29604|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+        "selected_choice": "2 2 1 4",
+        "autotuned_choice": "2 2 1 0",
+        "selection_basis": "fastest valid equal-cache candidate in measured 10-round comparison at this exact Spec; validated numerically below"
+      }
+    ],
+    "full_output_precision_cases": 22,
+    "primary_gemm_index_records": 1961,
+    "exact_only_exclusions": 2,
+    "screened_operator_shapes": 1241,
+    "confirmed_shapes": 173,
+    "measured_new_regressions_before_exact_repairs": 2,
+    "measured_new_regressions_after_exact_repairs": 0,
+    "additional_native_tuning_headroom": true,
+    "formal_model_performance": false
+  },
+  "previous_publication": {
+    "branch": "Final",
+    "recipe_and_evidence_commit": "26506e255ccec31e0f4b6e44e019965a5e0c8388",
+    "basis": "explicit user request to publish the new recipes to Final",
+    "acceptance_status_unchanged": true
+  },
+  "publication_target": "Final",
+  "fixture_correction_20261207": {
+    "previous_live_driver_omitted_simulated_ivi": true,
+    "previous_live_driver_omitted_actual_news_file_handoff": true,
+    "previous_business_failures_do_not_establish_recipe_numerical_regression": true,
+    "corrected_fixture_isolated_rpc_verified": true,
+    "normal_full_business_acceptance": "not rerun in this investigation",
+    "helper": "scripts/prepare_qwen35_aios_demo_fixture.py",
+    "physical_device_acceptance": false
+  },
+  "frozen_replay_validation_20261207": {
+    "candidate": {
+      "calls": 51,
+      "bank_recipe_files": 1997,
+      "fallback_prepares": 0,
+      "sse_errors": 0,
+      "unregistered_calls": 0,
+      "json_schema_issues": 0,
+      "responses_identical_to_previous_delivered_path": 51,
+      "scope": "fixed histories from the prior faulty demo fixture; operator/model-path regression check, not normal business/performance acceptance"
+    },
+    "candidate-fresh": {
+      "calls": 40,
+      "bank_recipe_files": 1997,
+      "fallback_prepares": 0,
+      "sse_errors": 0,
+      "unregistered_calls": 0,
+      "json_schema_issues": 0,
+      "responses_identical_to_previous_delivered_path": 40,
+      "scope": "fixed histories from the prior faulty demo fixture; operator/model-path regression check, not normal business/performance acceptance"
+    }
+  },
+  "runtime_compatibility": {
+    "cc": 110,
+    "sms": 20,
+    "cuda": 1302,
+    "driver": 1302,
+    "cublaslt": 130401
+  },
+  "checkpoint_config_sha256": "58aefa1c9eff7989f431d748f2ddec39446cb1fd2a69acc46e285c6a37b0cecc",
+  "serving_environment": {
+    "APXINF_AIOS_TIMELINE": "1",
+    "APXINF_TOOL_CALL_LENIENT": "1",
+    "APXINF_QWEN35_CUDA_GRAPHS": "1",
+    "APXINF_QWEN35_GRAPH_GDN": "full",
+    "APXINF_NVFP4_A16_WMMA": "1",
+    "APXINF_NVFP4_A16_WMMA_TILE_N": "128",
+    "APXINF_NVFP4_A16_WMMA_MIN_ROWS": "4",
+    "APXINF_NVFP4_A16_M1_STAGE_ALL": "1",
+    "APXINF_FA2_PACKED_GQA": "0",
+    "APXINF_QWEN35_W4A16_SHARED": "0",
+    "APXINF_QWEN35_MTP_FIXED_DEPTH": "3",
+    "APXINF_NVTX": "0",
+    "APXINF_QWEN35_MTP_SPLIT_KV": "1",
+    "APXINF_QWEN35_MTP_DRAFT_KV_SUFFIX_SYNC": "1",
+    "APXINF_QWEN35_MTP_KV_ONLY_MATERIALIZE": "1",
+    "APXINF_QWEN35_CHUNK_LONG_PREFILL": "0",
+    "APXINF_QWEN35_GDN_SEGMENT_LONG_PREFILL": "0",
+    "APXINF_QWEN35_GDN_PROJECTION_CHUNKS": "0",
+    "APXINF_REQUIRE_RECIPES": "0"
+  },
+  "previous_gap_stage_validation_20261207": {
     "operator_precision": {
       "complete": true,
       "cases": 10,
@@ -2299,12 +2541,12 @@
         "whole-model numerical/quality acceptance remains open",
         "full declared 1..65536 operator domain still has 894 restoration gaps"
       ]
-    }
+    },
+    "qualification": "Historical 1994-record stage. Its restoration gaps are superseded by this profile, and its live business failures arose in the incomplete simulation fixture described by fixture_correction_20261207."
   },
-  "final_publication": {
-    "branch": "Final",
-    "recipe_and_evidence_commit": "26506e255ccec31e0f4b6e44e019965a5e0c8388",
-    "basis": "explicit user request to publish the new recipes to Final",
-    "acceptance_status_unchanged": true
-  }
+  "source_archive_scope": "historical 1989-record input; current data identity is the complete files SHA256 map",
+  "origin_base_final": "96c62086b4c12fa5ba6a477dbc7d9afab59e1fcf",
+  "cumulative_file_count_basis": "new/reused_recipe_files compare bytes with the historical 1989-record source archive: 8 additions and 3 replacements, 1986 unchanged records",
+  "guarded_launcher": "scripts/run_qwen35_aios_fp8_server.py",
+  "guarded_launcher_sha256": "f19b1addae19f97641dc619cdf61975d90671a49369eb704c55270bbc1960f7f"
 }
