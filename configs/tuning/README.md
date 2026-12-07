@@ -42,8 +42,9 @@ recipes are ignored by Git except for explicitly curated bundles below, and
 writes require a writable directory.
 
 The opt-in [Thor AIOS dynamic FP8 KV candidate bundle](nvidia/thor-sm110/cuda13.2-cublas13.4/aios-dynamic-fp8-kv-64k/README.md)
-contains 1,994 recipe files and their range indexes on this candidate branch.
-The published Final bundle has 1,989 files. Set `--tuning-dir` explicitly;
+contains 1,994 recipe files and their range indexes. The five exact additions
+are published to Final at the user's request, with acceptance still pending.
+Set `--tuning-dir` explicitly;
 placing this directory in the repository does not enable it by default.
 [Current acceptance](../../doc/qwen35-thoru/AIOS_RECIPE_GAPS_ACCEPTANCE_20261207.md)
 records the five exact repairs, zero fallback in the affected frozen replays,

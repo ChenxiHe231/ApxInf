@@ -791,5 +791,11 @@
     "protected_recipe_inodes": true,
     "resource_guards_checked": 18,
     "all_clocks_restored": true
+  },
+  "final_publication": {
+    "branch": "Final",
+    "recipe_and_evidence_commit": "26506e255ccec31e0f4b6e44e019965a5e0c8388",
+    "basis": "explicit user request to publish the new recipes to Final",
+    "acceptance_status_unchanged": true
   }
 }
