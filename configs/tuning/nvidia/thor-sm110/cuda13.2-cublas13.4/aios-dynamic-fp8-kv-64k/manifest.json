@@ -15,8 +15,8 @@
   "base_final": "96c62086b4c12fa5ba6a477dbc7d9afab59e1fcf",
   "source_commit": "3f570423414808c84438dd4be0cbd29d36951f32",
   "source_branch": "codex/aios-recipes-final-20261204",
-  "recipe_files": 1989,
-  "new_recipe_files": 3,
+  "recipe_files": 1994,
+  "new_recipe_files": 8,
   "reused_recipe_files": 1986,
   "exact_repairs": [
     {
@@ -54,6 +54,66 @@
       "autotuned_choice": "2 2 1 0",
       "selected_choice": "1 1 1 0",
       "reason": "freeze the exact cuBLAS/BF16-unpack choice actually used by the live fallback; preserve model numerics"
+    },
+    {
+      "shape": [
+        4598,
+        2048,
+        4096
+      ],
+      "file": "5622776bb8786bd3.recipe",
+      "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|4598|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+      "autotuned_choice": "2 2 1 2",
+      "selected_choice": "2 2 1 2",
+      "reason": "independent exact autotune of a measured live miss; native FP8 candidate, excluded as a range donor; whole-model acceptance pending"
+    },
+    {
+      "shape": [
+        4409,
+        2048,
+        4096
+      ],
+      "file": "e96f095e2306518.recipe",
+      "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|4409|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+      "autotuned_choice": "2 2 1 0",
+      "selected_choice": "2 2 1 0",
+      "reason": "independent exact autotune of a measured live miss; native FP8 candidate, excluded as a range donor; whole-model acceptance pending"
+    },
+    {
+      "shape": [
+        4462,
+        2048,
+        4096
+      ],
+      "file": "1af5819d5600fdc1.recipe",
+      "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|4462|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+      "autotuned_choice": "2 2 1 3",
+      "selected_choice": "2 2 1 3",
+      "reason": "independent exact autotune of a measured live miss; native FP8 candidate, excluded as a range donor; whole-model acceptance pending"
+    },
+    {
+      "shape": [
+        6631,
+        512,
+        2048
+      ],
+      "file": "138ee4e13dc35b0a.recipe",
+      "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|6631|512|2048|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+      "autotuned_choice": "2 2 1 1",
+      "selected_choice": "2 2 1 1",
+      "reason": "independent exact autotune of a measured live miss; native FP8 candidate, excluded as a range donor; whole-model acceptance pending"
+    },
+    {
+      "shape": [
+        6449,
+        512,
+        2048
+      ],
+      "file": "7317ffc17a0b72c7.recipe",
+      "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|6449|512|2048|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+      "autotuned_choice": "2 2 1 2",
+      "selected_choice": "2 2 1 2",
+      "reason": "independent exact autotune of a measured live miss; native FP8 candidate, excluded as a range donor; whole-model acceptance pending"
     }
   ],
   "range_exclusions": "gemm-range-exclusions-v1.txt",
@@ -654,7 +714,7 @@
     "5a900af4c9365a7f.recipe": "df13160a8f3f6e03c4cd18e5944eb70ddc887b7f453d13cc826b4e0c959e5f03",
     "64b3aec508ee65c0.recipe": "bfe14136d5656e8eb65c6c9613e0dbcd3473331d395506d7b0625a5f69c14e61",
     "d36fb1e18afb4030.recipe": "54d0bb098b6f39223bb69575504d8561822de40fb23c6ff45ef388bb9d0da87f",
-    "gemm-range-exclusions-v1.txt": "b6bcd82128dd44ecb9311c3c1b9979cd26b31416710fd5c3fd8a40ea2d519922",
+    "gemm-range-exclusions-v1.txt": "cdd4988a013487783543460a9084739c65d8306e5c82023014b2be245c178d13",
     "c4cc4ee992687bfc.recipe": "e4141d4e6bc578f05e250678f6e7e740b0cee64ba509f7f9258b0a0a6f5cc8ce",
     "2811cc6c00cac3e5.recipe": "491859ba6c4cc2902d0baf5be309eacaa8395e64af582449f17545bd87035e26",
     "37ca9b43ddbff6c3.recipe": "03b870a8e2fa62a8a20b6c6c9a8b38005c372158dfdc642e10b9171674f0ec4f",
@@ -2049,9 +2109,14 @@
     "375d7ccbb4b540f6.recipe": "d8ddd797ada3ab4080c3626666dac86a6bb67dd8272acfdddd95938e8f308c4d",
     "2fdb04b2e2766db.recipe": "5279cdd597214e2cf250b14436de94d293b9305bbdcfd3f7a2883e40d8ca7f6d",
     "9ff1a14e5a3d2e01.recipe": "39ac8b5c57ec9e8fcda5ffa6a810d86457ee743fdfca11bf7dc022576b9c3fee",
-    "df47b1ccffee4ae2.recipe": "fbc808213f12c419334676cf6b1b1bf83ca5d7466ef7e2b13543fac8a7a76cba"
+    "df47b1ccffee4ae2.recipe": "fbc808213f12c419334676cf6b1b1bf83ca5d7466ef7e2b13543fac8a7a76cba",
+    "e96f095e2306518.recipe": "59b27060decb45602f4268170e0db3b4be1da238abafab63812bf0dd90cbaf4b",
+    "1af5819d5600fdc1.recipe": "3308feff97199274b8cceb465c80c623d27a44feaa2721a08e6fa0abd214bf10",
+    "7317ffc17a0b72c7.recipe": "c163c8fafdda782048ea3a354af48020b896b39aa8ecd7fb9972c2e4c3fa5c2e",
+    "5622776bb8786bd3.recipe": "8df5d39227548c95938d88b1a182e6248e0dbdd98774acd832b042acd9a9d328",
+    "138ee4e13dc35b0a.recipe": "ab4f876104b729011d1b615400edc44f4c38ded0bd6efa56210d089432be3286"
   },
-  "schema": "apxinf.qwen35.recipe_bundle.v4",
+  "schema": "apxinf.qwen35.recipe_bundle.v5",
   "source_archive": {
     "name": "qwen36-thor2-dynamic-fp8-kv-64k-gap-repair-20261204.tar.gz",
     "sha256": "8c17528e4f8f38ddb353a6f2cfdb9b678cd1ce8cfbece71652c837a18e941ad1"
@@ -2063,47 +2128,177 @@
   "usage": "Explicit --tuning-dir only; retain both range indexes and the GEMM exclusion sidecar.",
   "performance_result": false,
   "model_quality_accepted": false,
-  "latest_validation_source_commit": "5a37e07aae9107b4bd7b0b9ac7e44f6a33fa8a52",
-  "coverage_qualification": "Target input limit is not a guarantee of recipe restoration, numerical acceptance or performance at every length. Three exact repairs preserve the previous fallback provider; they are excluded as range donors.",
+  "latest_validation_source_commit": "236c44b1d9f6c86701509440c9dd2b8c83c1278c",
+  "coverage_qualification": "Five measured live misses repaired exactly; original recipes and both primary range indexes unchanged, five new records excluded from donation. Full-domain restore remains incomplete (894 family/length combinations); no all-prompt no-regression guarantee.",
   "restore_audit": {
-    "gemm_families": 13,
-    "native_prepare_calls": 593928,
+    "actual_prepare_calls": 593928,
     "api_errors": 0,
-    "family_length_combinations_with_fallback": 899,
-    "domains": "9 families M=1..65536, 2 MTP teacher families M=1..2048, 2 speculative families M=1..4"
+    "family_length_fallbacks": 894,
+    "fallback_by_family": {
+      "3": 307,
+      "9": 587
+    },
+    "source_recipe_files": 1989,
+    "candidate_recipe_files": 1994,
+    "previous_family_length_fallbacks": 899,
+    "removed_exact_gaps": 5
   },
-  "latest_full_demo": {
-    "scenarios_per_path": 12,
-    "registered_tools": 113,
-    "baseline_model_calls": 41,
-    "prepared_model_calls": 51,
-    "sse_or_api_errors": 0,
-    "unregistered_tool_calls": 0,
-    "prepared_fallback_prepares": 140,
-    "missing_shapes_mnk": [
-      [
-        4409,
-        2048,
-        4096
+  "evidence": "doc/qwen35-thoru/AIOS_RECIPE_GAPS_ACCEPTANCE_20261207.md",
+  "classification": "exact restore repairs and fast recipe candidates; not accepted model performance",
+  "candidate_branch": "codex/aios-recipe-gaps-20261207",
+  "candidate_base_final": "236c44b1d9f6c86701509440c9dd2b8c83c1278c",
+  "range_restore_accepted": false,
+  "validation_20261207": {
+    "operator_precision": {
+      "complete": true,
+      "cases": 10,
+      "full_output_against_cublas": true,
+      "float64_points_per_case": 128,
+      "graph_bit_identical": true,
+      "readonly_full_inputs": true,
+      "output_redzones": true,
+      "frozen_thresholds": {
+        "max_scaled": 0.08,
+        "relative_l2": 0.05,
+        "cosine": 0.9999
+      },
+      "native_library_sha256": "d2c86feb57b70c53365f03b9cda938be9b2d34e2e458c3c03ab6c605683f6e45"
+    },
+    "operator_performance": {
+      "rounds": 10,
+      "warmups_before_each_timed_candidate": 2,
+      "metric": "CUDA event interval including submission gaps; not pure kernel time",
+      "measured_shapes_mnk": [
+        [
+          4598,
+          2048,
+          4096
+        ],
+        [
+          4409,
+          2048,
+          4096
+        ],
+        [
+          4462,
+          2048,
+          4096
+        ],
+        [
+          6631,
+          512,
+          2048
+        ],
+        [
+          6449,
+          512,
+          2048
+        ]
       ],
-      [
-        4462,
-        2048,
-        4096
-      ],
-      [
-        4598,
-        2048,
-        4096
-      ],
-      [
-        6631,
+      "baseline": "registered cuBLAS/BF16 unpack with preparation outside timing",
+      "whole_model_performance_result": false,
+      "baseline_over_selected_speedup_range": [
+        5.540953139519448,
+        13.315892229597814
+      ]
+    },
+    "original_frozen_replay": {
+      "calls": 51,
+      "bank_recipe_files": 1993,
+      "fallback_prepares_before": 140,
+      "fallback_prepares_after": 0,
+      "sse_errors": 0,
+      "unregistered_tool_calls": 0,
+      "json_schema_issues": 0,
+      "unchanged_response_content_and_tools": 47
+    },
+    "fresh_full_demo": {
+      "scenarios": 12,
+      "model_calls": 40,
+      "bank_recipe_files": 1993,
+      "fallback_prepares": 20,
+      "missing_mnk": [
+        6449,
         512,
         2048
+      ],
+      "sse_errors": 0,
+      "unregistered_tool_calls": 0,
+      "json_schema_issues": 0,
+      "business_quality_accepted": false
+    },
+    "fresh_frozen_replay": {
+      "calls": 40,
+      "bank_recipe_files": 1994,
+      "fallback_prepares": 0,
+      "sse_errors": 0,
+      "unregistered_tool_calls": 0,
+      "json_schema_issues": 0,
+      "unchanged_response_content_and_tools": 39
+    },
+    "independent_full_model_reference": {
+      "complete": true,
+      "input_tokens": 31948,
+      "prefix_tokens": 27539,
+      "append_tokens": 4409,
+      "official_source_sha256": "42b6ca1cd9a2f0754c3dec97f0708dfa7e97e1b6edd9fac88f3139e4e36316c2",
+      "adapter_source_sha256": "1a3b98252ec310e0508c14e31344dc2bf7858f306dd8b0aa4c9f49576c917568",
+      "source": "official Transformers + previously audited ModelOpt/deployment adapters",
+      "independent_reference": true,
+      "input_ids_exact": true,
+      "hidden_layer_checks": 80,
+      "native_and_reference_checked_values_finite": true,
+      "reference_first_token": 96747,
+      "reference_first_piece": "好的",
+      "initial_logits": {
+        "prepared": {
+          "relative_l2": 0.21033436059951782,
+          "cosine": 0.9776343107223511,
+          "max_abs": 3.21875,
+          "finite": true,
+          "kl_ref_to_native": 0.13529626491616406,
+          "sample": 103945,
+          "piece": "导航"
+        },
+        "candidate": {
+          "relative_l2": 0.22716543078422546,
+          "cosine": 0.9758621454238892,
+          "max_abs": 2.828125,
+          "finite": true,
+          "kl_ref_to_native": 0.1615697036733312,
+          "sample": 95933,
+          "piece": "你"
+        }
+      },
+      "reference_first_token_uniform": 0.9384293556213379,
+      "elapsed_seconds": 130.89428886794485,
+      "model_quality_accepted": false,
+      "qualification": "40 layers, last64 rows per prefix/append and initial logits at the first changed actual 113-tool input; does not certify all tokens or all 1..65536 inputs"
+    },
+    "business_control": {
+      "same_input_calls": [
+        0,
+        5,
+        11,
+        20
+      ],
+      "original_1989_recipe_bank_reproduced_all_four_responses": true,
+      "observed_failures": [
+        "claim of navigation success after failed navi_start",
+        "claim refueling completed without a refueling execution record"
+      ],
+      "attribution": "these responses also occur with the original bank; not isolated to the five new recipes"
+    },
+    "formal_timing": {
+      "eligible": false,
+      "warmup_rounds_executed": 0,
+      "measurement_rounds_executed": 0,
+      "ttft_tpot_e2e_improvement_ratio": null,
+      "reasons": [
+        "full business correctness gate fails",
+        "whole-model numerical/quality acceptance remains open",
+        "full declared 1..65536 operator domain still has 894 restoration gaps"
       ]
-    ],
-    "formal_performance_comparison": false,
-    "qualification": "Autoregressive responses and call counts differ; no accepted TTFT, TPOT or end-to-end improvement ratio. Tool format checks do not certify business outcomes or all argument semantics."
-  },
-  "evidence": "doc/qwen35-thoru/AIOS_FULL_MODEL_QUALITY_20261206.md"
+    }
+  }
 }
