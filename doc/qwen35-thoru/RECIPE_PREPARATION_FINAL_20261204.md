@@ -1,5 +1,12 @@
 # 最新 Final：动态 FP8 KV recipe 准备结果
 
+2026-12-07 发布更新：当前 1,989 条记录已纳入
+[仓库内 recipe 包](../../configs/tuning/nvidia/thor-sm110/cuda13.2-cublas13.4/aios-dynamic-fp8-kv-64k/README.md)。
+最新完整 demo 两条路径均无未注册工具调用，但新路径仍有 140 次 fallback；
+全域恢复审计仍有 899 个族×M 缺口，完整精度及正式性能未验收通过。
+下文是 2026-12-04 历史抽样结果，“覆盖检查通过”不代表全域恢复通过；
+旧版 Final 缺少范围复用的说明也仅指当时的 `96c62086`。
+
 更新：完整模型参考、106-tool 实际 demo 和三个新发现的恢复缺口见
 [完整模型参考检查](AIOS_FULL_MODEL_REFERENCE.md)。旧 50 条请求缺少 MCP schema，
 不能作为正常完整 demo 的质量验收；当前仍有一次未注册工具名，模型精度及正式

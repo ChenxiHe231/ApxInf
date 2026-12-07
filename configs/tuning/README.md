@@ -38,7 +38,16 @@ Without autotune, existing recipes are reused and misses use a safe fallback;
 creating a cache directory alone does not tune anything. Explicit `cache_dir`
 overrides the default; an empty string disables disk persistence. Paths are
 relative to the process working directory unless explicitly absolute. Generated
-recipes are ignored by Git, and writes require a writable directory.
+recipes are ignored by Git except for explicitly curated bundles below, and
+writes require a writable directory.
+
+The opt-in [Thor AIOS dynamic FP8 KV bundle](nvidia/thor-sm110/cuda13.2-cublas13.4/aios-dynamic-fp8-kv-64k/README.md)
+contains 1,989 verified recipe files and their range indexes. Set `--tuning-dir`
+explicitly to that directory; placing it in this repository does not enable it
+by default. The 64K target is not a guarantee of complete restoration or
+performance: the full-domain audit found 899 family/length restoration gaps,
+and the latest full demo still recorded 140 fallback prepares. Whole-model
+quality and formal performance acceptance remain open.
 
 Qwen3.6 AIOS variable-length preparation, the BF16/NVFP4 range extension,
 64K family domains and fresh-process restore checks are documented in

@@ -23,6 +23,8 @@ target-p92i/
 .claude/
 
 /configs/tuning/**/*.recipe
+# Reviewed, opt-in Thor AIOS bundle; other generated caches remain local.
+!/configs/tuning/nvidia/thor-sm110/cuda13.2-cublas13.4/aios-dynamic-fp8-kv-64k/*.recipe
 /configs/tuning/**/*.recipe.*.tmp
 
 # Benchmark and diagnostic output. Results that are meant to be kept live in
