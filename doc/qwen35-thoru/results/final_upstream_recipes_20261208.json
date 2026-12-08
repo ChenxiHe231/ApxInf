@@ -1,0 +1,173 @@
+{
+  "schema": "apxinf.final.upstream_recipe_validation.v1",
+  "source_commit": "20281649e194b6b9b1e4ffe3be55071803830912",
+  "tokenizer_commit": "64868dc6e3dc1d01baec8c23adb45e2986bf1873",
+  "tokenizer_tests_passed": 17,
+  "rope_gpu_tests_passed": 4,
+  "recipe_files": 1581,
+  "gemm_recipes": 1563,
+  "attention_recipes": 18,
+  "reused_old_recipe_files": 0,
+  "initial_range_misses": 1227,
+  "measured_range_repairs": 4,
+  "covered_unique_gemm_specs": 593928,
+  "initial_prepare_calls": 593928,
+  "repair_prepare_calls": 196608,
+  "router_prepare_calls": 65536,
+  "fp8_execution_calls": 262144,
+  "fp8_max_sampled_scaled_error": 0.0,
+  "accepted_precision_cases": 245,
+  "precision_thresholds": {
+    "max_scaled": 0.08,
+    "relative_l2": 0.05,
+    "cosine": 0.9999
+  },
+  "measured_max_scaled": 0,
+  "graph_bit_identical": true,
+  "precision_input_readonly_full": true,
+  "precision_output_redzones": true,
+  "precision_scope": "deterministic signed pseudorandom representable values; nonuniform FP4 block scales; full BF16 cuBLAS output and up to 128 FP64 oracle points per case",
+  "router_remeasured_shapes": 152,
+  "router_selections_changed": 93,
+  "router_selection_rule": "Measure all current candidates and separately remeasure the previously qualified routing choice at each Spec; numerical admission retains the latter, not necessarily the timing winner.",
+  "initial_model_digest_matches": {
+    "scalar-8": true,
+    "mtp-8": true,
+    "scalar-unseen-257": false,
+    "mtp-teacher-boundary-2049": true,
+    "scalar-64k": true,
+    "mtp-64k": true,
+    "mtp-append-at-64k": true,
+    "mtp-64k-plus-4k": true
+  },
+  "final_model_digest_matches": {
+    "scalar-8": true,
+    "mtp-8": true,
+    "scalar-unseen-257": true,
+    "mtp-teacher-boundary-2049": true,
+    "scalar-64k": true,
+    "mtp-64k": true,
+    "mtp-append-at-64k": true,
+    "mtp-64k-plus-4k": true
+  },
+  "model_cases": {
+    "scalar-8": {
+      "schema": "apxinf.qwen35.recipe_prepare.case.v1",
+      "id": "scalar-8",
+      "prefix_tokens": 0,
+      "input_tokens": 8,
+      "output_tokens": 8,
+      "scalar": true,
+      "output_digest": "9a66f0460221e902",
+      "performance_result": false,
+      "autotune": false
+    },
+    "mtp-8": {
+      "schema": "apxinf.qwen35.recipe_prepare.case.v1",
+      "id": "mtp-8",
+      "prefix_tokens": 0,
+      "input_tokens": 8,
+      "output_tokens": 8,
+      "scalar": false,
+      "output_digest": "a8e308e13d69ddb7",
+      "performance_result": false,
+      "autotune": false
+    },
+    "scalar-unseen-257": {
+      "schema": "apxinf.qwen35.recipe_prepare.case.v1",
+      "id": "scalar-unseen-257",
+      "prefix_tokens": 0,
+      "input_tokens": 257,
+      "output_tokens": 8,
+      "scalar": true,
+      "output_digest": "f9cd4133b9c68bd4",
+      "performance_result": false,
+      "autotune": false
+    },
+    "mtp-teacher-boundary-2049": {
+      "schema": "apxinf.qwen35.recipe_prepare.case.v1",
+      "id": "mtp-teacher-boundary-2049",
+      "prefix_tokens": 0,
+      "input_tokens": 2049,
+      "output_tokens": 8,
+      "scalar": false,
+      "output_digest": "2cfb0ecd5c463c27",
+      "performance_result": false,
+      "autotune": false
+    },
+    "scalar-64k": {
+      "schema": "apxinf.qwen35.recipe_prepare.case.v1",
+      "id": "scalar-64k",
+      "prefix_tokens": 0,
+      "input_tokens": 65536,
+      "output_tokens": 8,
+      "scalar": true,
+      "output_digest": "bff02ae335a58b71",
+      "performance_result": false,
+      "autotune": false
+    },
+    "mtp-64k": {
+      "schema": "apxinf.qwen35.recipe_prepare.case.v1",
+      "id": "mtp-64k",
+      "prefix_tokens": 0,
+      "input_tokens": 65536,
+      "output_tokens": 8,
+      "scalar": false,
+      "output_digest": "ed8797000cfe594c",
+      "performance_result": false,
+      "autotune": false
+    },
+    "mtp-append-at-64k": {
+      "schema": "apxinf.qwen35.recipe_prepare.case.v1",
+      "id": "mtp-append-at-64k",
+      "prefix_tokens": 61440,
+      "input_tokens": 4096,
+      "output_tokens": 8,
+      "scalar": false,
+      "output_digest": "ed8797000cfe594c",
+      "performance_result": false,
+      "autotune": false
+    },
+    "mtp-64k-plus-4k": {
+      "schema": "apxinf.qwen35.recipe_prepare.case.v1",
+      "id": "mtp-64k-plus-4k",
+      "prefix_tokens": 0,
+      "input_tokens": 65536,
+      "output_tokens": 4096,
+      "scalar": false,
+      "output_digest": "d491b60e8113de82",
+      "performance_result": false,
+      "autotune": false
+    }
+  },
+  "operator_evidence_archive_sha256": "e39d8f7a263890dee43417705c271bad006b442663b5c583a050fbf0ce67f9c7",
+  "build_identities": {
+    "/home/wwxq/users/ChenxiHe231/work/tokenizer-graph-recipes/bin/cuda-tests": "eed76e5faed9c74faca7750f571efffc5d2ecf3120ea84e3984867d45d8204d7",
+    "/home/wwxq/users/ChenxiHe231/work/tokenizer-graph-recipes/bin/qwen35_recipe_prepare": "c46327c513cf2d6448f4293c6746579372c78b57d0daa5b0a53df9a00f1b11f3",
+    "/home/wwxq/users/ChenxiHe231/work/tokenizer-graph-recipes/native/libapxinf_gemm_native.a": "e8c44bf39730b6f9e068a336525b1a614a925bd55c2037248398a4e48fd78e21",
+    "/home/wwxq/users/ChenxiHe231/work/tokenizer-graph-recipes/native/apxinf_cuda_arches.h": "0ef6a2c3b096e3862a1729fcdd2e8efef76d5a38aae18093ed80cac3fb43cf5b",
+    "/home/wwxq/users/ChenxiHe231/worktrees/final-upstream-memory/crates/apxinf-tokenizer/src/lib.rs": "8039fd61820d67ff5da5b6812afc96c19532e2a0fec93368dd8173afe5b624fc",
+    "/home/wwxq/users/ChenxiHe231/worktrees/final-upstream-memory/crates/apxinf-cuda-new/src/ops/rope/rms_precomputed.rs": "2710de1983e4ea2519e51199c13083d60bf55025ed5b6e1e7f272db1fb9e04a9",
+    "/home/wwxq/users/ChenxiHe231/worktrees/final-upstream-memory/crates/apxinf-cuda-new/src/ops/tests/rope_precomputed.rs": "555a79dec916c7868b0a6d226b9f90c218c8a94fcc66521c6a5764f64503ba86"
+  },
+  "server_identity": {
+    "path": "/home/wwxq/users/ChenxiHe231/work/tokenizer-graph-recipes/bin/apxinf",
+    "sha256": "4c6c31b7300aafed0de7b823fb088584c7502159d9c4ece11f0ca00bbea0fcbc"
+  },
+  "stable_router_driver_sha256": "19a273122150e748a2dbd59e5c9127fd8013403d4302814f1759a51875e6d2df",
+  "performance_result": false,
+  "model_quality_accepted": false,
+  "qualification": "Synthetic shape restoration and fixed-input regression only; excludes full business/physical-device acceptance and formal model performance. Initial model-restore wall time was about 96s and the final router pass about 276s; these load/capture/IO-inclusive diagnostic runs are not formal A/B and do not establish a speedup. The existing default profile is retained.",
+  "guarded_launcher_check": {
+    "native_fp8_profile_verified": true,
+    "recipes": 1581,
+    "runtime": {
+      "cc": 110,
+      "sms": 20,
+      "cuda": 1302,
+      "driver": 1302,
+      "cublaslt": 130401
+    },
+    "check_only": true
+  }
+}
