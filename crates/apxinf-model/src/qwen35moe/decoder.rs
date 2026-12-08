@@ -572,7 +572,12 @@ impl Qwen35Decoder {
         // retain native executions until its boundary, rather than synchronizing
         // after every GEMM. This does not warm up or capture a second traversal.
         if let Some(capacity) = session_capacity {
-            let session = ExecutionSession::with_capacity(capacity, ctx.device_id())?;
+            // This long-prefill traversal is serial. Decode/verifier sessions
+            // keep private provider scratch for their independent graph branches.
+            let session = ExecutionSession::with_provider_workspace(
+                apxinf_cuda_new::GraphWorkspace::new(capacity, ctx.device_id())?,
+                apxinf_cuda_new::ProviderWorkspace::default(),
+            );
             let result = session.prepare(run);
             // Drain on both success and failure while scratch and all prepared
             // resources are still owned. Preserve the original operation error.

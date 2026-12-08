@@ -611,9 +611,10 @@ extern "C" apxinf_status_t apxinf_gemm_prepare(
       }
     }
 
-    if (execution == nullptr && !keys.legacy_key.empty()) {
+    for (const auto* compatible_key : {&keys.parent_key, &keys.legacy_key}) {
+      if (execution != nullptr || compatible_key->empty()) continue;
       Recipe compatible{};
-      if (parse_recipe(apxinf::gemm::read_recipe(cache_dir, keys.legacy_key),
+      if (parse_recipe(apxinf::gemm::read_recipe(cache_dir, *compatible_key),
                        compatible)) {
         if (const auto* implementation =
                 find_implementation(compatible, normalized_spec,
@@ -659,11 +660,12 @@ extern "C" apxinf_status_t apxinf_gemm_prepare(
       // A borrowed configuration is not an exact recipe. Recheck the cache
       // on the next prepare so a newly installed exact recipe keeps priority,
       // and a later strict request cannot consume the borrowed configuration.
-      if (!try_range_recipe(runtime, cache_dir, key, normalized_spec, *policy,
-                            *bindings, recipe, execution, source) &&
-          !keys.legacy_key.empty()) {
-        try_range_recipe(runtime, cache_dir, keys.legacy_key, normalized_spec,
-                         *policy, *bindings, recipe, execution, source);
+      for (const auto* range_key : {&key, &keys.parent_key, &keys.legacy_key}) {
+        if (execution != nullptr) break;
+        if (!range_key->empty()) {
+          try_range_recipe(runtime, cache_dir, *range_key, normalized_spec,
+                           *policy, *bindings, recipe, execution, source);
+        }
       }
     }
     if (execution == nullptr) {
@@ -1119,5 +1121,19 @@ extern "C" apxinf_status_t apxinf_gemm_test_seed_recipe(
                << implementation_version << ' ' << configuration;
     apxinf::gemm::write_recipe(policy->cache_dir, keys.key,
                                serialized.str());
+  });
+}
+
+extern "C" uint64_t apxinf_gemm_scratch_bytes(apxinf_gemm_execution_t handle) {
+  return handle == nullptr ? 0 : reinterpret_cast<Execution*>(handle)->scratch.bytes();
+}
+extern "C" apxinf_status_t apxinf_gemm_bind_scratch(
+    apxinf_gemm_execution_t handle, void* buffer, uint64_t bytes) {
+  return apxinf::framework::abi_boundary([&] {
+    if (handle == nullptr) {
+      throw apxinf::framework::Failure(APXINF_STATUS_INVALID_ARGUMENT,
+                                       "null scratch execution");
+    }
+    reinterpret_cast<Execution*>(handle)->scratch.bind(buffer, bytes);
   });
 }

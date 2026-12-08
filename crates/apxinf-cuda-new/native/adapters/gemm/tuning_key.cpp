@@ -99,14 +99,18 @@ TuningKeys tuning_keys(const Spec& spec,
   const std::string common =
       common_key(spec, policy, runtime_version, driver_version, properties,
                  APXINF_GEMM_BUILD_ID);
+  TuningKeys keys{common, {}, {}};
 #ifdef APXINF_GEMM_LEGACY_BUILD_ID
-  const std::string compatible =
+  keys.legacy_key =
       common_key(spec, policy, runtime_version, driver_version, properties,
                  APXINF_GEMM_LEGACY_BUILD_ID);
-  return {common, compatible};
-#else
-  return {common, {}};
 #endif
+#ifdef APXINF_GEMM_PARENT_BUILD_ID
+  keys.parent_key =
+      common_key(spec, policy, runtime_version, driver_version, properties,
+                 APXINF_GEMM_PARENT_BUILD_ID);
+#endif
+  return keys;
 }
 
 }  // namespace apxinf::gemm

@@ -439,3 +439,43 @@ variable, enable flag, or selectable storage policy. The source-based verifier
 API requires a disjoint readonly source and validates geometry, bounds and
 alignment before launch. The full-checkpoint in-place primitive remains a
 separate semantic for callers requiring every checkpoint and for reference tests.
+
+### Provider scratch lifetime
+
+`ProviderWorkspace` is a runner-owned pool, separate from each profile's
+activation `GraphWorkspace` and persistent KV/state. Construct sessions with
+`ExecutionSession::with_provider_workspace` to share temporary storage between
+serial profiles. The pool partitions by device and stream; one operator's
+simultaneous temporaries receive disjoint 256-byte-aligned slices. Growing a
+block preserves all previous graph bindings. Executions retain borrowed storage
+but do not allocate a permanent scratch copy per operator. Standalone operators
+without a session keep their own temporary storage.
+
+Vendor GEMM workspace/unpack/dequantization/projection and custom/FA2/CUTLASS
+FMHA attention scratch participate. Constants, the opaque NVFP4 GEMM workspace,
+segmented FA2 LSE, packed-GQA storage and zero-initialized split-KV
+accumulators remain private. Candidate tuning uses isolated
+temporary allocations. If the shared block cannot be allocated for lack of
+device memory, the execution keeps the private scratch its native prepare
+already allocated instead of failing. A new `prepare` traversal reuses matching
+cached executions. Sessions retain them until drop by default, allowing
+variable-length eager runners such as PI0FAST to reuse later decode steps after
+multiple shorter requests. Runner authors can opt in with
+`ExecutionSession::retire_stale_bindings()` before cloning the session; then
+bindings unused for two prepare traversals are retired after a successful
+traversal. This policy does not change provider scratch sharing. Old captured
+graphs retain the executions and buffers they actually reference.
+
+On Final, provider sharing is explicit: `ExecutionSession::new` and
+`with_capacity` retain per-execution scratch so existing independent graph
+branches remain disjoint. `with_provider_workspace` enables the serial sharing
+contract above. PI0.5 profiles and Qwen's serial long-prefill traversal opt in;
+Qwen decode/verifier graph sessions retain private provider storage. Never use
+a common provider pool across independent branches, even on one capture stream.
+
+The scratch port keeps its new native build fingerprints. Exact reviewed source
+fingerprints in `build.rs` additionally accept the preceding Final recipe keys
+and its existing GEMM alias. Kernel/provider/configuration IDs, mathematical
+contracts and policy/resource limits are unchanged. Later native edits disable
+these entries automatically; this is not a general build-ID override. Recipe
+files and their curated checksums remain unchanged.

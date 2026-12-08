@@ -593,9 +593,10 @@ extern "C" apxinf_status_t apxinf_attention_prepare(
       }
     }
 
-    if (execution == nullptr && !keys.legacy_key.empty()) {
+    for (const auto* compatible_key : {&keys.parent_key, &keys.legacy_key}) {
+      if (execution != nullptr || compatible_key->empty()) continue;
       Recipe compatible{};
-      if (parse(apxinf::framework::read_recipe(cache_dir, keys.legacy_key),
+      if (parse(apxinf::framework::read_recipe(cache_dir, *compatible_key),
                 compatible)) {
         if (const auto* implementation =
                 find_implementation(compatible, normalized, runtime->device)) {
@@ -621,13 +622,12 @@ extern "C" apxinf_status_t apxinf_attention_prepare(
       // Do not cache a borrowed configuration as an exact recipe. A later
       // strict request must still miss, and a newly installed exact recipe
       // must take precedence on the next prepare.
-      if (!try_prefill_range_recipe(runtime, cache_dir, key, normalized,
-                                    *policy, *bindings, recipe, execution,
-                                    source) &&
-          !keys.legacy_key.empty()) {
-        try_prefill_range_recipe(runtime, cache_dir, keys.legacy_key,
-                                 normalized, *policy, *bindings, recipe,
-                                 execution, source);
+      for (const auto* range_key : {&key, &keys.parent_key, &keys.legacy_key}) {
+        if (execution != nullptr) break;
+        if (!range_key->empty()) {
+          try_prefill_range_recipe(runtime, cache_dir, *range_key, normalized,
+                                   *policy, *bindings, recipe, execution, source);
+        }
       }
     }
 
@@ -855,5 +855,19 @@ extern "C" apxinf_status_t apxinf_decode_attention(
     throw Failure(APXINF_STATUS_UNSUPPORTED,
                   "allocation-free FA2 decode is not compiled");
 #endif
+  });
+}
+
+extern "C" uint64_t apxinf_attention_scratch_bytes(apxinf_attention_execution_t handle) {
+  return handle == nullptr ? 0 : handle->state->scratch.bytes();
+}
+extern "C" apxinf_status_t apxinf_attention_bind_scratch(
+    apxinf_attention_execution_t handle, void* buffer, uint64_t bytes) {
+  return apxinf::framework::abi_boundary([&] {
+    if (handle == nullptr) {
+      throw apxinf::framework::Failure(APXINF_STATUS_INVALID_ARGUMENT,
+                                       "null scratch execution");
+    }
+    handle->state->scratch.bind(buffer, bytes);
   });
 }

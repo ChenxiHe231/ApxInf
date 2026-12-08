@@ -442,6 +442,38 @@ fn main() {
             .iter()
             .map(|arch| (arch.nvcc_arch.as_str(), arch.cutlass_arch.as_str())),
     );
+    // This exact Final port changes provider allocation/ownership and recipe
+    // alias lookup, not computation, candidate IDs/configurations, Spec fields
+    // or resource limits. Keep the real new build ID, and accept the reviewed
+    // parent's exact recipes (plus its existing alias). Any subsequent native
+    // edit changes this fingerprint and disables these compatibility entries.
+    let scratch_gemm_compat = (!build_id_overridden && target == "aarch64-unknown-linux-gnu")
+        .then(|| match id.as_str() {
+            "gemm-kb1-cc31b9241c0598330dcf1f542de84f21" => Some((
+                "gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3",
+                Some("gemm-kb1-bb23d65e2247664ba58ac5c3284fd7bb"),
+            )),
+            "gemm-kb1-2938d1beac226a3854a69ce82017c98a" => Some((
+                "gemm-kb1-15df54cd86ce6dc7fef36a6e56ed7db6",
+                Some("gemm-kb1-0df81e227cb4a241a00bc6edae6f1f8e"),
+            )),
+            "gemm-kb1-df2bdb8f808cedffbae6911d2257ba26" => Some((
+                "gemm-kb1-8b146483d1517a74f6694da94bc5f3da",
+                Some("gemm-kb1-a19af47548e6ff4b8f2117ac12252682"),
+            )),
+            "gemm-kb1-44484d2f6865d11ee61123806551b633" => {
+                Some(("gemm-kb1-812bc8459711cf7b9e99084cabe3f289", None))
+            }
+            "gemm-kb1-0c11eeca491b2ece4b9e6e315b4345bf" => {
+                Some(("gemm-kb1-643b514ae9b630d87e14928c12e128cd", None))
+            }
+            _ => None,
+        })
+        .flatten();
+    let parent_gemm_id = scratch_gemm_compat.map(|(parent, _)| parent);
+    if let Some(parent_id) = parent_gemm_id {
+        println!("cargo:rustc-env=APXINF_GEMM_PARENT_RECIPE_ID={parent_id}");
+    }
     // The 68b12f23 Thor-U package was built with this GEMM key. Changing only
     // recipe selection changes the whole-tree build ID, even though the tuned
     // providers and kernels are identical. Expose the old key only while the
@@ -473,13 +505,16 @@ fn main() {
             _ => None,
         })
         .flatten();
-    let legacy_gemm_id = final_gemm_legacy_id.or_else(|| {
-        (!build_id_overridden
-            && target == "aarch64-unknown-linux-gnu"
-            && gemm_fingerprint::recipe_compat_source_id(&native)
-                == "1a22226531e8e96121e95345ab5304a9")
-            .then_some("gemm-kb1-cd9800c2b6bc6d05b55c19c4ea36d605")
-    });
+    let legacy_gemm_id = scratch_gemm_compat
+        .and_then(|(_, legacy)| legacy)
+        .or(final_gemm_legacy_id)
+        .or_else(|| {
+            (!build_id_overridden
+                && target == "aarch64-unknown-linux-gnu"
+                && gemm_fingerprint::recipe_compat_source_id(&native)
+                    == "1a22226531e8e96121e95345ab5304a9")
+                .then_some("gemm-kb1-cd9800c2b6bc6d05b55c19c4ea36d605")
+        });
     if let Some(legacy_id) = legacy_gemm_id {
         println!("cargo:rustc-env=APXINF_GEMM_LEGACY_RECIPE_ID={legacy_id}");
     }
@@ -491,6 +526,29 @@ fn main() {
             .iter()
             .map(|arch| (arch.nvcc_arch.as_str(), arch.cutlass_arch.as_str())),
     );
+    let parent_attention_id = (!build_id_overridden && target == "aarch64-unknown-linux-gnu")
+        .then(|| match attention_id.as_str() {
+            "attention-kb1-a301c3816f5503c0e397622f19b8f496" => {
+                Some("attention-kb1-4387c29678b8269d2ef3969cf615c001")
+            }
+            "attention-kb1-70a31fb1b2940a492cc82c31d0abcdd7" => {
+                Some("attention-kb1-99d246fa110b8c6cb4d01026d8e87c04")
+            }
+            "attention-kb1-122a55bc896b825d3c22bbf7b16f8a6b" => {
+                Some("attention-kb1-7ca9dc7fcf3e6aa6581e1b935dcf8328")
+            }
+            "attention-kb1-743e213a6a886941cd8981933e21830c" => {
+                Some("attention-kb1-4c680b21569d1211c0db6faeb2dcf177")
+            }
+            "attention-kb1-9ef5d08015ca73ae7ea8b6b2cdb53a30" => {
+                Some("attention-kb1-fca53f8d92228d7a633df772e0dd181b")
+            }
+            _ => None,
+        })
+        .flatten();
+    if let Some(parent_id) = parent_attention_id {
+        println!("cargo:rustc-env=APXINF_ATTENTION_PARENT_RECIPE_ID={parent_id}");
+    }
     // Shared runtime bookkeeping also changes Attention's whole-tree ID.
     // Keep the frozen binary's exact recipes usable only while all provider,
     // kernel and ABI sources still match the reviewed compatibility set.
@@ -919,11 +977,17 @@ fn main() {
         {
             if source.to_string_lossy().contains("/gemm/") {
                 command.arg(format!("-DAPXINF_GEMM_BUILD_ID=\"{id}\""));
+                if let Some(parent_id) = parent_gemm_id {
+                    command.arg(format!("-DAPXINF_GEMM_PARENT_BUILD_ID=\"{parent_id}\""));
+                }
                 if let Some(legacy_id) = legacy_gemm_id {
                     command.arg(format!("-DAPXINF_GEMM_LEGACY_BUILD_ID=\"{legacy_id}\""));
                 }
             } else {
                 command.arg(format!("-DAPXINF_ATTENTION_BUILD_ID=\"{attention_id}\""));
+                if let Some(parent_id) = parent_attention_id {
+                    command.arg(format!("-DAPXINF_ATTENTION_PARENT_BUILD_ID=\"{parent_id}\""));
+                }
                 if let Some(legacy_id) = legacy_attention_id {
                     command.arg(format!(
                         "-DAPXINF_ATTENTION_LEGACY_BUILD_ID=\"{legacy_id}\""

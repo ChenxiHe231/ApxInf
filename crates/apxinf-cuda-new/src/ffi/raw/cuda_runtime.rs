@@ -13,6 +13,7 @@ pub type cudaStream_t = *mut c_void;
 pub type cudaEvent_t = *mut c_void;
 
 pub const CUDA_SUCCESS: cudaError_t = 0;
+pub const CUDA_ERROR_MEMORY_ALLOCATION: cudaError_t = 2;
 pub const CUDA_STREAM_NON_BLOCKING: u32 = 1;
 pub const CUDA_EVENT_DISABLE_TIMING: u32 = 2;
 

@@ -89,6 +89,9 @@ bool use_decode_splitkv(const Spec& spec) {
           (spec.mask == APXINF_ATTENTION_MASK_CAUSAL &&
            spec.query_start == spec.key_tokens - 1));
 }
+// Split-KV combines slots that may be unwritten by a short key prefix.
+// These zero-initialized accumulators stay private: reusing another operator's
+// scratch would invalidate their untouched slots and Final's numerical fix.
 struct Fa2SplitKvState {
   float* softmax_lse = nullptr;
   float* softmax_lse_accum = nullptr;
@@ -153,7 +156,7 @@ void prepare_fa2(Execution& execution) {
     throw Failure(APXINF_STATUS_UNSUPPORTED,
                   "FA2 softmax LSE workspace exceeds policy");
   }
-  check_cuda(cudaMalloc(&state->softmax_lse, bytes));
+  execution.scratch.allocate(&state->softmax_lse, bytes);
   execution.resource_bytes = bytes;
   execution.provider_state = state.release();
 }
@@ -435,7 +438,6 @@ cudaError_t launch_fa2(Execution& execution) {
 void destroy_fa2(Execution& execution) noexcept {
   auto* state = static_cast<Fa2State*>(execution.provider_state);
   if (state == nullptr) return;
-  if (state->softmax_lse != nullptr) cudaFree(state->softmax_lse);
   delete state;
   execution.provider_state = nullptr;
 }

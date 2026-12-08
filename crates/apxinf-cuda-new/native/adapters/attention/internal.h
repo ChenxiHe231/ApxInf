@@ -1,4 +1,5 @@
 #pragma once
+#include "../../framework/scratch.h"
 
 #include "../../framework/autotune.h"
 #include "../../framework/registry.h"
@@ -61,9 +62,12 @@ using ImplementationRegistry = apxinf::framework::Registry<Implementation>;
 struct TuningKeys {
   std::string key;
   std::string legacy_key;
+  // Exact parent build accepted only for the reviewed scratch-only port.
+  std::string parent_key;
 };
 
 struct Execution {
+  apxinf::framework::Scratch scratch;
   Spec spec{};
   apxinf_attention_bindings_t bindings{};
   int configuration = 0;

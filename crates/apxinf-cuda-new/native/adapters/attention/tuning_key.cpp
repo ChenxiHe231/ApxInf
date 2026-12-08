@@ -104,15 +104,21 @@ TuningKeys tuning_keys(const Spec& spec,
   if (fa2_packed_gqa_requested(spec)) key << "|packed-gqa-q1to4-v1";
 #endif
   std::string exact = key.str();
-#ifdef APXINF_ATTENTION_LEGACY_BUILD_ID
-  std::string compatible = exact;
+  TuningKeys keys{std::move(exact), {}, {}};
   constexpr size_t kBuildStart = sizeof("attention-recipe-v5|ns|") - 1;
-  compatible.replace(kBuildStart, std::string(APXINF_ATTENTION_BUILD_ID).size(),
-                     APXINF_ATTENTION_LEGACY_BUILD_ID);
-  return {std::move(exact), std::move(compatible)};
-#else
-  return {std::move(exact), {}};
+#ifdef APXINF_ATTENTION_LEGACY_BUILD_ID
+  keys.legacy_key = keys.key;
+  keys.legacy_key.replace(kBuildStart,
+                         std::string(APXINF_ATTENTION_BUILD_ID).size(),
+                         APXINF_ATTENTION_LEGACY_BUILD_ID);
 #endif
+#ifdef APXINF_ATTENTION_PARENT_BUILD_ID
+  keys.parent_key = keys.key;
+  keys.parent_key.replace(kBuildStart,
+                         std::string(APXINF_ATTENTION_BUILD_ID).size(),
+                         APXINF_ATTENTION_PARENT_BUILD_ID);
+#endif
+  return keys;
 }
 
 }  // namespace apxinf::attention
