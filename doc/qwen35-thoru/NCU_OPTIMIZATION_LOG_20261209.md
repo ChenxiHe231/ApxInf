@@ -445,3 +445,118 @@ Thor-1 closeout SSH to the configured10.30.15.167:22 still timed out. Its earlie
 operator jobs had completed and their resource receipts were already retrieved;
 a fresh final disk audit there is unavailable. Formal model acceptance was
 performed on Thor-3, not Thor-1.
+
+## Continued optimization: D05 — M4 FC2 direct store
+
+The user clarified that one accepted commit does not finish the ongoing
+end-to-end optimization request. Continue from `2f8b9459`, reusing the existing
+profiles and keeping closed directions closed.
+
+D05 is registered before timing. Current candidate FC2 sums789.537484 ms across
+13,760 M4 calls(median56.032 us). These are kernel-span proxies, not causal
+critical-path fractions. The existing prefill store AOT avoids expanded-output
+clear and private-slot reduce-add while explicitly preserving BF16 add(+0)
+normalization. Investigate the same immutable AOT for the exact valid-ID M4
+Qwen geometry. M1/M2/M3, other shapes, quantization, route weights and ordered
+FP32 top8 reduction stay unchanged. This is not a retry of the closed head,
+attention-split or SM-budget candidates.
+
+Budget:90 minutes to first actual signal, with queue/build time recorded.
+Minimum gate: actual checkpoint layers0/27,three BF16 inputs, exact bits versus
+original M4 FC2, finite output, input/weight readonly and guards, Graph replay.
+Then2warm/3measure complete-FFN screening must improve every pattern by0.5%
+and each layer median by1%. A failed gate closes the direction without a model
+matrix. Positive gates proceed to the full FFN guard test and native2warm3 ABBA,
+then only demonstrated E2E gains proceed to formal2warm10,paired NCU/NSYS and an
+independent commit. The next fastest-valid comparison includes D02's accepted
+MoE patch, preserving the historical fast head as before.
+
+## D06 — M4 attention QK scratch tile padding
+
+Registered before timing, independently of D05. Keep split256, WMMA operation
+order, FP32 reductions, softmax and BF16 boundaries unchanged. The source's
+256-float spacing between adjacent16-column score fragments maps the two
+half-warps onto the same16 shared-memory banks. Test272-float spacing only for
+M4 non-unit-draft attention. It adds512 bytes to the private shared-memory
+scratch; the nominal2-CTA/SM bound remains unchanged. This is distinct from
+closed D03 split128/512. The raw derived conflict value377 is invalid as an
+actual bank-conflict degree and is not used as evidence.
+
+The isolated gate compares all FP32 partials and BF16 outputs bit for bit,
+finite/readonly/canaries, Graph replay and the existing independent short-f64
+error envelope. Test L129/257 plus20480/20484/21000/21504/21507 using ten rotating
+KV layers, two warm batches and three ABBA operator trials. Thor-1 CUDA13.0 is
+diagnostic; CUDA13.2 validation is required before any model claim. Budget60
+minutes to first actual signal. Numerical failure or mixed/nonpositive long
+shape results close this implementation without a model matrix. The entire
+kernel's overlapping-sum proxy is under7% of request time; padding needs enough
+operator gain to justify an end-to-end trial.
+
+The bank mapping used for D06 follows NVIDIA's [CUDA13.2 shared-memory guide](https://docs.nvidia.com/cuda/archive/13.2.2/cuda-programming-guide/02-basics/writing-cuda-kernels.html#shared-memory-access-patterns).
+The address-layout implication is our source-level hypothesis; only measurements
+can show whether the changed accesses matter on this kernel.
+
+A CPU-only follow-up of the completed D02 candidate trace merged kernels,
+memcopies and memsets:9,786.263328 ms GPU activity span,8,951.983648 ms active
+union and834.279680 ms idle. Correlating the next activity to its CUDA API gives
+365.373704 ms before the next API was submitted, including208.023552 ms for
+`cuLaunchKernelEx`. This is diagnostic attribution, not removable critical-path
+time. Runtime durations were not summed. MTP draft currently reuses prepared
+GEMM sessions but has uncaptured static projections around its length-dependent
+attention. Inspecting possible static Graph fragments is a future candidate;
+no such implementation or benefit is claimed. Source/API evidence is retained
+in `host-gap-analysis.json` and `analyze-host-gaps.py`.
+
+### D05 result: closed, no complete-FFN gain
+
+Thor-2 CUDA13.2 completed the existing-AOT M4 comparison at17:41:01. All six
+minimum gates passed exact bits, finite outputs, readonly inputs/weights,
+canaries and Graph replay. Per-pattern median speedups were0.998641/1.009688/
+1.000339x for layer0 and0.999066/0.987774/1.001150x for layer27. They fail the
+predeclared complete-FFN gate. The M4 expanded buffer is only64 KiB versus128
+MiB for4K prefill, so the prefill gain cannot be assumed to transfer; the exact
+hardware reason for these mixed results is not isolated.
+
+Close D05 without a model matrix or gain profiler. The diagnostic product patch
+was removed; raw source/binary/recipe identities and results are retained. Both
+recipe hashes and resource policy remained unchanged. About17 minutes were
+spent waiting for the board; build and operator execution took about63 seconds.
+Do not repeat this M4 direct-store selection without materially different evidence.
+
+### D06 result: closed, mixed production operator results
+
+Thor-2 CUDA13.2 obtained a window first and completed the isolated probe at
+17:44:45. All21 records passed bitexact FP32 partials/BF16 output, finite,
+readonly/canary, Graph and unchanged short-f64 gates. Median speedups by L:
+129:1.001107x, 257:1.025352x, 20480:0.993494x, 20484:1.006012x, 21000:1.003316x, 21504:0.999031x, 21507:0.991052x.
+The long shapes have no stable positive signal. Close this scratch-padding
+direction without a model matrix or gain NCU. The source bank-map hypothesis
+was insufficient to predict whole-kernel improvement; its exact hardware
+limitation was not isolated. Do not retest this padding. No product patch was
+introduced. Resource snapshots matched. Thor-1's unstarted CUDA13.0 diagnostic
+was cancelled as a verified childless lease waiter after the production probe
+ran first; no running GPU task was stopped.
+
+## D07 — static MTP draft prefix Graph
+
+Registered before timing after D05/D06 closed. Preserve the fastest existing
+prepared eager tail and all arithmetic. Capture only embedding/norm/join/fc and
+Q/K/V projections, leaving length-dependent attention and transactional KV
+handling outside the graph. Two prefix profiles distinguish first-step staged
+target hidden from continuation-step final hidden. Stage the changing target
+row into a fixed4-KiB input once per chain; do not capture a transient row view.
+
+Track the eight prefix-weight bindings and invalidate captured phases on
+replacement. Live contents at stable addresses must remain observable. Keep
+separate retained4-MiB prefix sessions and reset the existing six draft tapes
+when changing graph/eager prefix mode; no sequence checks are bypassed. Preserve
+existing full-head/shortlist tapes and LM-head replacement behavior. Qualify only
+fixed3-step text on the existing Thor profile; image/other-depth paths retain
+prior scheduling. Graphs must drain/drop before external scratch buffers.
+
+Budget90 minutes to first signal. Minimum real-checkpoint gates cover exact
+prefix outputs, finite/readonly/canaries, changing tokens/hidden/weight bindings
+and Graph lifecycle. Compare complete prefix event spans against prepared eager
+execution with2warm/3measure, not a slow resource-preparing baseline. Only a
+positive signal proceeds to native2warm3 ABBA and identical output/MTP work;
+formal2warm10 and paired profiles follow only native E2E benefit.
