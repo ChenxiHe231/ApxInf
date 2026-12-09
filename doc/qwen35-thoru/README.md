@@ -478,3 +478,10 @@ cargo test -p apxinf-model \
 The focused model test currently runs 23 tests. Compiler warnings from other
 model families do not indicate a Qwen3.6 test failure; use the final test
 summary and process exit code as the result.
+
+## Bounded NCU optimization investigations
+
+The [2026-12-09 Qwen3.6 investigation log](NCU_OPTIMIZATION_LOG_20261209.md)
+records the frozen 16K + 4K + 1K scope, rejected directions, reasons not to retry,
+and the distinction between operator signals and accepted end-to-end gains.
+Consult its closed-direction registry before starting a new candidate.
