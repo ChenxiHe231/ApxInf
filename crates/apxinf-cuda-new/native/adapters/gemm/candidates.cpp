@@ -23,6 +23,22 @@ bool supports_weight_only(const Spec& s) {
       s.sf_vec_size == 16 && s.m > 0 && s.n > 0 && s.k > 0 &&
       s.n % 128 == 0 && s.k % 64 == 0;
 }
+bool supports_weight_only_tiled(const Spec& s) {
+  auto canonical = s;
+  canonical.b_layout = APXINF_GEMM_LAYOUT_NK;
+  return s.b_layout == APXINF_GEMM_LAYOUT_NVFP4_N128_K64 &&
+      supports_weight_only(canonical) && s.alpha_is_unit && s.output_scale_is_unit;
+}
+bool supports_weight_only_stage_all(const Spec& s) {
+  return supports_weight_only_tiled(s) && s.m == 1 && s.n == 248320 && s.k == 2048;
+}
+bool supports_weight_only_wmma(const Spec& s) {
+  return supports_weight_only_tiled(s) && s.m == 4 && s.n == 248320 && s.k == 2048;
+}
+bool supports_weight_only_tiled_other(const Spec& s) {
+  return supports_weight_only_tiled(s) && !supports_weight_only_stage_all(s) &&
+      !supports_weight_only_wmma(s);
+}
 AlignmentRequirements weight_only_alignment(const Spec&) {
   AlignmentRequirements r{};
   r.a = 16; r.b = 16; r.b_block_scales = 2; r.b_scales = 4; r.output = 2;
@@ -473,9 +489,12 @@ bool supports_device(const Implementation& implementation,
     return false;
   }
   const int sm = properties.major * 10 + properties.minor;
-  if (implementation.supports == supports_weight_only &&
+  if ((implementation.supports == supports_weight_only ||
+       implementation.supports == supports_weight_only_tiled_other ||
+       implementation.supports == supports_weight_only_stage_all ||
+       implementation.supports == supports_weight_only_wmma) &&
       sm != 101 && sm != 110) {
-    if (reason != nullptr) *reason = "weight-only SIMT candidate requires SM101/SM110";
+    if (reason != nullptr) *reason = "weight-only candidate requires SM101/SM110";
     return false;
   }
   const auto* target = compiled_target(sm);
@@ -586,6 +605,18 @@ const ImplementationRegistry& registry(uint32_t semantic) {
        0, true, true, false, supports_weight_only, weight_only_alignment,
        weight_only_resources, weight_only_configurations, prepare_weight_only,
        launch_weight_only, destroy_weight_only},
+      {kProviderCustom, 2, 1, "custom-block-scaled-weight-stage-all", WeightLayout::Nvfp4N128K64,
+       0, true, true, false, supports_weight_only_stage_all, weight_only_alignment,
+       weight_only_resources, one_configuration, prepare_weight_only,
+       launch_weight_only_tiled, destroy_weight_only},
+      {kProviderCustom, 3, 1, "custom-block-scaled-weight-wmma", WeightLayout::Nvfp4N128K64,
+       0, true, true, false, supports_weight_only_wmma, weight_only_alignment,
+       weight_only_resources, one_configuration, prepare_weight_only,
+       launch_weight_only_tiled, destroy_weight_only},
+      {kProviderCustom, 4, 1, "custom-block-scaled-weight-tiled-simt", WeightLayout::Nvfp4N128K64,
+       0, true, true, false, supports_weight_only_tiled_other, weight_only_alignment,
+       weight_only_resources, one_configuration, prepare_weight_only,
+       launch_weight_only_tiled, destroy_weight_only},
       {kProviderCublas, 1, 1, "cublas+custom-epilogue", WeightLayout::Canonical, 0, true, true, true,
        supports_cublas, vendor_alignment, cublas_resource_requirements,
        one_configuration, prepare_cublas, launch_cublas, destroy_cublas},

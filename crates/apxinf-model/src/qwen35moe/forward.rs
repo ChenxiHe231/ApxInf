@@ -136,7 +136,7 @@ impl TextBoundaryScratch {
     }
 }
 
-/// Project BF16 hidden rows with checkpoint-order NVFP4 weights through GEMM.
+/// Project BF16 hidden rows with checkpoint NVFP4 weights through GEMM.
 /// Weight decoding, row tiling and kernel selection remain backend details.
 pub(crate) fn project_lm_head(
     ctx: &CudaContext,
@@ -148,6 +148,10 @@ pub(crate) fn project_lm_head(
         .a16
         .as_ref()
         .ok_or_else(|| invalid("Qwen3.6 lm_head W4A16 layout is unavailable"))?;
+    if let Some(prepared) = &weight.prepared {
+        return ops::gemm(ctx, ops::GemmArgs::prepared_weight_only(
+            input, prepared, &weight.global_scale, output));
+    }
     ops::gemm(
         ctx,
         ops::GemmArgs::weight_only_block_quantized(

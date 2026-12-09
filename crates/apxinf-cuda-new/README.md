@@ -19,17 +19,33 @@ same three L3 entries while their remaining private launch ABIs are retired.
 GEMM Spec version 10 adds the mixed-input `BlockScaledWeight` contract:
 BF16 activations, canonical output-major NVFP4 weights and row-major block
 scales, with a device F32 global multiplier. The model calls ordinary `gemm`;
-the native zero-workspace SIMT candidate decodes weight blocks while reading
-and leaves activations in BF16. Selection, recipes, preparation, sessions and
+native candidates decode weight blocks while reading and leave activations in
+BF16. Selection, recipes, preparation, sessions and
 Graph ownership use the existing GEMM lifecycle. Older Specs are rejected;
 `GemmNumerics` remains part of the execution and recipe key.
 The weight-only candidate exposes thread geometry only as internal GEMM
 configurations: one/two-row tiles can use four, eight or sixteen cooperating
 lanes per output column when K permits. The existing autotuner selects and
 persists the configuration; other tiles use smaller thread blocks. Weight
-decoding and geometry stay below the GEMM API. Weights and scales remain live
-device bindings on every launch, including Graph replay; no immutable-weight assumption or device
-workspace is introduced. Candidate version 2 invalidates its earlier recipes.
+decoding and geometry stay below the GEMM API. Canonical weights and scales
+remain live device bindings on every launch, including Graph replay. The
+canonical SIMT candidate remains implementation 1, version 2.
+
+For static checkpoint weights, `PreparedBlockScaledWeight::from_checkpoint`
+prepares an opaque paired code/scale representation once during weight loading.
+An explicit storage budget covers its `9*N*K/16` compressed bytes; preparation
+rejects an insufficient budget before packing or allocation. Clones and aligned
+128-row slices share device storage. This storage belongs to the prepared
+weight, not launch workspace, and no BF16 weight matrix is retained.
+`GemmArgs::prepared_weight_only` still executes through `ops::gemm`. The native
+registry selects the original Stage All kernel for M=1/N=248320/K=2048, the
+original WMMA kernel for M=4 with the same N/K, and tiled SIMT for other prepared
+shapes. These candidates require unit `alpha` and `output_scale`, support
+SM101/SM110, and use zero launch workspace. The per-call device F32 global scale
+remains live. Execution/session/Graph leases keep the prepared allocations alive
+after the caller drops its handle. Physical layout 6 is appended to Spec 10;
+invalid layout 5 remains rejected. New build fingerprints include the reused
+kernel source and its declarations/stub; regenerate recipes on the target build.
 
 The fixed-sm110 staged exact GELU registry includes an independent CUTLASS
 lookup candidate (implementation 12, six configurations). Preparation builds a

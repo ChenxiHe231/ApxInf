@@ -429,4 +429,21 @@ int nvfp4_a16_blackwell_gemv(const void* activation, const void* qweights,
   return cudaGetLastError() == cudaSuccess ? 0 : -2;
 }
 
+int nvfp4_a16_stage_all(const void* a, const void* w, const void* s,
+                        const void* g, void* o, int n, cudaStream_t stream) {
+  nvfp4_a16_blackwell_m1_stage_all_bf16<<<n / 128, 256, 0, stream>>>(
+      static_cast<const __nv_bfloat16*>(a), static_cast<const unsigned char*>(w),
+      static_cast<const unsigned char*>(s), static_cast<const float*>(g),
+      static_cast<__nv_bfloat16*>(o), 32);
+  return cudaGetLastError() == cudaSuccess ? 0 : -2;
+}
+int nvfp4_a16_wmma(const void* a, const void* w, const void* s,
+                   const void* g, void* o, int n, cudaStream_t stream) {
+  nvfp4_a16_blackwell_wmma_bf16<4, 128, 32><<<n / 128, 256, 0, stream>>>(
+      static_cast<const __nv_bfloat16*>(a), static_cast<const unsigned char*>(w),
+      static_cast<const unsigned char*>(s), static_cast<const float*>(g),
+      static_cast<__nv_bfloat16*>(o), n, 32);
+  return cudaGetLastError() == cudaSuccess ? 0 : -2;
+}
+
 }  // namespace apxinf::cuda_new::mlp_ops

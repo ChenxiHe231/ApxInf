@@ -4,6 +4,9 @@
 #include <cuda_runtime_api.h>
 
 namespace apxinf::cuda_new::mlp_ops {
+// Private launchers used only by the GEMM provider after layout validation.
+int nvfp4_a16_stage_all(const void*, const void*, const void*, const void*, void*, int, cudaStream_t);
+int nvfp4_a16_wmma(const void*, const void*, const void*, const void*, void*, int, cudaStream_t);
 
 // y[r,c] = x[r,c] / sqrt(mean(x[r,:]^2) + epsilon) * weight[c]
 //

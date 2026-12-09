@@ -87,6 +87,7 @@ impl MtpHeadBinding {
 
 struct MtpShortlistHead {
     binding: MtpHeadBinding,
+    prepared_prefix: Option<ops::PreparedBlockScaledWeight>,
     qprefix: Tensor,
     sprefix: Tensor,
     qtail: Tensor,
@@ -142,6 +143,7 @@ impl MtpShortlistHead {
             MTP_HOT_TILE_ROWS)?;
         Ok(Self {
             binding,
+            prepared_prefix: head.prepared.as_ref().map(|p| p.slice_rows(0, MTP_SHORTLIST_PREFIX)).transpose()?,
             qprefix: Self::slice(&head.qweight, 0, MTP_SHORTLIST_PREFIX)?,
             sprefix: Self::slice(&head.block_scales, 0, MTP_SHORTLIST_PREFIX)?,
             qtail: Self::slice(&head.qweight, VOCAB - MTP_SHORTLIST_TAIL, MTP_SHORTLIST_TAIL)?,
@@ -180,9 +182,14 @@ impl MtpShortlistHead {
     }
 
     fn project(&self, ctx: &CudaContext, hidden: &Tensor, next: &Tensor) -> Result<()> {
-        ops::gemm(ctx, ops::GemmArgs::weight_only_block_quantized(
-            hidden, &self.qprefix, &self.sprefix, &self.global_scale,
-            &mut self.prefix_output.clone()))?;
+        if let Some(prepared) = &self.prepared_prefix {
+            ops::gemm(ctx, ops::GemmArgs::prepared_weight_only(
+                hidden, prepared, &self.global_scale, &mut self.prefix_output.clone()))?;
+        } else {
+            ops::gemm(ctx, ops::GemmArgs::weight_only_block_quantized(
+                hidden, &self.qprefix, &self.sprefix, &self.global_scale,
+                &mut self.prefix_output.clone()))?;
+        }
         ops::gemm(ctx, ops::GemmArgs::weight_only_block_quantized(
             hidden, &self.qtail, &self.stail, &self.global_scale,
             &mut self.tail_output.clone()))?;
@@ -4612,6 +4619,7 @@ mod head_gemm_tests {
             q[row*HIDDEN/2..(row+1)*HIDDEN/2].fill(code);
         }
         let weights = super::super::device_weights::DeviceNvfp4A16Linear {
+            prepared: None,
             qweight: transfers::to_cuda_on_stream(&ctx,Tensor::from_raw(
                 Shape::new(vec![VOCAB,HIDDEN/2]),DType::E2M1Pair,Device::Cpu,q)?)?,
             block_scales: transfers::to_cuda_on_stream(&ctx,Tensor::from_raw(

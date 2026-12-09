@@ -233,5 +233,152 @@ fn check_weight_only_gemm(m: usize, k: usize) {
     let retuned = super::execution::prepare(&ctx, normalize(&ctx, true, false, 1., 1.)).unwrap();
     assert!(retuned.summary().contains("source=tuned"));
     drop(retuned);
+    // Exercise the same independent F64 oracle through prepared storage for
+    // short K, multiple K64 tiles and the generic >16-row decomposition.
+    let cpu_q = apxinf_core::Tensor::from_raw(
+        apxinf_core::Shape::new(vec![n, k / 2]),
+        DType::E2M1Pair,
+        apxinf_core::Device::Cpu,
+        q.clone(),
+    )
+    .unwrap();
+    let cpu_s = apxinf_core::Tensor::from_raw(
+        apxinf_core::Shape::new(vec![n, k / 16]),
+        DType::F8E4M3,
+        apxinf_core::Device::Cpu,
+        sv.clone(),
+    )
+    .unwrap();
+    let packed =
+        PreparedBlockScaledWeight::from_checkpoint(&ctx, &cpu_q, &cpu_s, n * k / 16 * 9).unwrap();
+    let mut packed_out = output.clone();
+    let mut args = GemmArgs::prepared_weight_only(&a, &packed, &global, &mut packed_out);
+    args.policy.workspace_limit = 0;
+    let normalized =
+        super::contracts::normalize(&ctx, args, super::contracts::Semantic::Gemm, None).unwrap();
+    super::execution::validate_candidates(&ctx, &normalized, &expected).unwrap();
+    let execution = super::execution::prepare(&ctx, normalized).unwrap();
+    let graph = crate::capture(&ctx, || execution.enqueue()).unwrap();
+    drop(execution);
+    drop(packed);
+    graph.replay().unwrap();
+    ctx.synchronize().unwrap();
+    assert_eq!(values(&output), expected);
     std::fs::remove_dir_all(cache).unwrap();
+}
+
+#[test]
+fn prepared_weight_only_full_head_candidates_and_lifetime() {
+    use apxinf_core::{Device, Shape, Tensor};
+    let ctx = crate::CudaContext::new(0).unwrap();
+    if !matches!(ctx.caps().sm, 101 | 110) {
+        return;
+    }
+    let (n, k) = (248320usize, 2048usize);
+    let mut q = vec![0u8; n * k / 2];
+    for (r, row) in q.chunks_mut(k / 2).enumerate() {
+        for (kb, tile) in row.chunks_mut(32).enumerate() {
+            tile.fill(match (r % 2, (r / 128 + kb) % 2) {
+                (0, 0) => 0x21,
+                (0, _) => 0x43,
+                (_, 0) => 0xa9,
+                _ => 0xcb,
+            });
+        }
+    }
+    let sf: Vec<u8> = (0..n * k / 16)
+        .map(|i| [0x28, 0x38, 0x40][(i / (k / 16) / 128 + i % (k / 16)) % 3])
+        .collect();
+    let q = Tensor::from_raw(Shape::new(vec![n, k / 2]), DType::E2M1Pair, Device::Cpu, q).unwrap();
+    let sf = Tensor::from_raw(Shape::new(vec![n, k / 16]), DType::F8E4M3, Device::Cpu, sf).unwrap();
+    assert!(PreparedBlockScaledWeight::from_checkpoint(&ctx, &q, &sf, n * k / 16 * 9 - 1).is_err());
+    let mut weight =
+        Some(PreparedBlockScaledWeight::from_checkpoint(&ctx, &q, &sf, n * k / 16 * 9).unwrap());
+    assert_eq!(weight.as_ref().unwrap().storage_bytes(), n * k / 16 * 9);
+    let view = weight.as_ref().unwrap().slice_rows(128, 128).unwrap();
+    assert_eq!(view.storage_bytes(), 128 * k / 16 * 9);
+    assert_eq!(
+        crate::CudaBuffer::from_tensor(&view.qweight).unwrap().ptr() as usize,
+        crate::CudaBuffer::from_tensor(&weight.as_ref().unwrap().qweight)
+            .unwrap()
+            .ptr() as usize
+            + 128 * k / 2
+    );
+    assert!(weight.as_ref().unwrap().slice_rows(1, 128).is_err());
+    assert!(weight.as_ref().unwrap().slice_rows(n, 128).is_err());
+    drop(view);
+    // Independent sums of 16-value groups. K64 tiles carry distinct weights,
+    // scales and activations so a wrong K permutation cannot pass by symmetry.
+    let sums: Vec<f32> = (0..6)
+        .map(|phase| {
+            (0..k / 16)
+                .map(|j| {
+                    [12., 28.][(phase + j / 4) % 2]
+                        * [0.25, 1., 2.][(phase + j) % 3]
+                        * [1., 0.5, -0.25, 2.][(j / 4) % 4]
+                })
+                .sum()
+        })
+        .collect();
+    let global = f32_tensor(0, vec![1], &[1. / 32.]);
+    // Check the generic row decomposition first, then Stage All and WMMA.
+    // The final Graph outlives every prepared-weight/execution handle.
+    for m in [17, 1, 4] {
+        let av: Vec<f32> = (0..m * k)
+            .map(|i| ((i / k + 1) as f32 / 4.) * [1., 0.5, -0.25, 2.][(i % k / 64) % 4])
+            .collect();
+        let a = tensor(0, vec![m, k], &av);
+        let mut output = zeros_tensor(0, vec![m, n], DType::BF16);
+        let expected: Vec<f32> = (0..m * n)
+            .map(|i| {
+                let col = i % n;
+                let r = i / n;
+                let sign = if col % 2 == 0 { 1. } else { -1. };
+                half::bf16::from_f32(sums[(col / 128) % 6] * ((r + 1) as f32 / 4.) * sign / 32.)
+                    .to_f32()
+            })
+            .collect();
+        let mut args =
+            GemmArgs::prepared_weight_only(&a, weight.as_ref().unwrap(), &global, &mut output);
+        args.policy.workspace_limit = 0;
+        let normalized =
+            super::contracts::normalize(&ctx, args, super::contracts::Semantic::Gemm, None)
+                .unwrap();
+        super::execution::validate_candidates(&ctx, &normalized, &expected).unwrap();
+        let prepared = super::execution::prepare(&ctx, normalized).unwrap();
+        let name = match m {
+            1 => "stage-all",
+            4 => "wmma",
+            _ => "tiled-simt",
+        };
+        assert!(prepared.summary().contains(name), "{}", prepared.summary());
+        assert!(prepared.summary().contains("workspace=0"));
+        prepared.enqueue().unwrap();
+        ctx.synchronize().unwrap();
+        assert_eq!(values(&output), expected);
+        let graph = crate::capture(&ctx, || prepared.enqueue()).unwrap();
+        drop(prepared);
+        if m == 4 {
+            drop(weight.take());
+        }
+        for scale in [1. / 16., 1. / 32.] {
+            crate::CudaBuffer::from_tensor(&global)
+                .unwrap()
+                .copy_from_host(&f32::to_ne_bytes(scale))
+                .unwrap();
+            crate::CudaBuffer::from_tensor(&output)
+                .unwrap()
+                .memset_async(0xff, m * n * 2, ctx.stream())
+                .unwrap();
+            graph.replay().unwrap();
+            ctx.synchronize().unwrap();
+            assert_eq!(
+                values(&output),
+                expected
+                    .iter()
+                    .map(|v| v * (scale * 32.))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
 }

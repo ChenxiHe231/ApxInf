@@ -52,6 +52,9 @@ pub struct DeviceStaticFp8Linear {
 /// Activations and outputs remain BF16; only the resident weight is W4.
 #[derive(Debug)]
 pub struct DeviceNvfp4A16Linear {
+    /// Shared compressed GEMM representation, prepared once at weight load.
+    /// Canonical tensors below remain available for mutable shortlist staging.
+    pub prepared: Option<ops::PreparedBlockScaledWeight>,
     pub qweight: Tensor,
     pub block_scales: Tensor,
     pub global_scale: Tensor,
@@ -804,6 +807,9 @@ fn upload_nvfp4(
         ],
         &format!("{label} block scales"),
     )?;
+    let prepared_head = if label == "lm_head" {
+        Some(ops::PreparedBlockScaledWeight::from_checkpoint(ctx, &weights.packed_weight, &weights.block_scales, 512 * 1024 * 1024)?)
+    } else { None };
     let weight_scale_2_value = weights.weight_scale_2;
     let packed_weight = upload_unchanged(ctx, weights.packed_weight)?;
     let block_scales = upload_unchanged(ctx, weights.block_scales)?;
@@ -833,6 +839,7 @@ fn upload_nvfp4(
     };
     let weight_scale_2 = upload_f32(ctx, &[weight_scale_2_value])?;
     let a16 = (label == "lm_head").then(|| DeviceNvfp4A16Linear {
+        prepared: prepared_head,
         qweight: packed_weight.clone(),
         block_scales: block_scales.clone(),
         global_scale: weight_scale_2.clone(),
@@ -1227,7 +1234,9 @@ fn quantize_and_upload_nvfp4_a16(
         block_scales,
     )?;
     let global_host = Tensor::from_f32(vec![1], &[global_scale])?;
+    let prepared = Some(ops::PreparedBlockScaledWeight::from_checkpoint(ctx, &q_host, &scale_host, 512 * 1024 * 1024)?);
     Ok(DeviceNvfp4A16Linear {
+        prepared,
         qweight: transfers::to_cuda_on_stream(ctx, q_host)?,
         block_scales: transfers::to_cuda_on_stream(ctx, scale_host)?,
         global_scale: transfers::to_cuda_on_stream(ctx, global_host)?,

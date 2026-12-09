@@ -75,6 +75,7 @@ using ResourceRequirementsFn = size_t (*)(const Spec&);
 enum class WeightLayout : uint32_t {
   Canonical = APXINF_GEMM_LAYOUT_CANONICAL,
   NK = APXINF_GEMM_LAYOUT_NK,
+  Nvfp4N128K64 = APXINF_GEMM_LAYOUT_NVFP4_N128_K64,
   GateUpInterleaved256 = APXINF_GEMM_LAYOUT_GATE_UP_INTERLEAVED_256,
   GateUpAdjacent = APXINF_GEMM_LAYOUT_GATE_UP_ADJACENT,
 };
@@ -206,6 +207,7 @@ void destroy_pairwise_bf16(Execution&) noexcept;
 cudaError_t launch_pairwise_bf16(Execution&);
 void prepare_weight_only(Execution& execution);
 cudaError_t launch_weight_only(Execution& execution);
+cudaError_t launch_weight_only_tiled(Execution& execution);
 void destroy_weight_only(Execution& execution) noexcept;
 void prepare_cublas(Execution& execution);
 size_t cublas_resource_requirements(const Spec& spec);

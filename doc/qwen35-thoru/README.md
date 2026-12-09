@@ -335,31 +335,42 @@ image preprocessing; measure HTTP elapsed time for end-to-end image latency.
 On the Thor CUDA 12 SM101 build, choose `--qwen35-kv-cache fp8_dynamic`
 with NVFP4 Edge experts for the fixed long-context Decode configuration. The
 model enables CUDA Graphs with full GDN capture and uses three drafts per MTP
-round for eligible greedy requests. The LM head now calls unified GEMM with BF16 hidden rows and canonical
-NVFP4 `[N,K/2]` weights, row-major E4M3 `[N,K/16]` block scales and a device
-F32 global scale. Weight decoding and row decomposition are internal to GEMM;
-the MTP shortlist and hot vocabulary tile use the same interface and layout.
+round for eligible greedy requests. The LM head calls unified GEMM with BF16
+hidden rows and checkpoint-native NVFP4 weights. At weight upload the CUDA
+backend prepares an opaque compressed code/scale representation under an
+explicit 512 MiB budget. Full-vocabulary and aligned prefix GEMMs share its
+286064640 bytes (272.8125 MiB); GEMM internally selects the original Stage All,
+WMMA or tiled SIMT implementation. Canonical checkpoint CUDA tensors remain
+available for the mutable hot tile and tail, whose GEMMs keep live bindings.
+The device F32 global scale remains live for every projection. Activations
+stay BF16 and no full BF16 weight matrix is materialized. This restores the
+compressed storage already retained by optimized Final before the canonical-only
+GEMM integration; it adds one compressed copy relative to that integration.
+
 Draft execution sessions distinguish draft depth and full-vocabulary/shortlist
 head mode. A head allocation rebind retires those prepared profiles before the
-next draft; ordinary same-address hot-tile/global-scale writes remain live.
-The real-checkpoint shortlist/state contract checks mode recovery and rebinding
-with strict recipes in a fresh process.
-The head shares checkpoint allocations instead of retaining a second N128/K64
-copy. GEMM Spec 10 changes recipe identities: regenerate GEMM recipes on the
-target device before strict recipe-only execution. Prior Stage All/WMMA
-measurements describe the legacy implementation, not this integration.
-The #268 operator performance acceptance covers its separate SM110 SIMT
-baseline. The [2026-12-09 complete-model A/B](LM_HEAD_GEMM_MODEL_AB_20261209.md)
-finds a 4.28–6.05% Decode throughput regression against optimized Final in
-three 4K cases; the integration is not performance accepted. SM101 remains
-unvalidated. Correctness repair `54b586a9` separates prepared full-head and
-shortlist GEMM tapes and is included in that comparison. The SM110 integration
-checks use the real checkpoint head with fixed BF16 inputs at M=1/2/3/4:
-all output elements match the legacy path, and eager/Graph replay is exact.
-Synthetic tests cover M=5/17, shared weight storage, changing device scales,
-shortlist slices and hot-tile Graph updates; both model memchecks report zero errors.
-These checks establish head integration, not full-model generation acceptance. Edge NVFP4 MoE
-uses ordered reduction. These Graph and MoE kernel selections are automatic.
+next draft. The real-checkpoint shortlist/state contract checks mode recovery
+and rebinding with strict recipes in a fresh process. GEMM Spec 10 remains;
+prepared physical layout 6 and new native build identities require regenerated
+GEMM recipes on the target device. Launch workspace remains zero; persistent
+prepared weights have a separate explicit storage budget.
+
+The preceding canonical-only integration regressed Decode throughput by
+4.28–6.05% against optimized Final in the three-case
+[2026-12-09 model A/B](LM_HEAD_GEMM_MODEL_AB_20261209.md). The restored internal
+Stage All/WMMA path passes a separate
+[three-case SM110 complete-model acceptance](LM_HEAD_GEMM_RESTORED_AB_20261209.md):
+scalar Decode changes by -0.18% within measurement noise; the two MTP cases
+improve by 1.37% and 1.16%. Each arm uses 2 warmups and 10 scored requests, with
+identical outputs and MTP work. These numbers compare against optimized Final,
+not #268's separate SIMT operator baseline. SM101 remains unvalidated for the
+new integration.
+Real-checkpoint head tests at M=1/2/3/4 match the legacy path with max_abs=0 and
+exact eager/Graph replay. Synthetic tests cover arbitrary row decomposition,
+weight/scale permutations, storage-budget rejection, shared slices, live global
+scales and Graphs outliving prepared handles; the new GEMM path reports zero
+memcheck errors. The strict shortlist/state/rebind gate passes in a fresh
+process. Edge NVFP4 MoE uses ordered reduction.
 The same qualified profile enables MTP KV-only materialization, suffix-only KV
 synchronization and draft split-KV attention (SM101/110) without environment
 configuration. Legacy values cannot disable those qualified defaults; other

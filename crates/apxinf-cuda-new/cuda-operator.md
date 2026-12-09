@@ -38,7 +38,7 @@ of M and occurs before prepare; only one device representation is allocated.
 Attach the returned state to every consumer, including vendor fallback paths.
 The tensor retains its logical `[K,N]` shape and must not be read as canonical
 storage after upload. Channel scales retain their original output-channel order.
-- `BlockScaledWeight`: BF16 A `[M,K]`, output-major E2M1 B `[N,K/2]`, row-major E4M3 block scales `[N,K/16]`, device F32 global scale `[1]`, BF16 output. No activation quantization. The global scale multiplies the complete FP32 dot, followed by `alpha` and division by `output_scale`, then one BF16 rounding. The current zero-workspace SIMT candidate supports SM101/SM110, positive M, N multiples of 128 and K multiples of 64. All pointers and scale storage are retained by the ordinary GEMM Execution/session/Graph lifecycle.
+- `BlockScaledWeight`: BF16 A `[M,K]`, output-major E2M1 B `[N,K/2]`, row-major E4M3 block scales `[N,K/16]`, device F32 global scale `[1]`, BF16 output. No activation quantization. The global scale multiplies the complete FP32 dot, followed by `alpha` and division by `output_scale`, then one BF16 rounding. The canonical zero-workspace SIMT candidate supports SM101/SM110, positive M, N multiples of 128 and K multiples of 64. All pointers and scale storage are retained by the ordinary GEMM Execution/session/Graph lifecycle.
 - `Nvfp4`: A/B are both packed FP4 (`DType::E2M1Pair`, two E2M1 values per byte, low nibble first) with one unsigned-E4M3 scale per `block_size` elements along K. Output is BF16, `K` is a multiple of `block_size`, and the mode applies only to `gemm`.
 
 `Nvfp4` uses operand storage different from the canonical `A=[M,K]`, `B=[K,N]`: both operands are K-packed, so `A` is stored `[M, K/2]` and `B` is stored `[N, K/2]`. That is the orientation a ModelOpt checkpoint already uses and the one the block-scaled kernel consumes, so requiring the usual layout would force a transpose that buys nothing. Any per-tensor scale a checkpoint carries alongside the block scales (ModelOpt's `weight_scale_2` and `input_scale`) multiplies the whole projection and therefore belongs in `alpha`, which also keeps it out of the tuning key.
@@ -50,6 +50,23 @@ caller-side tile packing. The provider selects private row tiles and decodes
 weight blocks as they are read. A recipe miss with fallback allowed uses this
 format-specific baseline, without persisting it as a tuned winner.
 
+Static checkpoint consumers can instead prepare weights once with
+`PreparedBlockScaledWeight::from_checkpoint(ctx, codes, block_scales, budget)`
+and construct `GemmArgs::prepared_weight_only(a, prepared, global_scale, out)`.
+The compute entry remains `ops::gemm`; packing and kernel selection belong to
+the backend. Preparation accepts CPU checkpoint-order tensors, retains one
+compressed `9*N*K/16`-byte representation, and checks the explicit budget before
+packing/allocation. Clones and complete 128-row slices share storage. Tensor
+extents remain logical `[N,K/2]` and `[N,K/16]`; their physical encoding is opaque.
+The prepared candidates require SM101/SM110, N divisible by 128, K divisible by
+64, unit `alpha` and unit `output_scale`. Stage All handles M=1/N=248320/K=2048;
+WMMA handles M=4 at the same N/K; other prepared shapes use tiled SIMT with
+internal row decomposition. All retain BF16 activations and use zero launch
+workspace. Global scale is supplied live at each call. Ordinary execution,
+session and Graph leases retain the code/scale allocations, including after
+the caller drops the prepared-weight handle. Canonical mutable weights and
+scales continue to use `weight_only_block_quantized`.
+
 For `Nvfp4` (both operands quantized), block-scale tensors must be in the layout the candidate reads, which is **not** a plain `[rows, K/block_size]` array. Build them once with `ops::pack_block_scales` into a buffer sized by `ops::block_scale_buffer_bytes`; the layout depends only on `block_size`, so the result stays valid when the autotuner selects a different configuration.
 
 Quantization occurs before the API call; the current L3 contract does not include dynamic quantization. At least one registered candidate must still support the concrete spec.
@@ -60,12 +77,12 @@ Quantization occurs before the API call; the current L3 contract does not includ
 | Item | Contract |
 | --- | --- |
 | Rust API | `ops::gemm(ctx, GemmArgs)` |
-| Inputs | `A=[M,K]`, logical `B=[K,N]`; `GemmWeightLayout` records canonical `[K,N]`, checkpoint `[N,K]`, or the semantic-specific gate/up-pair encoding; supports `None`, `Fp8UnitScale`, `Fp8`, `W8A8`, `BlockScaledWeight`, and `Nvfp4` (whose operands are stored `A=[M,K/2]`, `B=[N,K/2]`) |
+| Inputs | `A=[M,K]`, logical `B=[K,N]`; `GemmWeightLayout` records canonical `[K,N]`, checkpoint `[N,K]`, opaque prepared NVFP4, or the semantic-specific gate/up-pair encoding; supports `None`, `Fp8UnitScale`, `Fp8`, `W8A8`, `BlockScaledWeight`, and `Nvfp4` (whose operands are stored `A=[M,K/2]`, `B=[N,K/2]`) |
 | Output | `Y=[M,N]` |
 | Mathematical semantic | `Y = alpha * projection(A,B) / output_scale` |
-| Constraints | W8A8 and NVFP4 output must be BF16; `WeightVersion` may declare immutable weights and allow prepare to cache an internal prepacked copy; `RepackedWeight` commits a model-owned layout in place and reuses it across executions; packing temporaries belong to preparation, never Execution |
+| Constraints | W8A8 and NVFP4 output must be BF16; `WeightVersion` may declare immutable weights and allow prepare to cache an internal prepacked copy; `RepackedWeight` commits a model-owned layout in place; `PreparedBlockScaledWeight` owns budgeted compressed code/scale storage shared by executions; packing temporaries belong to preparation, never Execution |
 | Numerical policy | `GemmNumerics::Default`, or `LegacyCublas` for the established unit-scale canonical BF16 reduction path; the model still calls `gemm` |
-| Reference test | `gemm_all_candidates_match_torch`, `nvfp4_all_candidates_match_reference` |
+| Reference test | `gemm_all_candidates_match_torch`, `nvfp4_all_candidates_match_reference`, `weight_only_gemm_all_candidates_recipes_and_dynamic_scale`, `prepared_weight_only_full_head_candidates_and_lifetime` |
 
 Plain BF16/FP32 GEMM also enumerates CUDA 13 cuBLASLt configurations
 72–79: algorithm 66, 128x224 tile, 64xAUTO stages, 2x1x1 cluster, custom

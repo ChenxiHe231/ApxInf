@@ -379,6 +379,12 @@ automatic retry or context recovery.
 Qwen3.5/3.6's checkpoint-native W4A16 MTP proposer owns its prepared vocabulary
 views and transactional eligibility in `qwen35moe/mtp_runtime.rs`; the target
 and proposer receive the same existing Thor execution profile from the loader.
+Their LM heads call unified `ops::gemm` with BF16 hidden rows. The CUDA backend
+prepares an opaque compressed weight representation at checkpoint upload;
+the model declares its storage budget and shares aligned prefix views rather
+than implementing packing or selecting Stage All/WMMA kernels. Mutable hot/tail
+projections keep canonical live bindings. Full-head and shortlist draft tapes
+remain separate, and head allocation rebinding retires those prepared profiles.
 On that qualified profile KV-only materialization, suffix KV synchronization and
 SM101/110 draft split-KV attention are static defaults. The compatibility
 constructor retains legacy policy outside that profile; transactional reset,

@@ -46,7 +46,7 @@ void validate_spec(const apxinf::gemm::Spec& spec) {
       spec.n <= 0 || spec.k <= 0 || spec.m > INT32_MAX ||
       spec.n > INT32_MAX || spec.k > INT32_MAX ||
       spec.alpha_is_unit > 1 || spec.output_scale_is_unit > 1 ||
-      spec.b_is_immutable > 1 || spec.b_layout > 4) {
+      spec.b_is_immutable > 1 || (spec.b_layout > 6 || spec.b_layout == APXINF_GEMM_LAYOUT_INVALID)) {
     throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "invalid GEMM Spec");
   }
   if (spec.semantic == APXINF_GEMM_SEMANTIC_GEMM_GELU_EXACT &&
@@ -55,6 +55,10 @@ void validate_spec(const apxinf::gemm::Spec& spec) {
        spec.quantization != APXINF_GEMM_QUANT_NONE || spec.b_layout != APXINF_GEMM_LAYOUT_KN ||
        !spec.alpha_is_unit || !spec.output_scale_is_unit || spec.bias_alignment || spec.residual_alignment)) {
     throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "invalid staged exact GELU GEMM contract");
+  }
+  if (spec.b_layout == APXINF_GEMM_LAYOUT_NVFP4_N128_K64 &&
+      spec.quantization != APXINF_GEMM_QUANT_BLOCK_SCALED_WEIGHT) {
+    throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "tiled NVFP4 layout requires weight-only GEMM");
   }
   if ((spec.b_layout == 2 &&
        (spec.n % 512 != 0 ||
@@ -165,7 +169,8 @@ void validate_spec(const apxinf::gemm::Spec& spec) {
   } else if (spec.quantization == APXINF_GEMM_QUANT_BLOCK_SCALED_WEIGHT) {
     if (spec.a_dtype != APXINF_DTYPE_BF16 || spec.b_dtype != APXINF_DTYPE_E2M1_PAIR ||
         spec.output_dtype != APXINF_DTYPE_BF16 || spec.accumulation_dtype != APXINF_DTYPE_F32 ||
-        spec.semantic != APXINF_GEMM_SEMANTIC_GEMM || spec.b_layout != APXINF_GEMM_LAYOUT_NK ||
+        spec.semantic != APXINF_GEMM_SEMANTIC_GEMM ||
+        (spec.b_layout != APXINF_GEMM_LAYOUT_NK && spec.b_layout != APXINF_GEMM_LAYOUT_NVFP4_N128_K64) ||
         spec.sf_vec_size != 16 || spec.k % 16 != 0 ||
         spec.a_scales_alignment != 0 || spec.a_block_scales_alignment != 0) {
       throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "invalid weight-only block GEMM contract");

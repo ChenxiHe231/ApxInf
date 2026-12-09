@@ -70,7 +70,7 @@ pub use gemm::{
     gemv, gemv_bias, pack_swiglu_weight_host, BlockQuantizedSwiGluArgs, GemmArgs, GemmBiasArgs,
     GemmBiasGeluArgs, GemmBiasResidualArgs, GemmGegluArgs, GemmNumerics, GemmPolicy,
     GemmQuantization, GemmSwiGluArgs, GemmWeightLayout, GemvArgs, GemvBiasArgs, GemvBlockScales,
-    RepackedWeight, WeightVersion,
+    PreparedBlockScaledWeight, RepackedWeight, WeightVersion,
 };
 pub use mlp::{
     block_quantized_gemv, quantize_activation_per_tensor, rms_norm, scaled_gemv, swiglu,

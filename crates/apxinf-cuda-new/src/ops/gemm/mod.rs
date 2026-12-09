@@ -11,6 +11,8 @@ mod gemv;
 pub(crate) mod nvfp4_scales;
 mod observer;
 mod weight;
+mod prepared_weight;
+pub use prepared_weight::PreparedBlockScaledWeight;
 pub use weight::RepackedWeight;
 
 pub use contracts::{
