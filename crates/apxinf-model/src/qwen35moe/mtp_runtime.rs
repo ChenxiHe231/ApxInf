@@ -35,6 +35,7 @@ const TOP_K: usize = ops::QWEN35_MTP_TOP_K;
 const INTERMEDIATE: usize = ops::QWEN35_MTP_INTERMEDIATE;
 const MTP_PREFILL_CHUNK: usize = 2_048;
 const MTP_DRAFT_WORKSPACE: usize = 4 * 1024 * 1024;
+const MTP_DRAFT_PROFILES: usize = QWEN35_MTP_DRAFT_STEPS * 2;
 pub const QWEN35_MTP_KV_DTYPE: DType = DType::F8E4M3;
 const MTP_KV_SCALE: f32 = 1.0;
 
@@ -994,7 +995,17 @@ impl MtpBackend for Qwen35MtpRuntime {
         let geometry = self.geometry;
         let eps = self.rms_norm_eps;
         let theta = self.rope_theta;
+        let head_binding = MtpHeadBinding::new(ctx, weights)?;
         let scratch = self.ensure_scratch(ctx, committed.capacity)?;
+        if scratch.draft_head_binding.is_some_and(|old| old != head_binding) {
+            // A different allocation needs new GEMM bindings. Retire every old
+            // head profile so its executions cannot keep stale weights alive.
+            scratch.draft_sessions = (0..MTP_DRAFT_PROFILES)
+                .map(|_| ExecutionSession::with_capacity(MTP_DRAFT_WORKSPACE, ctx.device_id()))
+                .collect::<Result<Vec<_>>>()?;
+            scratch.draft_sessions_prepared.fill(false);
+        }
+        scratch.draft_head_binding = Some(head_binding);
         scratch.shortlist_head = prepared_shortlist_head;
         scratch.shortlist_active = shortlist_active;
         write_i32(ctx, &scratch.token, pending)?;
@@ -1022,7 +1033,9 @@ impl MtpBackend for Qwen35MtpRuntime {
         // uses fixed scratch addresses for all three sequential steps, so one
         // persistent execution session can retain those resources and leave
         // the chain asynchronous until the compact proposal readback below.
-        let session_index = draft_steps - 1;
+        // Full vocabulary and shortlist issue different GEMM tapes. Preserve
+        // one prepared session for each head mode at each draft depth.
+        let session_index = (draft_steps - 1) * 2 + usize::from(shortlist_active);
         let draft_session = scratch.draft_sessions[session_index].clone();
         if scratch.draft_sessions_prepared[session_index] {
             draft_session.run(|| {
@@ -2113,7 +2126,8 @@ struct MtpScratch {
     shared_gate_logit: Tensor,
     edge_workspace: Option<CudaBuffer>,
     draft_sessions: Vec<ExecutionSession>,
-    draft_sessions_prepared: [bool; QWEN35_MTP_DRAFT_STEPS],
+    draft_sessions_prepared: [bool; MTP_DRAFT_PROFILES],
+    draft_head_binding: Option<MtpHeadBinding>,
     materialize_session: Option<MtpMaterializeSession>,
 }
 
@@ -2220,10 +2234,11 @@ impl MtpScratch {
                     CudaBuffer::alloc(bytes, ctx.device_id()).map_err(Error::Cuda)
                 })
                 .transpose()?,
-            draft_sessions: (0..QWEN35_MTP_DRAFT_STEPS)
+            draft_sessions: (0..MTP_DRAFT_PROFILES)
                 .map(|_| ExecutionSession::with_capacity(MTP_DRAFT_WORKSPACE, ctx.device_id()))
                 .collect::<Result<Vec<_>>>()?,
-            draft_sessions_prepared: [false; QWEN35_MTP_DRAFT_STEPS],
+            draft_sessions_prepared: [false; MTP_DRAFT_PROFILES],
+            draft_head_binding: None,
             materialize_session: None,
         })
     }
@@ -4049,9 +4064,11 @@ pub(super) mod gpu_raw_protocol {
             let mut full=zeros(&f.ctx,vec![1,VOCAB],DType::BF16)?;
             let next_storage=transfers::to_cuda_on_stream(&f.ctx,Tensor::from_i32(vec![3],&[0x5a5a5a5a;3])?)?;
             let next=element_view(&next_storage,1)?;
-            shortlist.project(&f.ctx,&input,&next)?;
+            let head_session=ExecutionSession::with_capacity(16,f.ctx.device_id())?;
+            head_session.prepare(||shortlist.project(&f.ctx,&input,&next))?;
             f.ctx.synchronize().map_err(Error::Cuda)?;
-            let graph=apxinf_cuda_new::capture(&f.ctx,||shortlist.project(&f.ctx,&input,&next))?;
+            let graph=apxinf_cuda_new::capture(&f.ctx,||head_session.run(||shortlist.project(&f.ctx,&input,&next)))?;
+            drop(head_session);
             let mut minimum=1f64;
             for data in [values.clone(),values.iter().rev().copied().collect()] {
                 transfers::copy_cpu_to_cuda_on_stream(&f.ctx,Tensor::from_bf16(vec![1,HIDDEN],&data)?,&input)?;
@@ -4131,6 +4148,8 @@ pub(super) mod gpu_raw_protocol {
         assert!(scratch.shortlist_active,"an eligible pending token recovers next round");
         assert_eq!(coordinator.committed_mtp.hot_tile, Some(200000 / MTP_HOT_TILE_ROWS));
         assert_eq!(scratch.draft_sessions_prepared,prepared_sessions);
+        assert!(scratch.draft_sessions_prepared[4] && scratch.draft_sessions_prepared[5],
+            "depth3 retains separate full-head and shortlist GEMM profiles");
         assert!(Rc::ptr_eq(&prepared_head,scratch.shortlist_head.as_ref().unwrap()),
             "recovery must reuse prefill-prepared head buffers and views");
         assert_eq!(scratch.shortlist_head.as_ref().unwrap().staged_hot_tile.get(),
@@ -4196,6 +4215,10 @@ pub(super) mod gpu_raw_protocol {
         let head=runtime.scratch.as_ref().unwrap().shortlist_head.as_ref().unwrap();
         assert!(head.binding!=old_binding);
         assert!(head.binding==MtpHeadBinding::new(&f.ctx,&f.weights)?);
+        let scratch=runtime.scratch.as_ref().unwrap();
+        assert!(scratch.draft_head_binding==Some(head.binding));
+        assert!(scratch.draft_sessions_prepared[5]);
+        assert!(scratch.draft_sessions_prepared[..5].iter().all(|prepared| !prepared));
         assert_eq!(head.staged_hot_tile.get(),Some(200000/MTP_HOT_TILE_ROWS));
         let source=f.weights.lm_head.a16.as_ref().unwrap();
         let source_q=MtpShortlistHead::slice(&source.qweight,

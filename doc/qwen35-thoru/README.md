@@ -339,6 +339,11 @@ round for eligible greedy requests. The LM head now calls unified GEMM with BF16
 NVFP4 `[N,K/2]` weights, row-major E4M3 `[N,K/16]` block scales and a device
 F32 global scale. Weight decoding and row decomposition are internal to GEMM;
 the MTP shortlist and hot vocabulary tile use the same interface and layout.
+Draft execution sessions distinguish draft depth and full-vocabulary/shortlist
+head mode. A head allocation rebind retires those prepared profiles before the
+next draft; ordinary same-address hot-tile/global-scale writes remain live.
+The real-checkpoint shortlist/state contract checks mode recovery and rebinding
+with strict recipes in a fresh process.
 The head shares checkpoint allocations instead of retaining a second N128/K64
 copy. GEMM Spec 10 changes recipe identities: regenerate GEMM recipes on the
 target device before strict recipe-only execution. Prior Stage All/WMMA
