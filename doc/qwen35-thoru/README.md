@@ -348,8 +348,12 @@ The head shares checkpoint allocations instead of retaining a second N128/K64
 copy. GEMM Spec 10 changes recipe identities: regenerate GEMM recipes on the
 target device before strict recipe-only execution. Prior Stage All/WMMA
 measurements describe the legacy implementation, not this integration.
-The #268 operator performance acceptance covers SM110; SM101 and full-model
-performance acceptance for this integration remain pending. The SM110 integration
+The #268 operator performance acceptance covers its separate SM110 SIMT
+baseline. The [2026-12-09 complete-model A/B](LM_HEAD_GEMM_MODEL_AB_20261209.md)
+finds a 4.28–6.05% Decode throughput regression against optimized Final in
+three 4K cases; the integration is not performance accepted. SM101 remains
+unvalidated. Correctness repair `54b586a9` separates prepared full-head and
+shortlist GEMM tapes and is included in that comparison. The SM110 integration
 checks use the real checkpoint head with fixed BF16 inputs at M=1/2/3/4:
 all output elements match the legacy path, and eager/Graph replay is exact.
 Synthetic tests cover M=5/17, shared weight storage, changing device scales,
