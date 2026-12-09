@@ -1959,7 +1959,7 @@ impl DecoderScratch {
             )?,
         };
         trace_hash("head_input", 0, &head_input);
-        project_lm_head(ctx, weights, &head_input, &mut self.logits)?;
+        project_lm_head(ctx, &weights.lm_head, &head_input, &mut self.logits)?;
         trace_hash("logits", 0, &self.logits);
         Ok(())
     }

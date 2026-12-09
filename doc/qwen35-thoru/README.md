@@ -335,8 +335,21 @@ image preprocessing; measure HTTP elapsed time for end-to-end image latency.
 On the Thor CUDA 12 SM101 build, choose `--qwen35-kv-cache fp8_dynamic`
 with NVFP4 Edge experts for the fixed long-context Decode configuration. The
 model enables CUDA Graphs with full GDN capture and uses three drafts per MTP
-round for eligible greedy requests. The Thor LM head selects Stage All for
-one row and tile-128 WMMA for four rows at `2048 → 248320`. Edge NVFP4 MoE
+round for eligible greedy requests. The LM head now calls unified GEMM with BF16 hidden rows and canonical
+NVFP4 `[N,K/2]` weights, row-major E4M3 `[N,K/16]` block scales and a device
+F32 global scale. Weight decoding and row decomposition are internal to GEMM;
+the MTP shortlist and hot vocabulary tile use the same interface and layout.
+The head shares checkpoint allocations instead of retaining a second N128/K64
+copy. GEMM Spec 10 changes recipe identities: regenerate GEMM recipes on the
+target device before strict recipe-only execution. Prior Stage All/WMMA
+measurements describe the legacy implementation, not this integration.
+The #268 operator performance acceptance covers SM110; SM101 and full-model
+performance acceptance for this integration remain pending. The SM110 integration
+checks use the real checkpoint head with fixed BF16 inputs at M=1/2/3/4:
+all output elements match the legacy path, and eager/Graph replay is exact.
+Synthetic tests cover M=5/17, shared weight storage, changing device scales,
+shortlist slices and hot-tile Graph updates; both model memchecks report zero errors.
+These checks establish head integration, not full-model generation acceptance. Edge NVFP4 MoE
 uses ordered reduction. These Graph and MoE kernel selections are automatic.
 The same qualified profile enables MTP KV-only materialization, suffix-only KV
 synchronization and draft split-KV attention (SM101/110) without environment

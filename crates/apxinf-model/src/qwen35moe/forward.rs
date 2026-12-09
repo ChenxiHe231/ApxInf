@@ -14,8 +14,8 @@ use apxinf_cuda_new::{
 };
 
 use super::device_weights::{
-    DeviceGdnWeights, DeviceNvfp4Moe, DeviceNvfp4RoutedExperts, DeviceStaticFp8Linear,
-    Qwen35DeviceWeights,
+    DeviceGdnWeights, DeviceNvfp4Linear, DeviceNvfp4Moe, DeviceNvfp4RoutedExperts,
+    DeviceStaticFp8Linear, Qwen35DeviceWeights,
 };
 use super::execution::Qwen35MoeActivation;
 
@@ -120,7 +120,7 @@ impl TextBoundaryScratch {
             &self.normalized,
             eps,
         )?;
-        project_lm_head(ctx, weights, &self.normalized, &mut self.logits)
+        project_lm_head(ctx, &weights.lm_head, &self.normalized, &mut self.logits)
     }
 
     pub fn hidden(&self) -> &Tensor {
@@ -136,39 +136,27 @@ impl TextBoundaryScratch {
     }
 }
 
-/// Use the checkpoint-native NVFP4 W4A16 head. The Blackwell kernel specializes
-/// 1/2/4/8/16 BF16 rows and stages every weight tile once for all rows, so MTP
-/// verification projects its four logits rows in one launch without changing
-/// activation precision or greedy semantics.
+/// Project BF16 hidden rows with checkpoint-order NVFP4 weights through GEMM.
+/// Weight decoding, row tiling and kernel selection remain backend details.
 pub(crate) fn project_lm_head(
     ctx: &CudaContext,
-    weights: &Qwen35DeviceWeights,
+    head: &DeviceNvfp4Linear,
     input: &Tensor,
     output: &mut Tensor,
 ) -> Result<()> {
-    let rows = input
-        .shape()
-        .dims()
-        .first()
-        .copied()
-        .ok_or_else(|| invalid("Qwen3.5 lm_head input must be rank 2"))?;
-    let weight = weights
-        .lm_head
+    let weight = head
         .a16
         .as_ref()
         .ok_or_else(|| invalid("Qwen3.6 lm_head W4A16 layout is unavailable"))?;
-    if !matches!(rows, 1 | 2 | 3 | 4 | 8 | 16) {
-        return Err(invalid(
-            "Qwen3.5 lm_head W4A16 row count must be one of 1,2,3,4,8,16",
-        ));
-    }
-    ops::block_quantized_weight_gemv(
+    ops::gemm(
         ctx,
-        input,
-        &weight.qweight,
-        &weight.block_scales,
-        &weight.global_scale,
-        output,
+        ops::GemmArgs::weight_only_block_quantized(
+            input,
+            &weight.qweight,
+            &weight.block_scales,
+            &weight.global_scale,
+            output,
+        ),
     )
 }
 

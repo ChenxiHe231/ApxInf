@@ -47,7 +47,8 @@ pub struct DeviceStaticFp8Linear {
     pub input_features: usize,
     pub output_features: usize,
 }
-/// TensorRT-Edge-LLM `BLACKWELL_N128_K64_V1` weight-only NVFP4 linear.
+/// Canonical output-major NVFP4 linear for BF16-input GEMM.
+/// Codes are `[N,K/2]`, E4M3 scales `[N,K/16]`, global scale F32 `[1]`.
 /// Activations and outputs remain BF16; only the resident weight is W4.
 #[derive(Debug)]
 pub struct DeviceNvfp4A16Linear {
@@ -74,9 +75,7 @@ pub struct DeviceNvfp4Linear {
     pub weight_scale_2: Tensor,
     /// Host scalar mirror used to configure quantized GEMM without a D2H copy.
     pub weight_scale_2_value: f32,
-    /// Optional Edge-LLM BLACKWELL_N128_K64_V1 copy for small-row W4A16
-    /// decode. The checkpoint-native buffers remain available for W4A4
-    /// prefill and larger batches.
+    /// W4A16 view sharing the canonical checkpoint allocations with this linear.
     pub a16: Option<DeviceNvfp4A16Linear>,
     pub input_features: usize,
     pub output_features: usize,
@@ -239,7 +238,7 @@ pub struct Qwen35DeviceWeights {
     pub embedding: Tensor,
     pub layers: Vec<DeviceLayerWeights>,
     pub final_norm: Tensor,
-    /// `[hidden, vocab]`, ready for cuda-new GEMM.
+    /// Checkpoint-order NVFP4 `[vocab, hidden/2]` and its GEMM scale bindings.
     pub lm_head: DeviceNvfp4Linear,
     pub mtp: DeviceMtpWeights,
 }
@@ -805,13 +804,10 @@ fn upload_nvfp4(
         ],
         &format!("{label} block scales"),
     )?;
-    let a16 = (label == "lm_head")
-        .then(|| repack_and_upload_nvfp4_a16(ctx, &weights, label))
-        .transpose()?;
     let weight_scale_2_value = weights.weight_scale_2;
     let packed_weight = upload_unchanged(ctx, weights.packed_weight)?;
     let block_scales = upload_unchanged(ctx, weights.block_scales)?;
-    let gemm_block_scales = if fused_routed_moe_available() {
+    let gemm_block_scales = if label != "lm_head" && fused_routed_moe_available() {
         let bytes = ops::block_scale_buffer_bytes(
             weights.output_features,
             weights.input_features,
@@ -835,12 +831,20 @@ fn upload_nvfp4(
     } else {
         None
     };
+    let weight_scale_2 = upload_f32(ctx, &[weight_scale_2_value])?;
+    let a16 = (label == "lm_head").then(|| DeviceNvfp4A16Linear {
+        qweight: packed_weight.clone(),
+        block_scales: block_scales.clone(),
+        global_scale: weight_scale_2.clone(),
+        input_features: weights.input_features,
+        output_features: weights.output_features,
+    });
     Ok(DeviceNvfp4Linear {
         packed_weight,
         block_scales,
         gemm_block_scales,
         input_scale: weights.input_scale,
-        weight_scale_2: upload_f32(ctx, &[weight_scale_2_value])?,
+        weight_scale_2,
         weight_scale_2_value,
         a16,
         input_features: weights.input_features,
@@ -1112,77 +1116,8 @@ fn transpose_and_upload_bf16(
     transfers::to_cuda_on_stream(ctx, host)
 }
 
-/// Repack checkpoint-native ModelOpt NVFP4 bytes into Edge-LLM's dense
-/// BLACKWELL_N128_K64_V1 order without requantizing either codes or scales.
-fn repack_and_upload_nvfp4_a16(
-    ctx: &CudaContext,
-    weights: &Nvfp4LinearWeights<Tensor>,
-    label: &str,
-) -> Result<DeviceNvfp4A16Linear> {
-    let (n, k) = (weights.output_features, weights.input_features);
-    if !n.is_multiple_of(128) || !k.is_multiple_of(64) {
-        return Err(invalid(format!(
-            "{label} W4A16 geometry must satisfy N%128=0 and K%64=0"
-        )));
-    }
-    validate_cpu_tensor(
-        &weights.packed_weight,
-        DType::E2M1Pair,
-        &[n, k / 2],
-        &format!("{label} packed weight"),
-    )?;
-    validate_cpu_tensor(
-        &weights.block_scales,
-        DType::F8E4M3,
-        &[n, k / NVFP4_BLOCK_SIZE],
-        &format!("{label} block scales"),
-    )?;
-    let source_weight = cpu_bytes(&weights.packed_weight, label)?;
-    let source_scales = cpu_bytes(&weights.block_scales, label)?;
-    let n_tiles = n / 128;
-    let k_tiles = k / 64;
-    let mut qweight = vec![0u8; source_weight.len()];
-    let mut block_scales = vec![0u8; source_scales.len()];
-    for n_tile in 0..n_tiles {
-        for k_tile in 0..k_tiles {
-            for row_in_tile in 0..128 {
-                let row = n_tile * 128 + row_in_tile;
-                let source_q = row * (k / 2) + k_tile * 32;
-                let target_q = ((n_tile * k_tiles + k_tile) * 128 + row_in_tile) * 32;
-                qweight[target_q..target_q + 32]
-                    .copy_from_slice(&source_weight[source_q..source_q + 32]);
-                let source_s = row * (k / NVFP4_BLOCK_SIZE) + k_tile * 4;
-                let target_s = ((n_tile * k_tiles + k_tile) * 128 + row_in_tile) * 4;
-                block_scales[target_s..target_s + 4]
-                    .copy_from_slice(&source_scales[source_s..source_s + 4]);
-            }
-        }
-    }
-    let q_host = Tensor::from_raw(
-        Shape::new(vec![n_tiles, k_tiles, 128, 32]),
-        DType::E2M1Pair,
-        Device::Cpu,
-        qweight,
-    )?;
-    let scale_host = Tensor::from_raw(
-        Shape::new(vec![n_tiles, k_tiles, 128, 4]),
-        DType::F8E4M3,
-        Device::Cpu,
-        block_scales,
-    )?;
-    Ok(DeviceNvfp4A16Linear {
-        qweight: transfers::to_cuda_on_stream(ctx, q_host)?,
-        block_scales: transfers::to_cuda_on_stream(ctx, scale_host)?,
-        global_scale: upload_f32(ctx, &[weights.weight_scale_2])?,
-        input_features: k,
-        output_features: n,
-    })
-}
-
-/// Quantize a checkpoint-native `[N,K]` BF16 matrix exactly as Edge-LLM's
-/// `_quantize_nvfp4_moe_weight`, then directly emit its
-/// `BLACKWELL_N128_K64_V1` tile order.  The two output arrays are partitioned
-/// by N128 tiles so host quantization uses all available cores without locks.
+/// Quantize a checkpoint-native BF16 matrix into canonical `[N,K/2]` codes
+/// and `[N,K/16]` scales using the existing Edge-LLM quantization rule.
 fn quantize_and_upload_nvfp4_a16(
     ctx: &CudaContext,
     tensor: &Tensor,
@@ -1252,7 +1187,7 @@ fn quantize_and_upload_nvfp4_a16(
                             let source_tile =
                                 &source[row * k + k_tile * 64..row * k + (k_tile + 1) * 64];
                             let physical_row =
-                                (local_n_tile * k_tiles + k_tile) * 128 + row_in_tile;
+                                (local_n_tile * 128 + row_in_tile) * k_tiles + k_tile;
                             let q_row = &mut q_chunk[physical_row * 32..(physical_row + 1) * 32];
                             let scale_row =
                                 &mut scale_chunk[physical_row * 4..(physical_row + 1) * 4];
@@ -1280,13 +1215,13 @@ fn quantize_and_upload_nvfp4_a16(
     });
 
     let q_host = Tensor::from_raw(
-        Shape::new(vec![n_tiles, k_tiles, 128, 32]),
+        Shape::new(vec![n, k / 2]),
         DType::E2M1Pair,
         Device::Cpu,
         qweight,
     )?;
     let scale_host = Tensor::from_raw(
-        Shape::new(vec![n_tiles, k_tiles, 128, 4]),
+        Shape::new(vec![n, k / NVFP4_BLOCK_SIZE]),
         DType::F8E4M3,
         Device::Cpu,
         block_scales,
@@ -1461,6 +1396,233 @@ mod tests {
     use half::bf16;
 
     use super::*;
+
+    #[test]
+    #[ignore = "requires an exclusive SM101/SM110 CUDA device"]
+    fn lm_head_canonical_upload_and_gemm_graph() -> Result<()> {
+        let ctx = CudaContext::new_with_autotune(0, false).map_err(Error::Cuda)?;
+        assert!(matches!(ctx.caps().sm, 101 | 110));
+        let (n, k) = (256, 128);
+        let codes: Vec<u8> = (0..n * k / 2)
+            .map(|i| {
+                let row = i / (k / 2);
+                if row % 2 == 0 {
+                    0x21
+                } else {
+                    0xa9
+                }
+            })
+            .collect();
+        let scales: Vec<u8> = (0..n * k / 16)
+            .map(|i| if i / (k / 16) < 128 { 0x38 } else { 0x40 })
+            .collect();
+        let head = upload_nvfp4(
+            &ctx,
+            Nvfp4LinearWeights {
+                packed_weight: Tensor::from_raw(
+                    Shape::new(vec![n, k / 2]),
+                    DType::E2M1Pair,
+                    Device::Cpu,
+                    codes.clone(),
+                )?,
+                block_scales: Tensor::from_raw(
+                    Shape::new(vec![n, k / 16]),
+                    DType::F8E4M3,
+                    Device::Cpu,
+                    scales.clone(),
+                )?,
+                input_scale: 7.0,
+                weight_scale_2: 0.125,
+                input_features: k,
+                output_features: n,
+            },
+            "lm_head",
+        )?;
+        let a16 = head.a16.as_ref().unwrap();
+        let ptr = |t: &Tensor| t.storage().as_gpu().unwrap().ptr();
+        assert_eq!(ptr(&a16.qweight), ptr(&head.packed_weight));
+        assert_eq!(ptr(&a16.block_scales), ptr(&head.block_scales));
+        assert_eq!(ptr(&a16.global_scale), ptr(&head.weight_scale_2));
+        assert!(head.gemm_block_scales.is_none());
+        assert_eq!(
+            cpu_bytes(&transfers::to_cpu(&a16.qweight)?, "codes")?,
+            codes
+        );
+        assert_eq!(
+            cpu_bytes(&transfers::to_cpu(&a16.block_scales)?, "scales")?,
+            scales
+        );
+        for m in [1, 2, 4, 5, 17] {
+            let input = transfers::to_cuda_on_stream(
+                &ctx,
+                Tensor::from_bf16(vec![m, k], &vec![bf16::ONE; m * k])?,
+            )?;
+            let mut output = CudaBuffer::alloc(m * n * 2, ctx.device_id())
+                .map_err(Error::Cuda)?
+                .as_tensor(Shape::new(vec![m, n]), DType::BF16)
+                .map_err(Error::Cuda)?;
+            let session = ops::ExecutionSession::with_capacity(16, ctx.device_id())?;
+            ops::prepare_with_session(&session, || {
+                super::super::forward::project_lm_head(&ctx, &head, &input, &mut output)
+            })?;
+            let graph = apxinf_cuda_new::capture(&ctx, || {
+                ops::with_session(&session, || {
+                    super::super::forward::project_lm_head(&ctx, &head, &input, &mut output)
+                })
+            })?;
+            drop(session);
+            for global in [0.125f32, 0.25] {
+                CudaBuffer::from_tensor(&a16.global_scale)
+                    .map_err(Error::Cuda)?
+                    .copy_from_host(&global.to_ne_bytes())
+                    .map_err(Error::Cuda)?;
+                CudaBuffer::from_tensor(&output)
+                    .map_err(Error::Cuda)?
+                    .copy_from_host(&vec![0xff; m * n * 2])
+                    .map_err(Error::Cuda)?;
+                graph.replay()?;
+                ctx.synchronize().map_err(Error::Cuda)?;
+                let actual = transfers::to_cpu(&output)?;
+                for (i, value) in actual.as_bf16()?.iter().enumerate() {
+                    let col = i % n;
+                    let sign = if col % 2 == 0 { 1.0 } else { -1.0 };
+                    let scale = if col < 128 { 1.0 } else { 2.0 };
+                    assert_eq!(value.to_f32(), 96.0 * sign * scale * global);
+                }
+            }
+            CudaBuffer::from_tensor(&a16.global_scale)
+                .map_err(Error::Cuda)?
+                .copy_from_host(&0.125f32.to_ne_bytes())
+                .map_err(Error::Cuda)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an exclusive CUDA device and APXINF_QWEN35_CHECKPOINT"]
+    fn checkpoint_lm_head_gemm_matches_legacy_graph() -> Result<()> {
+        let checkpoint = std::path::PathBuf::from(
+            std::env::var_os("APXINF_QWEN35_CHECKPOINT").expect("APXINF_QWEN35_CHECKPOINT"),
+        );
+        let config = Qwen35MoeConfig::from_json_file(&checkpoint.join("config.json"))?;
+        let mut loader = Qwen35SafetensorsLoader::open(&config, &checkpoint)?;
+        let (n, k) = (
+            config.text_config.vocab_size,
+            config.text_config.hidden_size,
+        );
+        let host =
+            super::super::loader::load_nvfp4_linear_for_device(&mut loader, "lm_head", k, n)?;
+        let q = cpu_bytes(&host.packed_weight, "head codes")?;
+        let s = cpu_bytes(&host.block_scales, "head scales")?;
+        // The legacy comparison consumes its original N128/K64 physical order.
+        // This independent CPU permutation is outside all execution checks.
+        let mut tiled_q = vec![0; q.len()];
+        let mut tiled_s = vec![0; s.len()];
+        for row in 0..n {
+            for kb in 0..k / 64 {
+                let dest = ((row / 128) * (k / 64) + kb) * 128 + row % 128;
+                tiled_q[dest * 32..dest * 32 + 32]
+                    .copy_from_slice(&q[row * k / 2 + kb * 32..row * k / 2 + kb * 32 + 32]);
+                tiled_s[dest * 4..dest * 4 + 4]
+                    .copy_from_slice(&s[row * k / 16 + kb * 4..row * k / 16 + kb * 4 + 4]);
+            }
+        }
+        let ctx = CudaContext::new_with_autotune(0, false).map_err(Error::Cuda)?;
+        assert!(matches!(ctx.caps().sm, 101 | 110));
+        let legacy_q = transfers::to_cuda_on_stream(
+            &ctx,
+            Tensor::from_raw(
+                Shape::new(vec![n / 128, k / 64, 128, 32]),
+                DType::E2M1Pair,
+                Device::Cpu,
+                tiled_q,
+            )?,
+        )?;
+        let legacy_s = transfers::to_cuda_on_stream(
+            &ctx,
+            Tensor::from_raw(
+                Shape::new(vec![n / 128, k / 64, 128, 4]),
+                DType::F8E4M3,
+                Device::Cpu,
+                tiled_s,
+            )?,
+        )?;
+        let head = upload_nvfp4(&ctx, host, "lm_head")?;
+        for m in [1, 2, 3, 4] {
+            let av: Vec<bf16> = (0..m * k)
+                .map(|i| bf16::from_f32(((i * 7 % 31) as f32 - 15.0) / 128.0))
+                .collect();
+            let input = transfers::to_cuda_on_stream(&ctx, Tensor::from_bf16(vec![m, k], &av)?)?;
+            let mut output = CudaBuffer::alloc(m * n * 2, ctx.device_id())
+                .map_err(Error::Cuda)?
+                .as_tensor(Shape::new(vec![m, n]), DType::BF16)
+                .map_err(Error::Cuda)?;
+            let old = CudaBuffer::alloc(m * n * 2, ctx.device_id())
+                .map_err(Error::Cuda)?
+                .as_tensor(Shape::new(vec![m, n]), DType::BF16)
+                .map_err(Error::Cuda)?;
+            ops::block_quantized_weight_gemv(
+                &ctx,
+                &input,
+                &legacy_q,
+                &legacy_s,
+                &head.weight_scale_2,
+                &old,
+            )?;
+            let session = ops::ExecutionSession::with_capacity(16, ctx.device_id())?;
+            ops::prepare_with_session(&session, || {
+                super::super::forward::project_lm_head(&ctx, &head, &input, &mut output)
+            })?;
+            ops::with_session(&session, || {
+                super::super::forward::project_lm_head(&ctx, &head, &input, &mut output)
+            })?;
+            ctx.synchronize().map_err(Error::Cuda)?;
+            let eager = transfers::to_cpu(&output)?;
+            let graph = apxinf_cuda_new::capture(&ctx, || {
+                ops::with_session(&session, || {
+                    super::super::forward::project_lm_head(&ctx, &head, &input, &mut output)
+                })
+            })?;
+            drop(session);
+            CudaBuffer::from_tensor(&output)
+                .map_err(Error::Cuda)?
+                .copy_from_host(&vec![0xff; m * n * 2])
+                .map_err(Error::Cuda)?;
+            graph.replay()?;
+            ctx.synchronize().map_err(Error::Cuda)?;
+            let replay = transfers::to_cpu(&output)?;
+            assert_eq!(eager.as_bf16()?, replay.as_bf16()?);
+            let baseline = transfers::to_cpu(&old)?;
+            let mut max_abs = 0.0f64;
+            for (a, b) in replay
+                .as_bf16()?
+                .chunks(n)
+                .zip(baseline.as_bf16()?.chunks(n))
+            {
+                let (mut dot, mut aa, mut bb) = (0.0f64, 0.0f64, 0.0f64);
+                let (mut ia, mut ib) = (0, 0);
+                for i in 0..n {
+                    let (x, y) = (f64::from(a[i].to_f32()), f64::from(b[i].to_f32()));
+                    assert!(x.is_finite() && y.is_finite());
+                    max_abs = max_abs.max((x - y).abs());
+                    dot += x * y;
+                    aa += x * x;
+                    bb += y * y;
+                    if a[i] > a[ia] {
+                        ia = i;
+                    }
+                    if b[i] > b[ib] {
+                        ib = i;
+                    }
+                }
+                assert!(dot / (aa * bb).sqrt() >= 0.9999);
+                assert_eq!(ia, ib);
+            }
+            assert!(max_abs < 0.01, "M={m} max_abs={max_abs}");
+            println!("CHECKPOINT_HEAD M={m} N={n} K={k} max_abs={max_abs} eager_graph_exact=true argmax_exact=true");
+        }
+        Ok(())
+    }
 
     #[test]
     fn dense_checkpoint_weight_is_physically_transposed_to_gemm_layout() {

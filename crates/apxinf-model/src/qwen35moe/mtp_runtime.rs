@@ -72,6 +72,10 @@ impl MtpHeadBinding {
     fn new(ctx: &CudaContext, weights: &Qwen35DeviceWeights) -> Result<Self> {
         let head = weights.lm_head.a16.as_ref()
             .ok_or_else(|| invalid("MTP shortlist needs the checkpoint-native W4A16 head"))?;
+        Self::for_head(ctx, head)
+    }
+
+    fn for_head(ctx: &CudaContext, head: &super::device_weights::DeviceNvfp4A16Linear) -> Result<Self> {
         let address = |tensor: &Tensor| -> Result<usize> {
             tensor.storage().as_gpu().map(|storage| storage.ptr())
                 .ok_or_else(|| invalid("MTP shortlist head weight has no CUDA storage"))
@@ -99,19 +103,28 @@ struct MtpShortlistHead {
 }
 
 impl MtpShortlistHead {
-    fn slice(tensor: &Tensor, start: usize, rows: usize, width: usize) -> Result<Tensor> {
-        let tile_bytes = HIDDEN / 64 * 128 * width * tensor.dtype().size_in_bytes();
+    fn slice(tensor: &Tensor, start: usize, rows: usize) -> Result<Tensor> {
+        let [_, row_width] = tensor.shape().dims() else {
+            return Err(invalid("MTP shortlist weights must be canonical rank-2 tensors"));
+        };
+        let row_width = *row_width;
+        let row_bytes = row_width * tensor.dtype().size_in_bytes();
         CudaBuffer::from_tensor(tensor).map_err(Error::Cuda)?
-            .view(start / 128 * tile_bytes, rows / 128 * tile_bytes).map_err(Error::Cuda)?
-            .as_tensor(Shape::new(vec![rows / 128, HIDDEN / 64, 128, width]), tensor.dtype())
+            .view(start * row_bytes, rows * row_bytes).map_err(Error::Cuda)?
+            .as_tensor(Shape::new(vec![rows, row_width]), tensor.dtype())
             .map_err(Error::Cuda)
     }
 
     fn new(ctx: &CudaContext, weights: &Qwen35DeviceWeights) -> Result<Self> {
-        let binding = MtpHeadBinding::new(ctx, weights)?;
-        let head = weights.lm_head.a16.as_ref().expect("validated head");
-        if head.qweight.shape().dims() != [VOCAB / 128, HIDDEN / 64, 128, 32]
-            || head.block_scales.shape().dims() != [VOCAB / 128, HIDDEN / 64, 128, 4] {
+        let head = weights.lm_head.a16.as_ref()
+            .ok_or_else(|| invalid("MTP shortlist needs the checkpoint-native W4A16 head"))?;
+        Self::for_head(ctx, head)
+    }
+
+    fn for_head(ctx: &CudaContext, head: &super::device_weights::DeviceNvfp4A16Linear) -> Result<Self> {
+        let binding = MtpHeadBinding::for_head(ctx, head)?;
+        if head.qweight.shape().dims() != [VOCAB, HIDDEN / 2]
+            || head.block_scales.shape().dims() != [VOCAB, HIDDEN / 16] {
             return Err(invalid("MTP shortlist head does not match fixed checkpoint geometry"));
         }
         let logits = zeros(ctx, vec![1, MTP_SHORTLIST_PREFIX + MTP_SHORTLIST_TAIL + MTP_HOT_TILE_ROWS], DType::BF16)?;
@@ -128,12 +141,12 @@ impl MtpShortlistHead {
             MTP_HOT_TILE_ROWS)?;
         Ok(Self {
             binding,
-            qprefix: Self::slice(&head.qweight, 0, MTP_SHORTLIST_PREFIX, 32)?,
-            sprefix: Self::slice(&head.block_scales, 0, MTP_SHORTLIST_PREFIX, 4)?,
-            qtail: Self::slice(&head.qweight, VOCAB - MTP_SHORTLIST_TAIL, MTP_SHORTLIST_TAIL, 32)?,
-            stail: Self::slice(&head.block_scales, VOCAB - MTP_SHORTLIST_TAIL, MTP_SHORTLIST_TAIL, 4)?,
-            qhot: zeros(ctx, vec![1, HIDDEN / 64, MTP_HOT_TILE_ROWS, 32], DType::E2M1Pair)?,
-            shot: zeros(ctx, vec![1, HIDDEN / 64, MTP_HOT_TILE_ROWS, 4], DType::F8E4M3)?,
+            qprefix: Self::slice(&head.qweight, 0, MTP_SHORTLIST_PREFIX)?,
+            sprefix: Self::slice(&head.block_scales, 0, MTP_SHORTLIST_PREFIX)?,
+            qtail: Self::slice(&head.qweight, VOCAB - MTP_SHORTLIST_TAIL, MTP_SHORTLIST_TAIL)?,
+            stail: Self::slice(&head.block_scales, VOCAB - MTP_SHORTLIST_TAIL, MTP_SHORTLIST_TAIL)?,
+            qhot: zeros(ctx, vec![MTP_HOT_TILE_ROWS, HIDDEN / 2], DType::E2M1Pair)?,
+            shot: zeros(ctx, vec![MTP_HOT_TILE_ROWS, HIDDEN / 16], DType::F8E4M3)?,
             global_scale: head.global_scale.clone(), logits, prefix_output, tail_output,
             hot_output, remap, remap_hot, staged_hot_tile: Cell::new(None),
         })
@@ -152,8 +165,8 @@ impl MtpShortlistHead {
         }
         let head = weights.lm_head.a16.as_ref().expect("validated head binding");
         let start = tile * MTP_HOT_TILE_ROWS;
-        let qsource = Self::slice(&head.qweight, start, MTP_HOT_TILE_ROWS, 32)?;
-        let ssource = Self::slice(&head.block_scales, start, MTP_HOT_TILE_ROWS, 4)?;
+        let qsource = Self::slice(&head.qweight, start, MTP_HOT_TILE_ROWS)?;
+        let ssource = Self::slice(&head.block_scales, start, MTP_HOT_TILE_ROWS)?;
         transfers::copy_cuda_to_cuda(ctx, &qsource, &self.qhot)?;
         transfers::copy_cuda_to_cuda(ctx, &ssource, &self.shot)?;
         let map: Vec<i32> = (start..start + MTP_HOT_TILE_ROWS).map(|x| x as i32).collect();
@@ -166,12 +179,15 @@ impl MtpShortlistHead {
     }
 
     fn project(&self, ctx: &CudaContext, hidden: &Tensor, next: &Tensor) -> Result<()> {
-        ops::block_quantized_weight_gemv(ctx, hidden, &self.qprefix, &self.sprefix,
-            &self.global_scale, &self.prefix_output)?;
-        ops::block_quantized_weight_gemv(ctx, hidden, &self.qtail, &self.stail,
-            &self.global_scale, &self.tail_output)?;
-        ops::block_quantized_weight_gemv(ctx, hidden, &self.qhot, &self.shot,
-            &self.global_scale, &self.hot_output)?;
+        ops::gemm(ctx, ops::GemmArgs::weight_only_block_quantized(
+            hidden, &self.qprefix, &self.sprefix, &self.global_scale,
+            &mut self.prefix_output.clone()))?;
+        ops::gemm(ctx, ops::GemmArgs::weight_only_block_quantized(
+            hidden, &self.qtail, &self.stail, &self.global_scale,
+            &mut self.tail_output.clone()))?;
+        ops::gemm(ctx, ops::GemmArgs::weight_only_block_quantized(
+            hidden, &self.qhot, &self.shot, &self.global_scale,
+            &mut self.hot_output.clone()))?;
         // This existing remapped argmax has its documented legacy tie rule;
         // the main verifier retains the canonical lowest-index full argmax.
         ops::argmax(ctx, ops::ArgmaxArgs::new(&self.logits, next).with_remap(&self.remap))
@@ -2562,7 +2578,7 @@ fn forward_one(
             .project(ctx, &scratch.final_hidden, &scratch.next_token)?;
     } else if produce_logits {
         let mut logits = scratch.logits.clone();
-        super::forward::project_lm_head(ctx, weights, &scratch.final_hidden, &mut logits)?;
+        super::forward::project_lm_head(ctx, &weights.lm_head, &scratch.final_hidden, &mut logits)?;
         ops::argmax(
             ctx,
             ops::ArgmaxArgs::new(&scratch.logits, &scratch.next_token),
@@ -4040,7 +4056,7 @@ pub(super) mod gpu_raw_protocol {
             for data in [values.clone(),values.iter().rev().copied().collect()] {
                 transfers::copy_cpu_to_cuda_on_stream(&f.ctx,Tensor::from_bf16(vec![1,HIDDEN],&data)?,&input)?;
                 graph.replay()?;
-                super::super::forward::project_lm_head(&f.ctx,&f.weights,&input,&mut full)?;
+                super::super::forward::project_lm_head(&f.ctx,&f.weights.lm_head,&input,&mut full)?;
                 f.ctx.synchronize().map_err(Error::Cuda)?;
                 let a=transfers::to_cpu(&full)?;let b=transfers::to_cpu(&shortlist.logits)?;
                 let map=transfers::to_cpu(&shortlist.remap)?;
@@ -4063,7 +4079,7 @@ pub(super) mod gpu_raw_protocol {
             let tile = 200000usize / MTP_HOT_TILE_ROWS;
             shortlist.stage_hot_tile(&f.ctx, &f.weights, tile)?;
             graph.replay()?;
-            super::super::forward::project_lm_head(&f.ctx, &f.weights, &input, &mut full)?;
+            super::super::forward::project_lm_head(&f.ctx, &f.weights.lm_head, &input, &mut full)?;
             f.ctx.synchronize().map_err(Error::Cuda)?;
             let full_bits = transfers::to_cpu(&full)?;
             let hot_bits = transfers::to_cpu(&shortlist.logits)?;
@@ -4080,7 +4096,7 @@ pub(super) mod gpu_raw_protocol {
             transfers::copy_cpu_to_cuda_on_stream(&f.ctx,
                 Tensor::from_bf16(vec![1,HIDDEN],&values)?,&input)?;
             graph.replay()?;
-            super::super::forward::project_lm_head(&f.ctx,&f.weights,&input,&mut full)?;
+            super::super::forward::project_lm_head(&f.ctx,&f.weights.lm_head,&input,&mut full)?;
             f.ctx.synchronize().map_err(Error::Cuda)?;
             let full_changed=transfers::to_cpu(&full)?;
             let hot_changed=transfers::to_cpu(&shortlist.logits)?;
@@ -4090,9 +4106,9 @@ pub(super) mod gpu_raw_protocol {
                     full_changed.as_bf16()?[id].to_bits());
             }
             let source_q=MtpShortlistHead::slice(&weights.qweight,
-                tile*MTP_HOT_TILE_ROWS,MTP_HOT_TILE_ROWS,32)?;
+                tile*MTP_HOT_TILE_ROWS,MTP_HOT_TILE_ROWS)?;
             let source_s=MtpShortlistHead::slice(&weights.block_scales,
-                tile*MTP_HOT_TILE_ROWS,MTP_HOT_TILE_ROWS,4)?;
+                tile*MTP_HOT_TILE_ROWS,MTP_HOT_TILE_ROWS)?;
             assert_eq!(raw(&shortlist.qhot)?,raw(&source_q)?);
             assert_eq!(raw(&shortlist.shot)?,raw(&source_s)?);
             minimum
@@ -4183,9 +4199,9 @@ pub(super) mod gpu_raw_protocol {
         assert_eq!(head.staged_hot_tile.get(),Some(200000/MTP_HOT_TILE_ROWS));
         let source=f.weights.lm_head.a16.as_ref().unwrap();
         let source_q=MtpShortlistHead::slice(&source.qweight,
-            (200000/MTP_HOT_TILE_ROWS)*MTP_HOT_TILE_ROWS,MTP_HOT_TILE_ROWS,32)?;
+            (200000/MTP_HOT_TILE_ROWS)*MTP_HOT_TILE_ROWS,MTP_HOT_TILE_ROWS)?;
         let source_s=MtpShortlistHead::slice(&source.block_scales,
-            (200000/MTP_HOT_TILE_ROWS)*MTP_HOT_TILE_ROWS,MTP_HOT_TILE_ROWS,4)?;
+            (200000/MTP_HOT_TILE_ROWS)*MTP_HOT_TILE_ROWS,MTP_HOT_TILE_ROWS)?;
         assert_eq!(raw(&head.qhot)?,raw(&source_q)?);
         assert_eq!(raw(&head.shot)?,raw(&source_s)?);
         f.weights.lm_head.a16.as_mut().unwrap().global_scale=original;
@@ -4555,6 +4571,70 @@ pub(super) mod gpu_raw_protocol {
             "native_numeric_validation":"unchanged; operator errors propagate; no override installed",
             "quality_accepted":false,"performance_accepted":false,"strict_followup_requires_fresh_process":true})
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod head_gemm_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires an exclusive SM101/SM110 CUDA device"]
+    fn canonical_shortlist_views_and_hot_graph() -> Result<()> {
+        let ctx = CudaContext::new_with_autotune(0,false).map_err(Error::Cuda)?;
+        assert!(matches!(ctx.caps().sm,101|110));
+        let mut q = vec![0x11;VOCAB*HIDDEN/2];
+        for (row,code) in [(42,0x22),(VOCAB-2,0x33),(200000,0x44)] {
+            q[row*HIDDEN/2..(row+1)*HIDDEN/2].fill(code);
+        }
+        let weights = super::super::device_weights::DeviceNvfp4A16Linear {
+            qweight: transfers::to_cuda_on_stream(&ctx,Tensor::from_raw(
+                Shape::new(vec![VOCAB,HIDDEN/2]),DType::E2M1Pair,Device::Cpu,q)?)?,
+            block_scales: transfers::to_cuda_on_stream(&ctx,Tensor::from_raw(
+                Shape::new(vec![VOCAB,HIDDEN/16]),DType::F8E4M3,Device::Cpu,
+                vec![0x38;VOCAB*HIDDEN/16])?)?,
+            global_scale: transfers::to_cuda_on_stream(&ctx,Tensor::from_f32(vec![1],&[0.125])?)?,
+            input_features:HIDDEN,output_features:VOCAB,
+        };
+        let head = MtpShortlistHead::for_head(&ctx,&weights)?;
+        let hidden = transfers::to_cuda_on_stream(&ctx,Tensor::from_bf16(vec![1,HIDDEN],
+            &vec![half::bf16::ONE;HIDDEN])?)?;
+        let next = zeros(&ctx,vec![1],DType::I32)?;
+        let session = ops::ExecutionSession::with_capacity(16,ctx.device_id())?;
+        ops::prepare_with_session(&session,||head.project(&ctx,&hidden,&next))?;
+        let graph = apxinf_cuda_new::capture(&ctx,||ops::with_session(&session,||
+            head.project(&ctx,&hidden,&next)))?;
+        drop(session);
+        graph.replay()?;
+        ctx.synchronize().map_err(Error::Cuda)?;
+        assert_eq!(transfers::to_cpu(&next)?.as_i32()?,&[(VOCAB-2) as i32]);
+        let initial = transfers::to_cpu(&head.logits)?;
+        let logits=initial.as_bf16()?;
+        assert_eq!(logits[42].to_f32(),256.0);
+        assert_eq!(logits[MTP_SHORTLIST_PREFIX+MTP_SHORTLIST_TAIL-2].to_f32(),384.0);
+        let hot_offset=MTP_SHORTLIST_PREFIX+MTP_SHORTLIST_TAIL;
+        assert!(logits[hot_offset..].iter().all(|x|x.to_f32()==0.0));
+        // Reuse captured bindings with two different canonical hot tiles.
+        for start in [200000/MTP_HOT_TILE_ROWS*MTP_HOT_TILE_ROWS,0] {
+            let qsource=MtpShortlistHead::slice(&weights.qweight,start,MTP_HOT_TILE_ROWS)?;
+            let ssource=MtpShortlistHead::slice(&weights.block_scales,start,MTP_HOT_TILE_ROWS)?;
+            transfers::copy_cuda_to_cuda(&ctx,&qsource,&head.qhot)?;
+            transfers::copy_cuda_to_cuda(&ctx,&ssource,&head.shot)?;
+            let map:Vec<i32>=(start..start+MTP_HOT_TILE_ROWS).map(|x|x as i32).collect();
+            transfers::copy_cpu_to_cuda_on_stream(&ctx,
+                Tensor::from_i32(vec![MTP_HOT_TILE_ROWS],&map)?,&head.remap_hot)?;
+            graph.replay()?;
+            ctx.synchronize().map_err(Error::Cuda)?;
+            let expected=if start>0 {200000} else {(VOCAB-2) as i32};
+            assert_eq!(transfers::to_cpu(&next)?.as_i32()?,&[expected]);
+            let result=transfers::to_cpu(&head.logits)?;
+            for (local,v) in result.as_bf16()?[hot_offset..].iter().enumerate() {
+                let id=start+local;
+                let expected=if id==200000 {512.0} else if id==42 {256.0} else {128.0};
+                assert_eq!(v.to_f32(),expected,"vocab row {id}");
+            }
+        }
         Ok(())
     }
 }
