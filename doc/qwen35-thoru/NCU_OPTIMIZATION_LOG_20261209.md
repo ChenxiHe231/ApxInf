@@ -164,7 +164,10 @@ limits were unchanged after the screen.
 
 ## D02 — M4 MoE residency budget
 
-Status: bounded experiment in progress; **no model benefit accepted**.
+Status: **accepted for the frozen case**. Current-Final and fastest-path
+backport native formal comparisons, guarded FFN checks and paired NCU/NSYS
+analysis passed. The independent product change only budgets the routed grid
+inside the existing M4 capture fork.
 
 The current FC1 persistent grid has 20 CTAs and requests 230,400 bytes shared
 memory per CTA. The shared-expert branch already executes independently in
@@ -233,6 +236,127 @@ directions. Only then collect paired targeted NCU and NSYS. The historical
 `f5163fd5` anchor is reported separately; do not mix gains across revisions or
 claim a new historical best from a current-Final-only improvement.
 
+The production concurrent entry point passed the same full guarded FFN test
+(23.42 seconds): serial M4 uses20 SMs and captured M4 uses18, with exact
+output/route/SF parity. M1 and serial M2/M3 boundaries passed. The single request
+verifies four token positions per MTP round (M4).
+
+Current-Final product formal ABBA is complete, with 2 warmups +10 measurements
+per leg and all output/MTP identities unchanged:
+
+| Product formal leg | Total median ms | TTFT median ms | Decode median ms |
+| --- | ---: | ---: | ---: |
+| product-formal-A1 | 10,075.014 | 494.116 | 9,580.977 |
+| product-formal-B1 | 9,801.108 | 488.728 | 9,310.371 |
+| product-formal-B2 | 9,923.628 | 494.998 | 9,426.409 |
+| product-formal-A2 | 10,052.716 | 495.338 | 9,554.538 |
+
+Pooled20-sample medians:10,057.223 ->9,907.274 ms, **1.4910% lower end-to-end
+latency**. Forward and reverse pair gains were2.7187% and1.2841%, respectively.
+Product ELF SHA256:
+`baec07b11285fc5b0868b75e15c3055b63c526aadb100e4116150d4d3a2c7595`.
+
+The same-board frozen historical `f5163fd5` anchor measured9,532.394 ms, which
+is faster than this current-Final candidate. Under the fastest-valid-path rule,
+acceptance therefore includes backporting only the identical ten MoE code-file
+changes to `f5163fd5`, preserving its original fast head. Its frozen ELF and69
+tactics are reused; only the candidate is built. The separate formal ABBA and
+paired profiler validation passed, followed by matching resource/recipe checks.
+
+The fastest-path backport passed the full guarded FFN test (23.30 seconds),
+retaining the original fast head and exactly69 tactic choices. Its actual build
+ID is `gemm-kb1-15df54cd86ce6dc7fef36a6e56ed7db6`; the namespace was rekeyed
+without changing choices or retuning. Candidate ELF SHA256:
+`d82058b37f20e84f19b4c9e80e3013fe57bcfe44bdba71d406cc7ee557db668b`.
+
+| Fastest-path formal leg | Total median ms | TTFT median ms | Decode median ms |
+| --- | ---: | ---: | ---: |
+| product-formal-A1 | 9,471.654 | 488.445 | 8,977.988 |
+| product-formal-B1 | 9,325.554 | 492.151 | 8,832.681 |
+| product-formal-B2 | 9,328.580 | 491.737 | 8,839.093 |
+| product-formal-A2 | 9,461.009 | 493.197 | 8,967.379 |
+
+Pooled20-sample medians:9,461.009 ->9,325.554 ms, **1.4317% lower end-to-end
+latency**. Forward and reverse gains were1.5425% and1.3997%. All48 iterations,
+including warmups, retained output digest `f97f0c7098397a25`,344 MTP rounds,
+1,032 proposed tokens,679 accepted proposals and1,376 verified target rows.
+This is a separate comparison from current-Final's1.4910% and must not be added
+to it. The current-Final candidate still has its newer head and is not the
+fastest absolute historical configuration.
+
+Fastest-path NSYS retained530,716 launches per side,13,760 target FFNs and
+1,032 separate serial MTP joins. All target FC1/FC2 grids changed20 ->18.
+For the13,759 paired timing-valid FFNs, positive shared tails sum to
+247.815584 ->1.208544 ms and joined FFN spans sum to2,986.087520 ->2,801.313792
+ms. Median joined spans are214.240 ->200.896 us. FC1/FC2 individual medians
+increase128.768 ->130.816 us and53.952 ->55.904 us; the gain comes from the
+complete concurrent branch schedule.
+
+One candidate join(index13734) has a raw shared-end timestamp3.2 us after its
+add-kernel start, violating the parser's existing2-us timing-order guard. The
+cause is not established. The original parser error and trace are preserved;
+this index was excluded from **both** sides' timing aggregates, retaining all
+launch/shape/output coverage. No numerical threshold changed and no GPU run
+was repeated. Including the raw index gives tails247.825856 ->1.226816 ms and
+joined spans2,986.298080 ->2,801.544160 ms. The CPU-only recovery receipt records
+the unchanged guard, analyzer hash, matched recipe/resource checks and original
+controller failure status.
+
+Fastest-path full-set NCU confirms the same168 registers/thread,231,424-byte
+CTA and one-CTA/SM occupancy limit. Its FC1 representative has SM throughput
+10.89% ->10.80%, Tensor-pipe activity7.40% ->7.34%, memory proxy26.90% ->24.37%
+and eligible warps0.09 ->0.09. Replay durations219.808 ->244.448 us accompany
+different measured SM clocks1.511 ->1.369 GHz and system-memory replay backups;
+they do not establish an isolated kernel gain or regression. Whole-request
+native ABBA, rather than these intrusive durations, establishes the1.4317% gain.
+
+D02 was registered at13:18:30 and completed its first positive native screen at14:14:56,
+within its original90-minute first-signal budget. Subsequent time through16:25
+was spent on the production API's guarded/formal/profiler validation and the
+extra fastest-baseline backport/cold build. The exploration budget was not
+reset. The mixed16-SM direction is closed;19 SMs were not explored because18
+passed acceptance. The board lease ended with the original40-GiB huge-page pool
+and315–1575-MHz frequency policy unchanged; all frozen recipe hashes matched.
+
+The current baseline NCU capture is complete: one M4 FC1 instance, full set,
+41 passes, exact identity preserved. Its96-second profiled decode is intrusive
+and excluded from timing scores. NCU explicitly backed device memory into
+system memory during replay. An unnecessary `sudo` on NSYS then failed before
+any GPU collection; its error log is preserved. Resume ordinary-user NSYS and
+only missing candidate captures, reusing the completed formal A/B and baseline
+NCU. Source code and numerical gates are unchanged by that collector correction.
+
+The current-Final paired profiles passed identity and coverage checks:
+530,716 kernel launches in each trace,13,760 routed FC1 andFC2 calls each,
+and1,032 separate serial MTP shared joins excluded from the target-FFN analysis.
+Every target FC1/FC2 grid changed from(1,1,20) to(1,1,18).
+
+| Paired NSYS diagnostic | Baseline | Candidate |
+| --- | ---: | ---: |
+| FC1 launch-span median,us |127.104|129.248|
+| FC2 launch-span median,us |53.664|56.032|
+| Shared branch span median,us |210.688|185.696|
+| Sum of shared-kernel spans per branch,median us |43.136|163.776|
+| Positive shared-end minus routed-end tail,sum ms |247.594912|3.377856|
+| Joined FFN span,sum ms |2,964.364032|2,785.754240|
+| Joined FFN span median,us |212.416|199.840|
+
+The shared kernels themselves have longer launch spans while running on fewer
+available SMs, but their intervening residency gaps shrink enough to finish
+before the routed branch in almost all instances. The joined FFN span falls
+about6.03%; the formal whole-request gain is1.49%. Summing overlapping kernel
+spans would miss this mechanism.
+
+Full-set NCU(41 replay passes per representative) confirms unchanged168
+registers/thread and231,424 shared-memory bytes/CTA. Representative FC1 SM
+throughput is11.25% ->11.29%, Tensor-pipe activity7.66% ->7.72%, memory proxy
+24.31% ->24.84%, and eligible warps0.08 ->0.09. These isolated kernel-replay
+percentages omit the concurrently scheduled shared branch; they do not measure
+whole-model compute or LPDDR utilization. Kernel replay backed device memory
+into system memory and took96–219 seconds for the profiled decode, so its wall
+times are not model scores. Exact serial/Graph parity and native formal measurements establish numerical
+consistency and performance in this scope.
+
 The first strict-recipe attempt failed before any timing. A clean git archive
 used actual GEMM build ID `gemm-kb1-e3e1d37c0e4c670dac0cfbba72225143`, while
 the initial Mac tar namespace differed and contained AppleDouble metadata files
@@ -248,6 +372,54 @@ unsupported tile is not an implemented or measured negative candidate. A future
 N256 AOT design is a distinct hypothesis and requires a bounded generator/domain
 validation plan, rather than reviving these closed experiments.
 
+## Reproduction and artifact identity
+
+Use the same board lease, model weights, frozen recipe pack and environment;
+never nest a lease inside the active controller. On Thor-3, the current-Final
+source is `~/users/ChenxiHe231/worktrees/qwen36-ncu-opt-d02` and its run root is
+`~/users/ChenxiHe231/work/qwen36-ncu-opt-d02/run-20261209`. The retained source
+archive and diagnostic driver record the exact input construction. A native
+formal leg is:
+
+```bash
+source "$source_root/devlocal/qwen36-ncu-opt/environment.sh"
+export LD_LIBRARY_PATH="$run_root/lib:/usr/local/cuda/lib64:${LD_LIBRARY_PATH:-}"
+export APXINF_NVTX=0
+"$run_root/bin/product-qwen36" \
+  /home/wwxq/public/models/Qwen3.6-35B-A3B-NVFP4 \
+  --tuning-dir "$run_root/recipes-controlled" \
+  --warmups 2 --repeats 10 --max-new 1024
+```
+
+For baseline legs use the frozen current-Final ELF under
+`work/qwen36-ncu-opt-d03/run-20261209/bin/baseline-qwen36` and `recipes-base`.
+The baseline SHA256 is
+`c5da59e9af320c5cc493cd709928fb8a17114598684e3912218c085e6faddb9e`.
+For the fastest-path comparison use the separate `qwen36-ncu-opt-fast-anchor`
+source/run roots, its `devlocal/qwen36-ncu-opt-fast-anchor/environment.sh`,
+`bin/baseline-qwen36` and `bin/product-qwen36`. Its frozen baseline SHA256 is
+`f8091d2496f660298f7bb676a45cdc329699feeba120159b911aef1bd99e625c`.
+Both formal comparisons use ABBA and strict existing recipes, with no tuning
+or fallback during measurement. Full guarded FFN validation is:
+
+```bash
+APXINF_REQUIRE_RECIPES=0 \
+APXINF_QWEN35_CHECKPOINT=/home/wwxq/public/models/Qwen3.6-35B-A3B-NVFP4 \
+APXINF_RECIPE_CACHE_DIR="$run_root/recipes-correctness" \
+cargo test --locked --release -p apxinf-model --no-default-features \
+  --features qwen35-cuda --lib \
+  actual_layer_same_session_default_ffn_graph_exact_guards_and_serial_boundaries \
+  -- --ignored --nocapture --test-threads=1
+```
+
+The correctness-only recipe directory is separate from the frozen formal pack.
+Board frequency policy remains315–1575 MHz with40 GiB huge pages; frequencies
+are dynamically managed, not asserted constant. Resource snapshots and recipe
+hashes must match before and after the lease. Product dispatch qualifies only
+M4 Qwen geometry on20-SM SM110 with CUDA13.2+; other devices, shapes and serial
+calls retain their prior grid. Performance acceptance covers this one frozen
+16K+4K+1K scenario, not a general model or context-length matrix.
+
 ## Evidence and retention
 
 Task evidence is under the checkout's ignored `devlocal/qwen36-ncu-opt/`:
@@ -262,3 +434,14 @@ Thor-1/2/3. No model weights were copied. Heavy builds, tests and profiles use
 canonical and legacy board leases. Other board users' jobs are not preempted.
 Raw diagnostic evidence has a 30-day retention period; keep the compact log and
 identity manifest after replacing expired raw captures with a capsule.
+
+Closeout on Thor-2 retained about100 MiB of task outputs with139 GiB free;
+Thor-3 retained about744 MiB with129.5 GiB free. The shared Cargo target is
+reused and managed separately. No task processes remained on either board, no
+partial/backup downloads remained and no task file exceeded1 GiB. Only the two
+closed duplicate metric inventories were folded(86.95 MiB); subsequent scoped
+deduplication reported0 B. All model weights remain in the shared store.
+Thor-1 closeout SSH to the configured10.30.15.167:22 still timed out. Its earlier
+operator jobs had completed and their resource receipts were already retrieved;
+a fresh final disk audit there is unavailable. Formal model acceptance was
+performed on Thor-3, not Thor-1.

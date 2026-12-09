@@ -846,8 +846,9 @@ impl BaseMoeScratch {
         )
     }
 
-    /// Same operators/bindings as the original Edge path, same host order.
-    /// Only capture dependency frontiers change; eager/prepare remain serial.
+    /// Same numerical operators and bindings as the serial Edge path.
+    /// Capture forks routed/shared work and permits qualified M4 residency
+    /// budgeting. Eager and preparation retain the serial full-grid path.
     fn run_edge_capture_fork(
         &mut self,
         ctx: &CudaContext,
@@ -898,7 +899,9 @@ impl BaseMoeScratch {
                         .fill_async(byte, ctx.stream())
                         .map_err(Error::Cuda)?;
                 }
-                ops::fused_routed_moe(
+                // The shared-expert peer below is independent. Its qualified
+                // M4 provider can reserve resident SMs without changing math.
+                ops::fused_routed_moe_concurrent(
                     ctx,
                     EdgeNvfp4MoeArgs {
                         config,

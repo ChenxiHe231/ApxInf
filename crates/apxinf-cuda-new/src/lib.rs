@@ -31,7 +31,7 @@ pub use ops::norm::norm;
 pub use ops::{
     attention, channel_l2_norm, channel_l2_norm_silu, concat_rows, decode_cache_element,
     decode_rope, decode_rotation, encode_cache_element, fused_add_channel_l2_norm_silu,
-    fused_add_norm, fused_routed_moe, fused_routed_moe_available, fused_routed_moe_workspace_size,
+    fused_add_norm, fused_routed_moe, fused_routed_moe_concurrent, fused_routed_moe_available, fused_routed_moe_workspace_size,
     gather, kv_cache_attention, multimodal_rope, pointwise, prepare_expert_fc1,
     prepare_expert_scales, quantization, qwen35_attention_reference, qwen35_attention_static_cache,
     qwen35_mtp_moe, qwen35_mtp_moe_reference, rescale_expert_weights, reserve_prefix, residual_add,

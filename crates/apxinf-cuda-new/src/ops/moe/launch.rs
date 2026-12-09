@@ -101,16 +101,29 @@ pub(crate) fn nvfp4_experts(ctx: &CudaContext, normalized: NormalizedNvfp4Expert
 }
 
 pub(crate) fn edge_nvfp4(ctx: &CudaContext, normalized: NormalizedEdgeNvfp4) -> Result<()> {
+    edge_nvfp4_scheduled(ctx, normalized, false)
+}
+
+pub(crate) fn edge_nvfp4_concurrent(ctx: &CudaContext, normalized: NormalizedEdgeNvfp4) -> Result<()> {
+    edge_nvfp4_scheduled(ctx, normalized, true)
+}
+
+fn edge_nvfp4_scheduled(
+    ctx: &CudaContext,
+    normalized: NormalizedEdgeNvfp4,
+    concurrent: bool,
+) -> Result<()> {
     let _storage = &normalized.storage;
     crate::workspace::validate_capture_target(
         ctx.device_id(),
         normalized.bindings.stream as usize,
     )?;
     unsafe {
-        status::check(abi::apxinf_moe_edge_nvfp4(
-            ctx.runtime(),
-            &normalized.spec,
-            &normalized.bindings,
-        ))
+        let execute = if concurrent {
+            abi::apxinf_moe_edge_nvfp4_concurrent
+        } else {
+            abi::apxinf_moe_edge_nvfp4
+        };
+        status::check(execute(ctx.runtime(), &normalized.spec, &normalized.bindings))
     }
 }

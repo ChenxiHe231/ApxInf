@@ -216,6 +216,12 @@ unsafe extern "C" {
         bindings: *const EdgeNvfp4Bindings,
     ) -> i32;
 
+    pub(crate) fn apxinf_moe_edge_nvfp4_concurrent(
+        runtime: Runtime,
+        spec: *const EdgeNvfp4Spec,
+        bindings: *const EdgeNvfp4Bindings,
+    ) -> i32;
+
     pub(crate) fn apxinf_moe_edge_bf16_decode_workspace_size(
         spec: *const EdgeBf16DecodeSpec,
         workspace_bytes: *mut usize,

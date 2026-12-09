@@ -64,6 +64,15 @@ pub fn fused_routed_moe(ctx: &CudaContext, args: EdgeNvfp4MoeArgs<'_>) -> Result
     launch::edge_nvfp4(ctx, normalize_edge_nvfp4(ctx, args)?)
 }
 
+/// Execute routed MoE alongside independently captured peer work.
+///
+/// This creates no stream or peer operation. On qualified CUDA13.2+ SM110
+/// hardware, the M4 Qwen geometry leaves two SMs for that peer. Other shapes
+/// use the ordinary grid. Numerics, bindings and workspace are unchanged.
+pub fn fused_routed_moe_concurrent(ctx: &CudaContext, args: EdgeNvfp4MoeArgs<'_>) -> Result<()> {
+    launch::edge_nvfp4_concurrent(ctx, normalize_edge_nvfp4(ctx, args)?)
+}
+
 pub const fn small_routed_moe_available() -> bool {
     cfg!(apxinf_edge_bf16_moe)
 }

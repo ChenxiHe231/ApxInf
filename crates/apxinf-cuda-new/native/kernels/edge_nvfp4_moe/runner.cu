@@ -556,7 +556,8 @@ void ensure_store_module() {
 
 #endif
 void launch(apxinf_runtime_t runtime, const apxinf_moe_edge_nvfp4_spec_t& spec,
-            const apxinf_moe_edge_nvfp4_bindings_t& bindings) {
+            const apxinf_moe_edge_nvfp4_bindings_t& bindings,
+            bool concurrent = false) {
   if (runtime == nullptr) {
     throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "null Edge NVFP4 MoE runtime");
   }
@@ -692,6 +693,16 @@ void launch(apxinf_runtime_t runtime, const apxinf_moe_edge_nvfp4_spec_t& spec,
   const int64_t m = layout.permuted_m;
   const int64_t n1 = 2 * static_cast<int64_t>(spec.intermediate);
   const int32_t pdl = 0;
+  int active_clusters = properties.multiProcessorCount;
+#if CUDART_VERSION >= 13020
+  // A persistent CTA consumes almost all registers/shared memory on an SM.
+  // Leave two SMs for the independently captured shared-expert branch. Keep
+  // serial calls and every unqualified geometry/toolchain on the full grid.
+  if (concurrent && sm == 110 && properties.multiProcessorCount == 20 &&
+      supports_decode_setup_prefix(spec) && spec.tokens == 4) {
+    active_clusters = 18;
+  }
+#endif
   int result = cute_dsl_nvfp4_moe_sm110_fc1_swiglu_n128_wrapper(
       &fc1_module, input_fp4, const_cast<void*>(bindings.fc1_weight), input_sf,
       const_cast<void*>(bindings.fc1_scales), fc1_fp4, fc1_sf, fc2_output,
@@ -700,7 +711,7 @@ void launch(apxinf_runtime_t runtime, const apxinf_moe_edge_nvfp4_spec_t& spec,
       const_cast<float*>(bindings.input_global_scale),
       const_cast<float*>(bindings.down_input_scale), tile_group, tile_limit,
       permutation, num_tiles, routes, m, n1, spec.hidden, spec.experts,
-      properties.multiProcessorCount, pdl, stream);
+      active_clusters, pdl, stream);
   if (result != 0) {
     throw Failure(APXINF_STATUS_PROVIDER_ERROR,
                   "Edge NVFP4 MoE FC1 returned " + std::to_string(result));
@@ -716,7 +727,7 @@ void launch(apxinf_runtime_t runtime, const apxinf_moe_edge_nvfp4_spec_t& spec,
         const_cast<float*>(bindings.down_input_scale), tile_group, tile_limit,
         permutation, num_tiles, const_cast<float*>(bindings.expert_weights), m,
         spec.hidden, spec.intermediate, spec.experts, routes, 1,
-        properties.multiProcessorCount, pdl, stream);
+        active_clusters, pdl, stream);
   } else
 #endif
   {
@@ -727,7 +738,7 @@ void launch(apxinf_runtime_t runtime, const apxinf_moe_edge_nvfp4_spec_t& spec,
         const_cast<float*>(bindings.down_input_scale), tile_group, tile_limit,
         permutation, num_tiles, const_cast<float*>(bindings.expert_weights), m,
         spec.hidden, spec.intermediate, spec.experts, routes, 1,
-        properties.multiProcessorCount, pdl, stream);
+        active_clusters, pdl, stream);
   }
   if (result != 0) {
     throw Failure(APXINF_STATUS_PROVIDER_ERROR,
@@ -767,5 +778,18 @@ extern "C" apxinf_status_t apxinf_moe_edge_nvfp4(
                     "null Edge NVFP4 MoE bindings");
     }
     launch(runtime, *spec, *bindings);
+  });
+}
+
+extern "C" apxinf_status_t apxinf_moe_edge_nvfp4_concurrent(
+    apxinf_runtime_t runtime, const apxinf_moe_edge_nvfp4_spec_t* spec,
+    const apxinf_moe_edge_nvfp4_bindings_t* bindings) {
+  return apxinf::framework::abi_boundary([&] {
+    validate_spec(spec);
+    if (bindings == nullptr) {
+      throw Failure(APXINF_STATUS_INVALID_ARGUMENT,
+                    "null Edge NVFP4 MoE bindings");
+    }
+    launch(runtime, *spec, *bindings, true);
   });
 }

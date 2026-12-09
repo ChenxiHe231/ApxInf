@@ -109,3 +109,20 @@ requires a one-time load-time repack:
 
 The original correctness-first routed-MoE operator remains available as a
 fallback; callers opt into this provider by using `edge_nvfp4_moe`.
+
+## Independent shared-expert capture
+
+`apxinf_moe_edge_nvfp4_concurrent` has the ordinary routed-MoE numerical,
+binding, validation and workspace contracts. It creates no stream or peer work;
+the caller explicitly supplies an independent captured peer. On CUDA 13.2+
+SM110 with 20 SMs, BF16 M4/H2048/I512/E256/top8 uses an 18-CTA persistent
+budget, leaving two SMs for the shared-expert branch. Other geometries and the
+ordinary serial entry point retain the full persistent grid. FC1/FC2 AOT bytes,
+quantization, routing and ordered reduction are unchanged.
+
+The model selects this entry only inside its existing routed/shared capture
+fork. Eager/preparation use the serial entry point. The existing real-checkpoint
+same-session FFN guard test compares serial output with captured output at
+M1/M4 and exercises serial M2/M3 boundaries. The bounded investigation and
+acceptance status are recorded in
+[the NCU optimization log](../../../../../doc/qwen35-thoru/NCU_OPTIMIZATION_LOG_20261209.md).
