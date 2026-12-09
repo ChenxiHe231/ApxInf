@@ -176,7 +176,7 @@ impl RepackedWeight {
         // depends on dtype/K/N and device features, never M. Future providers
         // with shape-dependent layouts must not be added to this fixed policy.
         let spec = abi::Spec {
-            version: 9,
+            version: 10,
             semantic: super::contracts::Semantic::Gemm as u32,
             a_dtype: 4,
             b_dtype: 4,

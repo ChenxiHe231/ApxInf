@@ -20,3 +20,4 @@ mod rope_precomputed;
 mod volume_lowering;
 
 mod attention_staged_resources;
+mod weight_only_gemm;

@@ -23,6 +23,8 @@ const GEMM_INPUT_FILES: &[&str] = &[
     "kernels/custom/gemm.cuh",
     "kernels/custom/gemm_pairwise_bf16.cuh",
     "kernels/primitives/bf16_pairwise.cuh",
+    "kernels/custom/nvfp4_weight_gemv.cu",
+    "kernels/custom/gemv.h",
     "kernels/primitives/math.cuh",
     "kernels/primitives/activation.cuh",
 ];
