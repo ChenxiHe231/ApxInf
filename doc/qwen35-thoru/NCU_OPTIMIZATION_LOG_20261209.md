@@ -560,3 +560,152 @@ and Graph lifecycle. Compare complete prefix event spans against prepared eager
 execution with2warm/3measure, not a slow resource-preparing baseline. Only a
 positive signal proceeds to native2warm3 ABBA and identical output/MTP work;
 formal2warm10 and paired profiles follow only native E2E benefit.
+
+
+### D07 result: closed, mixed prefix spans
+
+The production CUDA13.2 minimum test completed on2026-12-10 at10:46:24.
+Exact outputs, finite/readonly/canaries, live weight updates, rebinding, mode
+transitions and the compiled Graph lifecycle checks passed. Median event-span
+speedups were0.997991x for the first prefix and1.014558x for continuation;
+the first profile failed the predeclared positive gate. Close this direction
+without a model matrix or gain profiler. The later explicit weight-retention
+wrapper was not compiled/run and is not accepted. Preserve both source versions;
+remove the candidate. Recipes and resource snapshots matched. The overnight
+interruption is recorded separately from active experiment time.
+
+### Reused accepted baseline,2026-12-10
+
+Cherry-picked independently accepted packed-head restoration as b795e2d0,
+after D02. This is reused prior work, not a new optimization gain from this
+investigation. Freeze a combined artifact and run only2warm/1measure for the
+original16K+4K→1K identity: output f97f0c7098397a25,344MTP rounds and679accepted
+are unchanged. All77 frozen recipe choices and resource policies match.
+The single measured timing is not a formal speedup result. New candidates
+must compare against this restored fastest valid path.
+
+## D08 — FC1 N256 AOT feasibility
+
+Registered before export. FC1 remains the largest MoE hotspot. Its paired NCU
+shows168registers/thread,384threads and231424B shared memory, one CTA/SM and
+about0.09eligible warps/cycle. The old intrusive full-decode11804ms kernel sum
+is not a critical-path fraction. The numeric Amdahl ceiling remains unknown;
+FC1 elimination is bounded by the enclosing FFN stage, and E2E decides benefit.
+
+Generate one upstream-supported M128/N256 SwiGLU variant, retain the accepted
+18-SM concurrent budget, all quantization and arithmetic. N1024 has four rather
+than eight N tiles. The accumulator-stage default changes from two to one;
+this does not establish two-CTA occupancy because register and shared-memory
+limits remain. Pin TensorRT-Edge-LLM1231d6415ce38d0b2f20b3308ac24e58ec4100a8
+and CuTeDSL4.7.0 CUDA12. Storage-free AOT placeholders need neither Torch nor
+GPU allocations. Preserve all upstream licenses and the original AOT archive.
+
+Budget30minutes for export feasibility and90minutes to first productionCUDA13.2
+signal. First require exact FC1 packed output/scales, finite/readonly/canaries
+and Graph; then actual checkpoint layers0/27, three patterns and complete FFN
+spans. Require each representative median>1.01x before native model screening.
+No mixed/negative variant proceeds to a model matrix. A repeatable native
+benefit with identical output/MTP work proceeds to2warm10ABBA, paired NCU/NSYS
+and an independent product commit. Planned board write6GB; raw evidence expires
+2027-01-09. Shared venv and canonical/legacy locks are required.
+
+
+### D08 result: closed, all six complete-FFN groups regressed
+
+Export succeeded onThor-3 in113seconds using storage-free CuTeDSL4.7cu12.
+The production build+probe completed in54seconds at11:09:46. All six direct
+FC1 gates passed exact packed FP4/scales and routed output with workspace
+canaries; all six checkpoint FFN gates passed exact finite outputs, readonly
+input/weights, input canaries and Graph replay. Complete FFN median speedups:
+layer0:0.995056/0.998839/0.998913x; layer27:0.998459/0.958813/0.996069x.
+All groups fail the predeclared1.01x gate. Close this N256 direction; no model
+matrix, gain NCU or product commit. Reduced tile count did not improve the
+complete path. The precise contribution of changed accumulator/AB stages and
+resource use is not isolated; do not claim a measured hardware root cause.
+Recipes and resource snapshots remained unchanged. Original AOT is unchanged;
+new standalone artifact/header and full producer provenance remain in D08 evidence.
+
+
+## D09 — prefetch raw per-expert FC1 epilogue scales
+
+Registered before export after the N256 negative result. Reusing the accepted
+FC1 source view gives2206 attributed long-scoreboard samples:644 at the
+epilogue wait branch after a down-scale load and267 at gather SELECT. These
+are PC associations, not exclusive global-memory root cause or critical-path
+fractions. Test whether moving raw alpha/input/down-scale loads earlier into
+the existing two-stage tile-info pipeline hides dependent scalar latency.
+Keep N128 and the18-SM concurrent budget. The epilogue copies three raw floats
+to registers before releasing its shared slot, then performs the original FP32
+multiply and approximate reciprocal. No host precomputation or math change.
+This may delay the scheduling warp instead and must be measured.
+
+Budget60minutes to first production signal; reuse the pinned shared compiler.
+Require exact packed FP4/scales and full FFN output, finite/readonly/canaries
+and Graph. All six FFN medians must exceed1.01x before native E2E. Positive
+candidates additionally require live-weight/lifecycle contracts, formal ABBA
+and paired profiles. Mixed/negative closes this prefetch implementation.
+
+
+### D09 result: closed, mixed complete-FFN spans
+
+Production12minimum gates passed exact FC1packed/scales and complete FFN,
+finite/readonly/canaries and Graph. Six speedups:0.997202/1.016061/0.995688/
+0.995639/1.011264/0.995334x. Two groups improved, four regressed. Close this
+prefetch implementation without model matrix or gain NCU; the scheduler versus
+epilogue tradeoff is not isolated. An initial controller path error occurred
+before any GPU gate; the correction reused the same hash-verified exported
+artifact. No retune and no resource-policy change.
+
+## D10 — suppress padding-row FC1 epilogue arithmetic
+
+Registered before timing. M4 has32routes, but each active expert uses a128-row
+MMA tile. The observed16106127360FP4 tensor operations correspond to30such
+expert tiles under the two-ops-per-FMA convention; this is an inference from
+known M128/N1024/K2048 geometry. Only32/(30*128)=0.8333% of rows are live in
+that representative call. This does not mean99% of kernel time is removable.
+The existing epilogue applies SwiGLU and quantization to every padded row.
+
+Keep N128,18-SM scheduling, MMA and collective TMEM loads. Derive the thread's
+row from the T2R identity partition; consume the existing mn_limit metadata.
+Skip activation/quant arithmetic on invalid rows and explicitly store zero FP4
+and scales. Keep all barriers and shared/TMA stores outside the predicate.
+Require exact packed output/scales, valid output, readonly/canaries/Graph,
+then all six FFN medians>1.01x. Positive candidates require collision/live-weight
+and lifecycle contracts before native screening. Budget60minutes to first
+signal, with no model matrix for mixed/negative results. This changes the
+padding-work hypothesis rather than repeating the tile/scalar-prefetch tests.
+
+
+### D10 result: closed, no stable complete-FFN gain
+
+The exported T2R identity partition has64fragment elements with only N-stride,
+confirming one M-row per epilogue thread. All12minimum gates passed exact FC1
+packed FP4/scales, complete FFN bits, finite/readonly/canaries and Graph.
+Six median speedups:0.998567/1.003092/0.999970/1.000204/1.010652/1.000826x.
+Only one exceeds1.01x; close without model matrix, gain NCU or product commit.
+Suppressing padding arithmetic did not produce a stable complete-path benefit;
+the precise limiting hardware path is not isolated. An initial Float4 scalar
+fill frontend error was fixed using the existing vector conversion path before
+GPU execution; original source/error and the unchanged60minute budget remain.
+
+## D11 — compact attention key scales into existing shared padding
+
+Registered before timing. Switch away from the three closed FC1 experiments.
+The M4 split256 attention kernel uses80registers/thread,256threads and78464B
+allocated shared memory, limiting residency to two blocks/SM. Its Q and KV
+shared tiles each have32rows with eight unused BF16 padding columns:128FP32
+slots per tile. Move256key scales into these existing padding slots and remove
+the separate1024B key-scale allocation. Leave value scales contiguous; all
+WMMA, score strides, split size, softmax and reduction order remain unchanged.
+KV stores touch only the logical256columns. Key scales are dead before the
+KV region is reused for final PV output. No lower-precision storage is used.
+
+The intended gain is crossing to three blocks/SM; runtime occupancy and register
+counts must verify it. Extra address arithmetic can offset any gain. Reuse the
+production CUDA13.2 isolated probe with exact FP32partials/BF16outputs,
+finite/readonly/canaries/Graph and short-case f64 checks. Sample ten rotating
+KV layers at L129/257/20480/20484/21000/21504/21507,2warm3measureABBA.
+Require three-block residency and every long-size median>1.03x before native
+screening. Budget60minutes to first signal; no layout sweep or repeated closed
+split/score-padding configurations. The old kernel-sum proxy is below7% of the
+request and is not a critical-path fraction; only E2E can accept a gain.
