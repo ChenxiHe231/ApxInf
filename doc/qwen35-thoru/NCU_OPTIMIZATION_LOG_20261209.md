@@ -1045,7 +1045,7 @@ Compact evidence:optimization-history/evidence/20261210-accepted-stack-summary.j
 Raw /home/wwxq/users/ChenxiHe231/work/qwen36-ncu-opt-accepted-stack/run-20261210,
 keep until2027-01-09. No product-code changes in this evidence commit.
 
-## D19 — fixed verifier full-attention projection Graph, active
+## D19 — fixed verifier full-attention projection Graph, paused
 
 Source investigation14:37, registered14:58. Existing prepared execution retains
 native GEMM resources but submits quantization/QKV/O eagerly. Capture pure
@@ -1058,3 +1058,25 @@ from summed launch gaps. Original60–90min budget includes source/contract work
 source feasibility exceeded30min to resolve fixed-op IO ownership/public lifecycle
 API. Next decision:exact lifecycle/memcheck and realcheckpoint full-attention short
 ABBA before model screening. Diagnostic flag remains off by default.
+
+## 2026-12-10 release scope and SM101 validation
+
+D19 remains paused at the user request. Its unaccepted implementation is
+excluded from Final. The AIOS6 task publishes only previously accepted changes
+and retests11cases on Thor-U; it does not resume candidate exploration.
+
+Final a9a96786 contains independent performance commits74854280 and9f529108,
+with the runtime tree equal to accepted f430a127. These two dispatch domains
+require CUDA13.2+/SM110/20SM. Thor-U SM101/14SM/CUDA12.8 retains its prior path;
+Thor3's cumulative3.445510% is not asserted as Thor-U gain.
+
+The SM101 canonical weight-only contract test exposed an upload-order race
+in its fixture: pageable default-stream H2D need not finish DMA before a
+nonblocking-stream Graph replay. Live weight/scale uploads now use that
+Graph's stream. All existing inputs, assertions and thresholds are unchanged.
+The corrected canonical9shape contract, prepared-head candidate/Graph/lifetime
+contract, remapped-argmax fallback contract and head memcheck0errors pass.
+Model ELF and native archive hashes remain unchanged; this is a test fix,
+not a model performance improvement. The old supplementary FP8 C++ fixture
+also required its Spec metadata updated from ABI9 to current ABI10; its
+initial invalid-Spec rejection occurred before numerical execution.

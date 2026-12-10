@@ -113,10 +113,13 @@ fn check_weight_only_gemm(m: usize, k: usize) {
     assert!(restored.summary().contains("source=recipe"));
     let graph = crate::capture(&restored_ctx, || restored.enqueue()).unwrap();
     drop(restored);
+    // Explicitly order live uploads on the graph's nonblocking stream. A
+    // pageable H2D cudaMemcpy may return after host staging; the default
+    // stream does not order a later nonblocking-stream replay.
     // The device scale remains a live binding, not a captured host constant.
     crate::CudaBuffer::from_tensor(&global)
         .unwrap()
-        .copy_from_host(&(1f32 / 16.).to_ne_bytes())
+        .copy_from_host_on(&(1f32 / 16.).to_ne_bytes(), restored_ctx.stream())
         .unwrap();
     graph.replay().unwrap();
     restored_ctx.synchronize().unwrap();
@@ -126,32 +129,32 @@ fn check_weight_only_gemm(m: usize, k: usize) {
     );
     crate::CudaBuffer::from_tensor(&global)
         .unwrap()
-        .copy_from_host(&(1f32 / 32.).to_ne_bytes())
+        .copy_from_host_on(&(1f32 / 32.).to_ne_bytes(), restored_ctx.stream())
         .unwrap();
     // Without WeightVersion, packed weights and block scales remain live
     // bindings too. A captured execution must observe same-pointer writes.
     assert!(expected.iter().any(|x| *x != 0.));
     crate::CudaBuffer::from_tensor(&scales)
         .unwrap()
-        .copy_from_host(&vec![0; sv.len()])
+        .copy_from_host_on(&vec![0; sv.len()], restored_ctx.stream())
         .unwrap();
     graph.replay().unwrap();
     restored_ctx.synchronize().unwrap();
     assert!(values(&output).iter().all(|x| *x == 0.));
     crate::CudaBuffer::from_tensor(&scales)
         .unwrap()
-        .copy_from_host(&sv)
+        .copy_from_host_on(&sv, restored_ctx.stream())
         .unwrap();
     crate::CudaBuffer::from_tensor(&b)
         .unwrap()
-        .copy_from_host(&vec![0; q.len()])
+        .copy_from_host_on(&vec![0; q.len()], restored_ctx.stream())
         .unwrap();
     graph.replay().unwrap();
     restored_ctx.synchronize().unwrap();
     assert!(values(&output).iter().all(|x| *x == 0.));
     crate::CudaBuffer::from_tensor(&b)
         .unwrap()
-        .copy_from_host(&q)
+        .copy_from_host_on(&q, restored_ctx.stream())
         .unwrap();
     graph.replay().unwrap();
     restored_ctx.synchronize().unwrap();
@@ -364,7 +367,7 @@ fn prepared_weight_only_full_head_candidates_and_lifetime() {
         for scale in [1. / 16., 1. / 32.] {
             crate::CudaBuffer::from_tensor(&global)
                 .unwrap()
-                .copy_from_host(&f32::to_ne_bytes(scale))
+                .copy_from_host_on(&f32::to_ne_bytes(scale), ctx.stream())
                 .unwrap();
             crate::CudaBuffer::from_tensor(&output)
                 .unwrap()
