@@ -835,3 +835,226 @@ clock samples and hashes are kept under that run and local
 committed evidence is `optimization-history/evidence/20261210-d12-summary.json`.
 This accepts the requested16384+4096→1024case; other serving distributions have
 not received model-level performance acceptance. Continue with independent D14.
+
+
+## D13 — reduce route sorting synchronization (closed negative)
+
+Registered before timing in D13_PLAN.json. Original route_topk has13760calls,
+121.06ms kernel-sum proxy (~1.27%old decode wall, not a measured critical fraction).
+Test BF16 E256/top8 M1/M4 with original FP32 expert-order max, exponential,
+denominator sum and selected-weight sum. Use vector shared loads for the serial
+loops, warp shuffles for30bitonic stages and shared ping-pong for6cross-warp
+stages, replacing36whole-block sort barriers. Budget60–90minutes to first signal.
+
+Twenty-four pattern/shape combinations with renormalization both on/off passed
+exact IDs/FP32weight bits, readonly/canaries and Graph. Short2warm3ABBA median
+speedups were0.807271x(M1),0.807515x(M4): both regress. Close immediately, no model
+matrix or product code. One targeted full NCU pair is retained. Shared-load
+instructions4900→996, stores4248→488, total warp instructions35272→32915;
+registers35→40, allocated shared4104→6152B, barrier-stall ratio2.93→4.86.
+Replay clocks differ(~283vs263MHz), so do not use replay durations as a fair
+benchmark or claim one isolated root cause. Reducing shared traffic/barrier count
+did not establish lower latency; the serial arithmetic dependency remains.
+
+## D14 — parallel ordinary argmax with exact lowest-index ties
+
+Registered before timing in D14_PLAN.json. Original full-vocabulary ordinary
+argmax has1394calls/73.073ms, one1024threadCTA scanning248320BF16 logits.
+Test8192-column chunks with256threads, per-block value/index reduction and a
+second merge; unlike remapped legacy selection, ordinary selection permits a
+standard lowest-index maximum. Ignore NaNs and preserve sentinel0 behavior.
+Private prepared scratch is8B/chunk (<=256B). Eager/unsupported scopes retain
+the old path. Reuse the accepted D12 binary as the next model baseline if D12
+passes. Budget60minutes to first signal; operator gate2warm3ABBA requires>1.5x
+at131712/248320 and no long-size regression before native work. Exact selection,
+readonly/canaries/Graph precede model screening, formal2warm10 and paired profiles.
+
+The standalone minimum passed20lengths*9patterns. At248320, measured eager-event
+span~52us→4.8us (~10.83x median). These spans include launch supply and are not
+model gain. Native ownership/lifecycle and E2E acceptance remain pending.
+
+
+### D14 integration correction — initial model screen did not cover verifier path
+
+Initial native3tests/memcheck passed. The first2warm5ABBA produced only0.298116%
+pooled difference (below the frozen0.3%gate),95%interval crossed zero; no formal
+or gain claim. Source audit then found target-verifier selection is outside an
+ExecutionSession. One NSYS confirms1376legacy ordinary argmax calls and only18
+new partial/finish pairs: the intended dominant path was not exercised. This is
+an invalid coverage screen, not evidence of a negative active implementation.
+Retain every log; do not relax the gate or reset the original60minute budget.
+
+Complete the same candidate through safe L3: each fixed verifier profile prepares
+an ordinary selection session once, then executes the existing row selection in
+that session. No GPU/provider decision enters model code. Shared row validation
+and arithmetic stay identical; both old and new primitive paths are already
+contract-tested. Require actual NSYS coverage1394new pairs before corrected A/B.
+The frozen accepted D12 baseline remains unchanged. Reuse its existing decode
+NSYS if binary/input/recipe/frequency policy identities match; paired full NCU
+and formal2warm10 remain conditional on valid native E2E benefit.
+
+## D15 — cache repeated exact GDN decay exponentials (closed negative)
+
+Registered before timing in D15_PLAN.json. Fresh D12 candidate trace has10320
+recurrent_verify<true,true> calls/280.288ms. Per-lane expf recomputes the same
+per-token/head decay across eight warps/CTA and128value rows. ForT4, V/Kheads32/16,
+V/Kdim128, cache four exact FP32 expf values perCTA with one initial barrier;
+leave all state/output/checkpoint arithmetic, layout and FP32precision intact.
+The entire-stage sum is a~3.12%old phase upper proxy, not a critical fraction.
+Budget60minutes to first signal,3%operator gate before any model test.
+
+All30minimum token/stride/pattern cases passed exact FP32state/checkpoints,
+BF16output, finite/readonly/canaries/Graph. Three2warm3ABBA medians with10rotating
+input/state sets:0.992867/0.990973/0.984602x. Close without model matrix or product
+code. One full targeted NCU pair is retained: warp instructions2285568→2081792,
+registers40both, barrier-stall ratio0→0.70, short-scoreboard3.71→5.39. Replay
+clocks~816/838MHz differ; replay durations are not benchmark scores. Fewer
+instructions did not overcome added synchronization/shared dependency in this
+screen. No isolated single-cause claim; do not repeat this cache design.
+
+
+## D16 — FC1 two-CTA staging proposal (source feasibility only)
+
+The fresh FC1 sum remains~1798ms, so inspect resource constraints before another
+micro-tuning sweep. Current AOT uses168registers/thread*384threads and231424B
+shared/CTA. Reducing A/B stages alone cannot fit twoCTAs: registers also exceed
+the per-SM65536 32-bit register budget for two blocks, and the producer heuristic fills
+remaining memory with C stages. In addition, an18CTA persistent grid does not
+create36resident CTAs; increasing its grid changes the accepted shared-expert
+balance. A valid design must address registers, shared allocation and concurrent
+scheduling together. Cull the simple staging-only proposal without implementation
+or GPU benchmark; this is source feasibility work, with no measured gain.
+
+
+### D14 result: active implementation failed repeatable formal E2E acceptance
+
+Corrected NSYS confirmed0legacy ordinary argmax calls and1394newpartial+finish
+pairs; all output/MTP identities match. A valid2warm5ABBA screen gave1.240246%
+pooled difference, with both pairs positive, allowing formal2warm10ABBA.
+Formal pooled9183.118710→9142.247153ms (0.445073%), forward0.004574% and
+reverse0.965677%; bootstrap95%interval[-0.346851%,1.143788%] crosses zero.
+Reject under the frozen gate; no gain NCU/product commit or further retry.
+
+The diagnostic candidate trace has partial+finish sums4.850976+2.262528ms;
+the matching accepted D12 baseline ordinary argmax sum was72.929376ms. The
+local selection improvement is exercised but did not establish repeatable
+request gain. Remaining timing variability/critical-path interaction is not
+causally isolated; do not label the entire gap as CPU or clock overhead.
+Every native/formal identity, recipe and resource-policy check passed. Native
+and two safe model-caller files are restored to accepted f430a127; frozen
+candidate ELF/source/coverage logs remain as diagnostic evidence. Total elapsed
+including the invalid coverage screen is retained in the original budget.
+
+## D17 — exact residual addition plus zero-centered RMSNorm
+
+Registered before timing in D17_PLAN.json. Current trace has33525RMSNormcalls/
+113.946ms;13760M4 mixer residuals feed postattention norms. Reuse the proven
+prefill fusion's128physical lanes reconstructing the legacy1024logical-lane
+reduction. Preserve BF16 residual writeback and FP32(1+weight) affine exactly.
+One kernel replaces add plus norm. Candidate acceptance requires all relevant
+operator medians>1.2x, then native semantics/lifecycle checks and model2warm5ABBA;
+only repeatable formal2warm10 plus paired profiles can produce a performance
+commit. Budget60–90minutes to first signal. No prior failed direction is reopened.
+
+Standalone96minimum checks (M1/2/3/4, six patterns, two alias modes/two epsilons)
+passed exact hidden/normalized bits, finite/readonly/canaries/Graph. Twenty-four
+short ABBA groups are positive; M4 ~1.88x out-of-place and~1.60x in-place with the
+same reset copy in both variants. Steady saved span~1.45us suggests~20ms for the
+selected13760pairs; this is an extrapolation, not E2E gain. Early M1 groups had
+clock ramping and are not used to inflate this estimate. Native investment is
+bounded: extend existing Norm Flexible fused weight-offset contract, preserve
+StablePlanning's256-lane arithmetic, select the compact implementation only for
+qualified aligned2048-column short rows, and compose old exact operators for
+other valid layouts. The model will call only existing safe fused_add_norm.
+
+
+### D17 validation/baseline corrections (original budget retained)
+
+A stale example name stopped the first controller before compilation; source
+staging was audited and reused. A test-only non-exported ops::add name then
+failed Rust compilation. Neither produced GPU performance evidence. Model ELF
+was reused after test-only corrections. Native minimum and memcheck later found
+a pre-existing reference bug: unchanged pointwise::add_kernel reads16-byte
+vectors from2-byte-aligned AddInto input. The raw sanitizer backtrace and exact
+pointwise source hash are retained. This was not the new fused Norm path.
+The reference now copies the same BF16 values to aligned storage; candidate
+inputs/weights/outputs still exercise2-byte alignment and its scalar fallback.
+No unrelated Pointwise product code was changed.
+
+Native84shape/pattern/alignment/alias cases, graph live-input updates, the
+independent f64 bound, the old StablePlanning regression and memcheck0errors
+passed. New model NSYS confirms13760fused calls and19765remaining legacy norms,
+with f97/MTP344/1032/679/1376 unchanged.
+
+The initial standalone performance comparison used the portable scalar add,
+while actual model AddInto uses its existing vector kernel. Its timing is
+therefore disqualified; its numerical checks remain valid. A corrected short
+probe uses the exact production PointwiseAddInto kernel, original RMSNorm,
+same candidate, and the same in-place reset copy on both sides. All12groups
+pass>1.2x; M4 is~1.63x. Queue time and every correction remain in the original
+60–90minute budget. Native E2E screening remains the decision gate.
+
+Additional D14 observation: request-window GPC samples were1575MHz in allfour
+formal legs. Do not claim core-frequency drift caused its failed confidence
+interval. Its diagnostic selection span was73.074752→18.078144ms (including
+inter-stage launch supply), while uncovered activity gaps776.223480→905.404128ms.
+This one timeline pair explains why local kernel savings cannot establish
+request gain; it does not isolate a causal source for the native variability.
+
+### D17 closed — no repeatable end-to-end gain
+
+Valid native2warm5ABBA:9168.725829→9177.294847ms (+0.093459% latency),
+forward−0.294008% gain/reverse+0.392530%; bootstrap95%gain[−0.970326%,+0.718977%].
+Exact f97/MTP work,77recipes/resource policy unchanged. All9native/L3/test/model
+files restored to accepted f430a127 locally and onThor3; restore receipt retained.
+No formal run, gain NCU or performance commit. Production vector-add baseline
+passed12operator groups; isolated operator saving did not establish request gain.
+No same-hypothesis retry. Final tested source, failed reference memcheck and
+corrected receipts retained with frozen ELF. Pre-existing unaligned AddInto
+reference issue is not labeled as new Norm error or silently fixed here.
+
+## D18 — FC1 persistent work raster, closed after short operator gate
+
+Registered before timing in D18_PLAN.json. Change N-first tile ordering only,
+preserve18SM reservation/math/tile/stages, skip invalidM instead of terminating
+before later validN tiles. Pinned Edge1231d6415c/CuTe4.7 and shared venv reused;
+original production AOT archive unchanged.12minimum checks (layers0/27,3patterns,
+exact FC1 packed/scales and fullFFN,finite/read-only/canaries/Graph) passed.
+Six completeFFN speedup medians:0.998983,1.023019,0.998455,0.999063,0.998650,
+0.988247. Mixed/no repeatable gain; closed immediately, no model matrix/gain NCU.
+Diagnostic runner.cu/build.rs restored to f430 under BoardLease; receipts and
+exported objects retained. No same-hypothesis retry without materially new evidence.
+
+## Direct cumulative accepted-stack end-to-end acceptance
+
+Thor3,2026-12-10: original fastest f5163fd5 ELF versus accepted f430a127 stack,
+frozen binaries/recipes; no compilation, autotune or additive percentage math.
+2warm10ABBA (20measured samples per variant):9529.672153→9201.326348ms,
+latency−3.445510%; forward3.519554%/reverse3.255877%; bootstrap95%gain
+[2.738468%,3.712459%]. TTFT493.271198→497.550098ms; Decode9036.345081→
+8704.720469ms; decode113.209501→117.522441token/s. Prefill alone did not improve.
+48rows independently verified outputf97f0c7098397a25 and unchangedMTP344/1032/
+679/1376/depth[344,344,344]. Original69/current77recipes and resource policies
+unchanged. Harness audited:callbacktiming source identical. Generation API E2E
+includes cached-prefix restore,newprefill,decode,finalization; excludes prefix
+construction,HTTP/tokenizer. Includes independently accepted packed-head
+restoration; not all3.45% is credited to newly authored changes. This cumulative
+comparison is separate from each accepted candidate's A/B. Reproduce using
+archived run-accepted-stack.sh/decision script and binary receipt in remote run.
+Compact evidence:optimization-history/evidence/20261210-accepted-stack-summary.json.
+Raw /home/wwxq/users/ChenxiHe231/work/qwen36-ncu-opt-accepted-stack/run-20261210,
+keep until2027-01-09. No product-code changes in this evidence commit.
+
+## D19 — fixed verifier full-attention projection Graph, active
+
+Source investigation14:37, registered14:58. Existing prepared execution retains
+native GEMM resources but submits quantization/QKV/O eagerly. Capture pure
+projection phases for persistent verifierM4, honoring global Graph policy;
+KV/RoPE/variableprefix stay dynamic. Existing safe PreparedPhase owns native
+resources and retained IO/scalars; address/hostparameter changes synchronize
+and replace one bounded phase. Caller-owned sessions remain owners. No precision,
+kernels or recipe-choice changes. Target0.3–1%E2E; no claimed critical fraction
+from summed launch gaps. Original60–90min budget includes source/contract work;
+source feasibility exceeded30min to resolve fixed-op IO ownership/public lifecycle
+API. Next decision:exact lifecycle/memcheck and realcheckpoint full-attention short
+ABBA before model screening. Diagnostic flag remains off by default.
