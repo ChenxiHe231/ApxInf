@@ -811,6 +811,140 @@ fn dynamic_decode_attention(
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct Qwen35Fp16KvCache<'a> {
+    pub key: &'a Tensor,
+    pub value: &'a Tensor,
+}
+
+/// Fused FP16-cache causal attention for 1..=4 rows. Shares the FP8 core's
+/// prefetch/GQA/split-softmax schedule. Optional runtime metadata is Q1-only;
+/// callers retain all input/workspace/metadata storage through stream completion.
+#[allow(clippy::too_many_arguments)]
+pub fn qwen35_decode_attention(
+    ctx: &CudaContext,
+    valid_tokens: usize,
+    query: &Tensor,
+    gate: Option<&Tensor>,
+    cache: Qwen35Fp16KvCache<'_>,
+    decode_meta: Option<&super::KvCacheDecodeMeta>,
+    scratch: Qwen35DynamicDecodeScratch<'_>,
+    output: &Tensor,
+) -> Result<()> {
+    let shape = cache.key.shape().dims();
+    let capacity = match shape {
+        [c, 2, 256] if *c > 0 => *c,
+        [b, 128, 2, 256] if *b > 0 => b
+            .checked_mul(128)
+            .ok_or_else(|| invalid("FP16 cache capacity overflow"))?,
+        _ => {
+            return Err(invalid(
+                "FP16 fused cache must be [capacity,2,256] or [blocks,128,2,256]",
+            ))
+        }
+    };
+    let key_cache = tensor_storage(ctx, cache.key, DType::F16, shape)?;
+    let value_cache = tensor_storage(ctx, cache.value, DType::F16, shape)?;
+    if key_cache.ptr() as usize % 16 != 0 || value_cache.ptr() as usize % 16 != 0 {
+        return Err(invalid("FP16 fused cache requires 16-byte alignment"));
+    }
+    let meta = decode_meta.map(|m| m.binding(ctx, capacity)).transpose()?;
+    if valid_tokens == 0 || valid_tokens > capacity || i32::try_from(valid_tokens).is_err() {
+        return Err(invalid("Qwen3.5 dynamic decode valid length is invalid"));
+    }
+    let rows = query.shape().dims().first().copied().unwrap_or(0);
+    if rows == 0 || rows > abi::DYNAMIC_DECODE_MAX_ROWS || rows > valid_tokens {
+        return Err(invalid("Qwen3.5 dynamic decode row count is invalid"));
+    }
+    if meta.is_some() && rows != 1 {
+        return Err(invalid("runtime metadata requires one FP16 query row"));
+    }
+    let query_shape = [rows, QWEN35_ATTENTION_Q_HEADS, QWEN35_ATTENTION_HEAD_DIM];
+    let query = tensor_storage(ctx, query, DType::F16, &query_shape)?;
+    let output = tensor_storage(ctx, output, DType::F16, &query_shape)?;
+    let gate = gate
+        .map(|g| tensor_storage(ctx, g, DType::F16, &query_shape))
+        .transpose()?;
+
+    let partial_shape = scratch.partial_max.shape().dims();
+    if partial_shape.len() != 2
+        || partial_shape[0] != rows * QWEN35_ATTENTION_Q_HEADS
+        || partial_shape[1] == 0
+        || scratch.partial_sum.shape().dims() != partial_shape
+    {
+        return Err(invalid(
+            "Qwen3.5 dynamic decode partial statistics must match [rows*16,max_splits]",
+        ));
+    }
+    let max_splits = partial_shape[1];
+    if qwen35_dynamic_decode_max_splits(capacity)? > max_splits
+        || i32::try_from(max_splits).is_err()
+    {
+        return Err(invalid(
+            "Qwen3.5 dynamic decode workspace does not cover cache capacity",
+        ));
+    }
+    let partial_max = tensor_storage(ctx, scratch.partial_max, DType::F32, partial_shape)?;
+    let partial_sum = tensor_storage(ctx, scratch.partial_sum, DType::F32, partial_shape)?;
+    let partial_output = tensor_storage(
+        ctx,
+        scratch.partial_output,
+        DType::F32,
+        &[
+            rows * QWEN35_ATTENTION_Q_HEADS,
+            max_splits,
+            QWEN35_ATTENTION_HEAD_DIM,
+        ],
+    )?;
+    validate_disjoint(
+        &[&query, &key_cache, &value_cache],
+        &[&partial_max, &partial_sum, &partial_output, &output],
+    )?;
+    if let Some(gate) = &gate {
+        validate_disjoint(
+            &[gate],
+            &[&partial_max, &partial_sum, &partial_output, &output],
+        )?;
+    }
+    let spec = abi::DynamicDecodeSpec {
+        version: abi::DYNAMIC_DECODE_SPEC_VERSION,
+        valid_tokens: if meta.is_some() {
+            capacity as u32
+        } else {
+            valid_tokens as u32
+        },
+        cache_capacity: capacity as u32,
+        max_splits: max_splits as u32,
+        rows: rows as u32,
+    };
+    let bindings = abi::F16DecodeBindings {
+        base: abi::DynamicDecodeBindings {
+            query: query.ptr(),
+            key_cache: key_cache.ptr(),
+            value_cache: value_cache.ptr(),
+            key_scales: std::ptr::null(),
+            value_scales: std::ptr::null(),
+            partial_max: partial_max.ptr(),
+            partial_sum: partial_sum.ptr(),
+            partial_output: partial_output.ptr(),
+            gate: gate
+                .as_ref()
+                .map_or(std::ptr::null(), |g| g.ptr().cast_const()),
+            output: output.ptr(),
+            stream: ctx.stream().handle(),
+        },
+        decode_meta: meta.unwrap_or(std::ptr::null()),
+    };
+    crate::workspace::validate_capture_target(ctx.device_id(), bindings.base.stream as usize)?;
+    unsafe {
+        status::check(abi::apxinf_qwen35_f16_decode_attention(
+            ctx.runtime(),
+            &spec,
+            &bindings,
+        ))
+    }
+}
+
 /// Expand the valid dynamic FP8 prefix into BF16 buffers for prefill FA2.
 pub fn qwen35_dynamic_kv_dequant(
     ctx: &CudaContext,
@@ -879,6 +1013,10 @@ pub fn qwen35_suffix_fmha(
     value: &Tensor,
     output: &mut Tensor,
 ) -> Result<()> {
+    let dtype = query.dtype();
+    if !matches!(dtype, DType::BF16 | DType::F16) {
+        return Err(invalid("suffix FMHA requires BF16 or FP16"));
+    }
     let query_tokens = query.shape().dims().get(1).copied().unwrap_or(0);
     let key_tokens = key.shape().dims().get(1).copied().unwrap_or(0);
     if query_tokens <= super::qwen35_mtp::QWEN35_MTP_DRAFT_STEPS + 1
@@ -899,10 +1037,10 @@ pub fn qwen35_suffix_fmha(
         QWEN35_ATTENTION_KV_HEADS,
         QWEN35_ATTENTION_HEAD_DIM,
     ];
-    let query = tensor_storage(ctx, query, DType::BF16, &query_shape)?;
-    let key = tensor_storage(ctx, key, DType::BF16, &key_shape)?;
-    let value = tensor_storage(ctx, value, DType::BF16, &key_shape)?;
-    let output = tensor_storage(ctx, output, DType::BF16, &query_shape)?;
+    let query = tensor_storage(ctx, query, dtype, &query_shape)?;
+    let key = tensor_storage(ctx, key, dtype, &key_shape)?;
+    let value = tensor_storage(ctx, value, dtype, &key_shape)?;
+    let output = tensor_storage(ctx, output, dtype, &query_shape)?;
     validate_disjoint(&[&query, &key, &value], &[&output])?;
     let spec = abi::SuffixFmhaSpec {
         version: abi::SUFFIX_FMHA_SPEC_VERSION,
@@ -918,11 +1056,11 @@ pub fn qwen35_suffix_fmha(
     };
     crate::workspace::validate_capture_target(ctx.device_id(), bindings.stream as usize)?;
     unsafe {
-        status::check(abi::apxinf_qwen35_suffix_fmha(
-            ctx.runtime(),
-            &spec,
-            &bindings,
-        ))
+        status::check(if dtype == DType::F16 {
+            abi::apxinf_qwen35_suffix_fmha_f16(ctx.runtime(), &spec, &bindings)
+        } else {
+            abi::apxinf_qwen35_suffix_fmha(ctx.runtime(), &spec, &bindings)
+        })
     }
 }
 

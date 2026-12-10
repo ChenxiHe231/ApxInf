@@ -305,15 +305,53 @@ pub fn scaled_gemv(
     let (n, k) = (weight_dims[0], weight_dims[1]);
     let weight_buffer = tensor_storage(ctx, weight, DType::F8E4M3, &weight_dims)?;
     let activation_dims = activation.shape().dims().to_vec();
-    if activation_dims.iter().product::<usize>() != k {
+    let elements = activation_dims.iter().product::<usize>();
+    if k == 0 || elements % k != 0 || elements == 0 {
+        return Err(invalid("FP8 projection row size is invalid"));
+    }
+    let rows = elements / k;
+    if rows > 1 && (storage != DType::F16 || rows > 4 || activation_dims != vec![rows, k]) {
+        return Err(invalid(
+            "small-row FP8 projection supports only FP16 [2..4,K]",
+        ));
+    }
+    if rows == 1 && elements != k {
         return Err(invalid("FP8 GEMV activation must hold K elements"));
     }
     let activation_buffer = tensor_storage(ctx, activation, DType::F8E4M3, &activation_dims)?;
     let output_dims = output.shape().dims().to_vec();
-    if output_dims.iter().product::<usize>() != n {
+    if output_dims.iter().product::<usize>() != rows * n
+        || (rows > 1 && output_dims != vec![rows, n])
+    {
         return Err(invalid("FP8 GEMV output must hold N elements"));
     }
     let output_buffer = tensor_storage(ctx, output, storage, &output_dims)?;
+    if rows > 1 {
+        let op = output_buffer.ptr() as usize;
+        for input in [&activation_buffer, &weight_buffer] {
+            let p = input.ptr() as usize;
+            if op < p.saturating_add(input.len()) && p < op.saturating_add(output_buffer.len()) {
+                return Err(invalid("small-row FP8 projection output overlaps input"));
+            }
+        }
+        if (weight_buffer.ptr() as usize) % 16 != 0 || (activation_buffer.ptr() as usize) % 16 != 0
+        {
+            return Err(invalid("small-row FP8 projection requires aligned inputs"));
+        }
+        crate::workspace::validate_capture_target(ctx.device_id(), ctx.stream().handle() as usize)?;
+        return unsafe {
+            status::check(abi::apxinf_fp8_gemv_rows_f16(
+                weight_buffer.ptr(),
+                activation_buffer.ptr(),
+                output_buffer.ptr(),
+                rows as i64,
+                n as i64,
+                k as i64,
+                alpha,
+                ctx.stream().handle(),
+            ))
+        };
+    }
     unsafe {
         status::check((if storage == DType::F16 {
             abi::apxinf_fp8_gemv_storage_f16

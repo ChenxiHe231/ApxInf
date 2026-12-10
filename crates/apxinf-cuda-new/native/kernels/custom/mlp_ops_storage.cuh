@@ -495,6 +495,52 @@ __global__ void fp8_gemv_kernel(const uint4* __restrict__ weight,
   if (lane == 0) output[row] = Precision::round(alpha * sum);
 }
 
+#if APXINF_STORAGE_FP16
+// One warp per output channel, exactly the scalar GEMV's FP32 accumulation
+// order. Multiple token rows share each weight load; no whole-model row replay.
+template<int M>
+__global__ void fp8_gemv_rows_kernel(const uint4* __restrict__ weight,
+    const uint4* __restrict__ activation, Storage* __restrict__ output,
+    int n, int vectors, float alpha) {
+  const int lane=threadIdx.x&31, warp=threadIdx.x>>5;
+  const int row=blockIdx.x*(blockDim.x>>5)+warp;
+  if(row>=n)return;
+  const uint4* wr=weight+(long long)row*vectors;
+  float sum[M]={}; uint4 a[M];
+  int index=lane;
+  uint4 w=index<vectors?wr[index]:uint4{0,0,0,0};
+#pragma unroll
+  for(int m=0;m<M;++m)a[m]=index<vectors?activation[(long long)m*vectors+index]:uint4{0,0,0,0};
+  while(index<vectors) {
+    const int next=index+32; uint4 wn{0,0,0,0}; uint4 an[M];
+    if(next<vectors)wn=wr[next];
+#pragma unroll
+    for(int m=0;m<M;++m)an[m]=next<vectors?activation[(long long)m*vectors+next]:uint4{0,0,0,0};
+    const auto* wp=reinterpret_cast<const __nv_fp8x2_storage_t*>(&w);
+#pragma unroll
+    for(int pair=0;pair<8;++pair) {
+      const __half2 wh=__half2(__nv_cvt_fp8x2_to_halfraw2(wp[pair],__NV_E4M3));
+#pragma unroll
+      for(int m=0;m<M;++m) {
+        const auto* ap=reinterpret_cast<const __nv_fp8x2_storage_t*>(&a[m]);
+        const __half2 ah=__half2(__nv_cvt_fp8x2_to_halfraw2(ap[pair],__NV_E4M3));
+        sum[m]+=__low2float(wh)*__low2float(ah);
+        sum[m]+=__high2float(wh)*__high2float(ah);
+      }
+    }
+    w=wn;
+#pragma unroll
+    for(int m=0;m<M;++m)a[m]=an[m];
+    index=next;
+  }
+#pragma unroll
+  for(int m=0;m<M;++m) {
+    for(int delta=16;delta>0;delta>>=1)sum[m]+=__shfl_down_sync(0xffffffffu,sum[m],delta);
+    if(lane==0)output[(long long)m*n+row]=Precision::round(alpha*sum[m]);
+  }
+}
+#endif
+
 __global__ void fp8_gemv_shared_kernel(const uint4* __restrict__ weight,
                                       const uint4* __restrict__ activation,
                                       Storage* __restrict__ output, int rows,
@@ -729,6 +775,18 @@ int fp8_gemv(const void* weight, const void* activation, void* output, int n,
       static_cast<Storage*>(output), n, k / 16, alpha);
   return cudaGetLastError() == cudaSuccess ? 0 : -3;
 }
+
+#if APXINF_STORAGE_FP16
+int fp8_gemv_rows(const void* weight,const void* activation,void* output,
+    int m,int n,int k,float alpha,cudaStream_t stream) {
+  if(m<2||m>4||n<=0||k<=0||k%16)return -1;
+  const int blocks=(n+7)/8;
+#define RUN_ROWS(M) fp8_gemv_rows_kernel<M><<<blocks,256,0,stream>>>(static_cast<const uint4*>(weight),static_cast<const uint4*>(activation),static_cast<Storage*>(output),n,k/16,alpha)
+  switch(m){case 2:RUN_ROWS(2);break;case 3:RUN_ROWS(3);break;default:RUN_ROWS(4);break;}
+#undef RUN_ROWS
+  return cudaGetLastError()==cudaSuccess?0:-3;
+}
+#endif
 
 int quantize_fp8_per_tensor(const void* input, void* output, long long count,
                             float input_scale, cudaStream_t stream) {

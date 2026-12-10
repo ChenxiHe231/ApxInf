@@ -1641,8 +1641,18 @@ pub(super) mod gpu_raw_protocol {
                 .unwrap()
                 .0
         }
+        let parameter = |name: &str, default: usize| {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default)
+        };
+        let prefix = parameter("APXINF_QWEN35_DIAGNOSTIC_PREFIX", 64);
+        let append = parameter("APXINF_QWEN35_DIAGNOSTIC_INPUT", 64);
+        let steps = parameter("APXINF_QWEN35_DIAGNOSTIC_STEPS", 16);
+        assert!(prefix > 0 && append > 0 && steps > 0 && steps % 4 == 0);
         let mut seed = 0x35A3_BF04_4096_0001u64;
-        let prompt: Vec<u32> = (0..128)
+        let prompt: Vec<u32> = (0..prefix + append)
             .map(|_| {
                 seed = seed
                     .wrapping_mul(6_364_136_223_846_793_005)
@@ -1651,15 +1661,17 @@ pub(super) mod gpu_raw_protocol {
             })
             .collect();
         let mut target = f.target()?;
-        target.prefill(&f.ctx, &f.decoder, &f.weights, &prompt[..64])?;
-        let output = target.append_prefill(&f.ctx, &f.decoder, &f.weights, &prompt[64..])?;
+        target.prefill(&f.ctx, &f.decoder, &f.weights, &prompt[..prefix])?;
+        let output = target.append_prefill(&f.ctx, &f.decoder, &f.weights, &prompt[prefix..])?;
         let mut pending = output.greedy_token_ids(&f.ctx)?[0];
-        let mut snapshot = target.allocate_snapshot(&f.ctx, &f.decoder, &f.weights, 128)?;
+        let mut snapshot =
+            target.allocate_snapshot(&f.ctx, &f.decoder, &f.weights, prefix + append)?;
         target.capture_snapshot(&f.ctx, &mut snapshot)?;
         target.set_decode_in_place(true);
         let mut inputs = Vec::new();
         let mut references = Vec::new();
-        for _ in 0..16 {
+        for step in 0..steps {
+            eprintln!("DIAG_SCALAR_STEP {step}");
             inputs.push(pending);
             let output = target.decode(&f.ctx, &f.decoder, &f.weights, pending)?;
             let logits = values(&output.logits)?;
@@ -1669,7 +1681,8 @@ pub(super) mod gpu_raw_protocol {
         }
         target.restore_snapshot(&f.ctx, &snapshot)?;
         target.set_decode_in_place(false);
-        for start in (0..16).step_by(4) {
+        for start in (0..steps).step_by(4) {
+            eprintln!("DIAG_BATCH_START {start}");
             let ids = transfers::to_cuda_on_stream(
                 &f.ctx,
                 Tensor::from_i32(

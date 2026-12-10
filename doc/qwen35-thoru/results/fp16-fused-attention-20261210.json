@@ -1,0 +1,1266 @@
+{
+  "reference_formal_tokens_equal": true,
+  "baseline_summary": {
+    "schema": "apxinf.qwen35.context_benchmark.summary.v1",
+    "mode": "scalar",
+    "autotune": false,
+    "performance_eligible": true,
+    "profiling": false,
+    "strict_recipe_required": true,
+    "recipe_audit_required": true,
+    "allow_repeat_divergence": false,
+    "divergent_repeats": 0,
+    "divergent_warmups": 0,
+    "decode_intervals": 1023,
+    "prefix_tokens": 16384,
+    "input_tokens": 4096,
+    "total_context_tokens": 20480,
+    "output_tokens": 1024,
+    "warmups": 2,
+    "repeats": 5,
+    "prefill_ms": {
+      "median": 664.979213,
+      "p95": 666.729695
+    },
+    "prefill_tokens_per_second": {
+      "median": 6159.591036720121,
+      "p95": 6183.4901736264555
+    },
+    "decode_ms": {
+      "median": 15462.958950999999,
+      "p95": 15473.014914
+    },
+    "decode_tokens_per_second": {
+      "median": 66.1581009974706,
+      "p95": 66.20361329595974
+    },
+    "speculation": []
+  },
+  "precision": {
+    "schema": "apxinf.qwen35.precision_compare.v1",
+    "mode": "compare",
+    "performance_result": false,
+    "initial_kv": 16384,
+    "new_input": 4096,
+    "output_tokens": 1024,
+    "teacher_forcing": "identical current-path greedy tokens",
+    "reference": "current BF16 activation + dynamic FP8 KV; not an FP32 quality oracle",
+    "prefill": {
+      "rows": 1,
+      "vocabulary_elements": 248320,
+      "relative_l2": 0.09483251108690093,
+      "cosine": 0.9957105092780031,
+      "mean_abs": 0.13818651928167944,
+      "max_abs": 0.8125,
+      "mean_kl_reference_to_candidate": 0.01444916722614163,
+      "mean_delta_nll_reference_tokens": 0.031128953316313712,
+      "top1_agreement": 0.0
+    },
+    "decode": {
+      "rows": 1023,
+      "vocabulary_elements": 254031360,
+      "relative_l2": 0.24956185601698866,
+      "cosine": 0.9686926107827852,
+      "mean_abs": 0.33618137950343946,
+      "max_abs": 10.9453125,
+      "mean_kl_reference_to_candidate": 0.0027870546488640087,
+      "mean_delta_nll_reference_tokens": 0.002274223487807833,
+      "top1_agreement": 0.9970674486803519
+    },
+    "all": {
+      "rows": 1024,
+      "vocabulary_elements": 254279680,
+      "relative_l2": 0.2494639970609585,
+      "cosine": 0.9687177027334923,
+      "mean_abs": 0.3359880251477541,
+      "max_abs": 10.9453125,
+      "mean_kl_reference_to_candidate": 0.00279844343067756,
+      "mean_delta_nll_reference_tokens": 0.0023024019349059833,
+      "top1_agreement": 0.99609375
+    }
+  },
+  "final_summaries": {
+    "scalar": {
+      "schema": "apxinf.qwen35.context_benchmark.summary.v1",
+      "mode": "scalar",
+      "autotune": false,
+      "performance_eligible": true,
+      "profiling": false,
+      "strict_recipe_required": true,
+      "recipe_audit_required": true,
+      "allow_repeat_divergence": false,
+      "divergent_repeats": 0,
+      "divergent_warmups": 0,
+      "decode_intervals": 1023,
+      "prefix_tokens": 16384,
+      "input_tokens": 4096,
+      "total_context_tokens": 20480,
+      "output_tokens": 1024,
+      "warmups": 2,
+      "repeats": 5,
+      "prefill_ms": {
+        "median": 669.557361,
+        "p95": 671.802981
+      },
+      "prefill_tokens_per_second": {
+        "median": 6117.474377225165,
+        "p95": 6131.216337296532
+      },
+      "decode_ms": {
+        "median": 15997.471997,
+        "p95": 16011.457145000002
+      },
+      "decode_tokens_per_second": {
+        "median": 63.94760373338005,
+        "p95": 63.98707596270308
+      },
+      "speculation": []
+    },
+    "mtp": {
+      "schema": "apxinf.qwen35.context_benchmark.summary.v1",
+      "mode": "mtp",
+      "autotune": false,
+      "performance_eligible": true,
+      "profiling": false,
+      "strict_recipe_required": true,
+      "recipe_audit_required": true,
+      "allow_repeat_divergence": false,
+      "divergent_repeats": 0,
+      "divergent_warmups": 0,
+      "decode_intervals": 1023,
+      "prefix_tokens": 16384,
+      "input_tokens": 4096,
+      "total_context_tokens": 20480,
+      "output_tokens": 1024,
+      "warmups": 2,
+      "repeats": 5,
+      "prefill_ms": {
+        "median": 677.366435,
+        "p95": 679.321333
+      },
+      "prefill_tokens_per_second": {
+        "median": 6046.948576659249,
+        "p95": 6058.755918578776
+      },
+      "decode_ms": {
+        "median": 11431.064767,
+        "p95": 11433.246636
+      },
+      "decode_tokens_per_second": {
+        "median": 89.49297557592956,
+        "p95": 89.5328068049697
+      },
+      "speculation": [
+        {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        },
+        {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        },
+        {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        },
+        {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        },
+        {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        }
+      ]
+    }
+  },
+  "final_tokens_equal_previous": true,
+  "schema": "apxinf.qwen35.fp16_fused_attention.acceptance.v1",
+  "date": "2026-12-10",
+  "hardware": {
+    "host": "thor-u",
+    "sm": 101,
+    "sm_count": 14,
+    "cuda": "12.8",
+    "cublaslt": 120804,
+    "gpu_hz": 1530000000
+  },
+  "scope": {
+    "initial_kv_tokens": 16384,
+    "append_tokens": 4096,
+    "output_tokens": 1024,
+    "decode_intervals": 1023,
+    "warmups": 2,
+    "measurements": 5,
+    "fp16_mtp_depth": 3,
+    "reference": "BF16 + dynamic-FP8 KV scalar; not an FP32/task-quality oracle",
+    "weight_path": "/opt/data/models/Qwen3.6-35B-A3B-NVFP4",
+    "weights_unchanged": true,
+    "fp16_storage": [
+      "activations",
+      "target_kv",
+      "draft_kv",
+      "convolution_state"
+    ],
+    "recurrent_state": "FP32"
+  },
+  "source": {
+    "base": "8872da74d2bac0429d16951bf167896ff01dba3b",
+    "tested_tree": "a8cf5530ffe6e02acc3a3b0ff02a131a5d5bbf62",
+    "patch_sha256": "aa6e8fde289a5b47f4af8944f50a82b400e2d6d7e02ad604a0754e2e0b0a27d7",
+    "files": {
+      "crates/apxinf-cuda-new/native/adapters/elementwise/fp16.cpp": "ef3248a3913d0c332cfd8e874906d83db1752197e8e895ba77cf7cc0f2aefb9a",
+      "crates/apxinf-cuda-new/native/adapters/qwen35_attention.cu": "357fe5f1d2c20795098ff1015067e5a31c96d279bcbdbafbb8168458789ca7e3",
+      "crates/apxinf-cuda-new/native/adapters/qwen35_suffix_fmha.cu": "ceaa1b4a2e448770be0194b96b3a70c972db7bd139744f4d54d01b9ff850e88e",
+      "crates/apxinf-cuda-new/native/include/apxinf_cuda/mlp.h": "6b504804b51beabff4bffe8b478be7481618aa2bb584d7b8c36639aee8b52c71",
+      "crates/apxinf-cuda-new/native/include/apxinf_cuda/qwen35_attention.h": "5b30fa609d40f92579ff42887c03d5a7fe7aef3630369eb0312d5304c00bb1c7",
+      "crates/apxinf-cuda-new/native/kernels/custom/mlp_ops_f16_rows.h": "d394c296e008b7f3e3868436e5a2bded4e999567848d944cf8552c1a68985294",
+      "crates/apxinf-cuda-new/native/kernels/custom/mlp_ops_storage.cuh": "0b64c6a8f848bef5640ae4dc4788436b40466ec79af2d475867239335475e731",
+      "crates/apxinf-cuda-new/native/kernels/qwen35/qwen35_attention.cu": "320eedea5c2171d372b73d04292c8780e52924b846954d692178c241820486fb",
+      "crates/apxinf-cuda-new/native/kernels/qwen35/qwen35_attention.h": "e1dcd9ece43070c3d3c7640066bb3145ac1081029f71234396ca7f72274768f2",
+      "crates/apxinf-cuda-new/native/kernels/qwen35/qwen35_mr_attention.cuh": "2e0d923f9afb5afc86c513fe098fdf353421eb25de9cd5c7af52f6988de267df",
+      "crates/apxinf-cuda-new/src/ffi/abi/mlp.rs": "f7ce4814c4225a10d9c604fc0725544821eeaff5dc0957bc819ed39305ccf7f1",
+      "crates/apxinf-cuda-new/src/ffi/abi/qwen35_attention.rs": "905efb9fa89c7cc2e16efd5eaeea5b3f7b1fca4e6bb85cc59efd4ce8c3a669cb",
+      "crates/apxinf-cuda-new/src/ops/attention/kv_cache_attention.rs": "449659f03a3e2e02d25aacb4ec3192e3dbecd5b77813f3dbbd6e6ca111192c89",
+      "crates/apxinf-cuda-new/src/ops/mlp.rs": "76dda3258ba6b96022d8c31cfab2af2d0002e12ce50e52114abcc0e0741cdaa2",
+      "crates/apxinf-cuda-new/src/ops/mod.rs": "71cc9b9b5ac8fa2611ba565f8c5a6bb156c803c3498b8aedc052da4f82ba20c7",
+      "crates/apxinf-cuda-new/src/ops/qwen35_attention.rs": "6fbcc2c8b624c076805fa745e3b90afed53158beb7ca15c15c96e2437b6bbd2e",
+      "crates/apxinf-cuda-new/tests/fp16_fused_attention.rs": "312b52c30697d48cc29ce856cc30df1ab03aaff015495c7efa8c6852398c55fb",
+      "crates/apxinf-cuda-new/tests/qwen35_dynamic_attention.rs": "1761693a385c3ca9ad405bacce4be4e9c9899b40e0f6b4f1177a9025939507d8",
+      "crates/apxinf-model/src/qwen35moe/attention_backend.rs": "d7425ba6ce83ffd73b7e56800eb559435932a08aab2fa671641b5869832b462b",
+      "crates/apxinf-model/src/qwen35moe/decoder.rs": "103ba03be47d2df0d69fcb1152311ad4d53c4d83c8deeaffbc4eae1a7650cfd1",
+      "crates/apxinf-model/src/qwen35moe/forward.rs": "e8a785f5017a1013b222b1afb2a0d84085f5a37f297aa3a3f7157b28f7ac0d18",
+      "crates/apxinf-model/src/qwen35moe/mtp_runtime.rs": "f03f5a4e33e930496deceb43c5b0e524841eb5bcd2698c98f988bfd49fe4bce4",
+      "crates/apxinf-model/src/qwen35moe/session.rs": "f1705ac1d474a6797ec38e8736c95bc2e0b49a30dd0fdebef50f0190488bbdb2"
+    },
+    "api_only_rename": "qwen35_f16_decode_attention -> qwen35_decode_attention; same private native ABI and archive; avoids new public dtype-specific function names",
+    "final_build": "build-api-1795928123"
+  },
+  "binaries": {
+    "qwen35_precision_compare": {
+      "path": "/opt/data/users/ChenxiHe231/work/qwen36-fp16-fused-attention/run-20261210/bin/qwen35_precision_compare",
+      "sha256": "cc345f127cd0dd5d80311950dcdd302ba60cf9ffc18d819fec737c0443b66316",
+      "bytes": 52099872
+    },
+    "qwen35_context_bench": {
+      "path": "/opt/data/users/ChenxiHe231/work/qwen36-fp16-fused-attention/run-20261210/bin/qwen35_context_bench",
+      "sha256": "9ce6e05eaea1ec7f14d59a78b67661e983db6bc89fd127bc9a58a8d12df5a801",
+      "bytes": 52477808
+    },
+    "fp16_fused_attention": {
+      "path": "/opt/data/users/ChenxiHe231/work/qwen36-fp16-fused-attention/run-20261210/bin/fp16_fused_attention",
+      "sha256": "7fa396555bad639c7855e7601ae80e949a0e7f1f98e3393bb985ccc2763dffb3",
+      "bytes": 51054592
+    },
+    "qwen35_dynamic_attention": {
+      "path": "/opt/data/users/ChenxiHe231/work/qwen36-fp16-fused-attention/run-20261210/bin/qwen35_dynamic_attention",
+      "sha256": "ddc7125e41f084d58b5062063da84004d280d7f71146599f3783dab15f1bb3bd",
+      "bytes": 51045336
+    },
+    "apxinf_model": {
+      "path": "/opt/data/users/ChenxiHe231/work/qwen36-fp16-fused-attention/run-20261210/bin/apxinf_model",
+      "sha256": "b660f86e939678e937e1264405a393ec9bfd9204ef275fb6ed5f66f399e97e13",
+      "bytes": 56356352
+    }
+  },
+  "native_archive_identity": {
+    "before": {
+      "release/build/apxinf-cuda-new-d51da36b6e4a5a35/out/libapxinf_gemm_native.a": "b0b54010c9f9e7dbd58c5341453ea37913fdd68de25824d8eca8284275381f2e"
+    },
+    "after": {
+      "release/build/apxinf-cuda-new-d51da36b6e4a5a35/out/libapxinf_gemm_native.a": "b0b54010c9f9e7dbd58c5341453ea37913fdd68de25824d8eca8284275381f2e"
+    },
+    "unchanged": true
+  },
+  "run_ids": {
+    "formal": "formal-1795928334",
+    "baseline": "baseline-1795927590",
+    "quality": "quality-1795928025",
+    "state_protocol": "protocol-strict-1795927351",
+    "attention_operators": "operators-1795924228",
+    "projection": "projection-check-1795927049"
+  },
+  "strict_recipe_hashes_unchanged": {
+    "formal": true,
+    "baseline": true,
+    "quality": true,
+    "state_protocol": true,
+    "attention_operators": true
+  },
+  "measurements": {
+    "fp16": [
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "scalar",
+        "iteration": 2,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 671.802981,
+        "prefill_tokens_per_second": 6097.025639723977,
+        "decode_ms": 15987.603506,
+        "decode_tokens_per_second": 63.98707596270308,
+        "speculation": null
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "scalar",
+        "iteration": 3,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 669.557361,
+        "prefill_tokens_per_second": 6117.474377225165,
+        "decode_ms": 15997.471997,
+        "decode_tokens_per_second": 63.94760373338005,
+        "speculation": null
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "scalar",
+        "iteration": 4,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 669.077491,
+        "prefill_tokens_per_second": 6121.861899550884,
+        "decode_ms": 16011.457145000002,
+        "decode_tokens_per_second": 63.891748935508886,
+        "speculation": null
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "scalar",
+        "iteration": 5,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 668.056675,
+        "prefill_tokens_per_second": 6131.216337296532,
+        "decode_ms": 15987.886265000001,
+        "decode_tokens_per_second": 63.985944298309654,
+        "speculation": null
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "scalar",
+        "iteration": 6,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 670.356408,
+        "prefill_tokens_per_second": 6110.182510554893,
+        "decode_ms": 15997.796765000001,
+        "decode_tokens_per_second": 63.946305546156246,
+        "speculation": null
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "mtp",
+        "iteration": 2,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 677.366435,
+        "prefill_tokens_per_second": 6046.948576659249,
+        "decode_ms": 11432.427497,
+        "decode_tokens_per_second": 89.48230813346045,
+        "speculation": {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        }
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "mtp",
+        "iteration": 3,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 679.321333,
+        "prefill_tokens_per_second": 6029.547139218135,
+        "decode_ms": 11429.261831,
+        "decode_tokens_per_second": 89.50709285750023,
+        "speculation": {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        }
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "mtp",
+        "iteration": 4,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 677.5747690000001,
+        "prefill_tokens_per_second": 6045.0893206148885,
+        "decode_ms": 11425.979331,
+        "decode_tokens_per_second": 89.5328068049697,
+        "speculation": {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        }
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "mtp",
+        "iteration": 5,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 676.046379,
+        "prefill_tokens_per_second": 6058.755918578776,
+        "decode_ms": 11431.064767,
+        "decode_tokens_per_second": 89.49297557592956,
+        "speculation": {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        }
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "mtp",
+        "iteration": 6,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 676.046916,
+        "prefill_tokens_per_second": 6058.751105966143,
+        "decode_ms": 11433.246636,
+        "decode_tokens_per_second": 89.47589714183789,
+        "speculation": {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        }
+      }
+    ],
+    "baseline": [
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "scalar",
+        "iteration": 2,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "21f5d08cac498515",
+        "prefill_ms": 666.729695,
+        "prefill_tokens_per_second": 6143.419185791628,
+        "decode_ms": 15462.958950999999,
+        "decode_tokens_per_second": 66.1581009974706,
+        "speculation": null
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "scalar",
+        "iteration": 3,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "21f5d08cac498515",
+        "prefill_ms": 663.2688890000001,
+        "prefill_tokens_per_second": 6175.474333155403,
+        "decode_ms": 15468.503034,
+        "decode_tokens_per_second": 66.13438920052127,
+        "speculation": null
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "scalar",
+        "iteration": 4,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "21f5d08cac498515",
+        "prefill_ms": 664.979213,
+        "prefill_tokens_per_second": 6159.591036720121,
+        "decode_ms": 15452.328794,
+        "decode_tokens_per_second": 66.20361329595974,
+        "speculation": null
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "scalar",
+        "iteration": 5,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "21f5d08cac498515",
+        "prefill_ms": 666.649426,
+        "prefill_tokens_per_second": 6144.158894093161,
+        "decode_ms": 15456.467338999999,
+        "decode_tokens_per_second": 66.18588695353112,
+        "speculation": null
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "scalar",
+        "iteration": 6,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "21f5d08cac498515",
+        "prefill_ms": 662.409074,
+        "prefill_tokens_per_second": 6183.4901736264555,
+        "decode_ms": 15473.014914,
+        "decode_tokens_per_second": 66.11510463124989,
+        "speculation": null
+      }
+    ]
+  },
+  "known_limits": [
+    "one requested model case; no 48K whole-model tests",
+    "image verifier remains rowwise",
+    "optional VERIFY_GRAPHS bring-up diagnostic hardcodes BF16 upload and is excluded",
+    "pre-existing CUDA architecture violation in preprocess/planning_bf16.cu:93"
+  ],
+  "profiling": {
+    "nsys_run": "paired-profile-1795928344",
+    "nsys_scope": "one full 4096-token append after 16384-token KV plus 31 decode intervals; one warmup excluded; cudaProfilerApi capture; old and new free-running trajectories differ",
+    "nsys": {
+      "old": {
+        "total_kernel_time_ms": 2494.528175,
+        "selected_kernels": [
+          {
+            "name": "void apxinf_cuda_new_fa2::flash_fwd_kernel<Flash_fwd_kernel_traits<(int)256, (int)64, (int)64, (int)4, (bool)0, (bool)0, cutlass::half_t, Flash_kernel_traits<(int)256, (int)64, (int)64, (int)4, cutlass::half_t>>, (bool)0, (bool)1, (bool)0, (bool)0, (bool)0, (bool)1, (bool)0, (bool)0>(apxinf_cuda_new_fa2::Flash_fwd_params)",
+            "instances": 450,
+            "total_ms": 901.948704,
+            "percent_of_kernel_sum": 36.15708625940856
+          },
+          {
+            "name": "void apxinf::attention::kernels::attention_values<__half>(const float *, const T1 *, T1 *, int, int, int, int, int, int, int, bool, int, const unsigned int *)",
+            "instances": 38,
+            "total_ms": 205.43024,
+            "percent_of_kernel_sum": 8.235234304379023
+          },
+          {
+            "name": "apxinf::attention::kernels::attention_softmax_serial(float *, int, int)",
+            "instances": 38,
+            "total_ms": 204.729856,
+            "percent_of_kernel_sum": 8.207157491817064
+          },
+          {
+            "name": "apxinf::attention::kernels::attention_scores_dynamic_f16_256(const __half *, const __half *, float *, int, int, int, bool, int, const unsigned int *, float)",
+            "instances": 38,
+            "total_ms": 38.050496,
+            "percent_of_kernel_sum": 1.525358437773508
+          }
+        ]
+      },
+      "new": {
+        "total_kernel_time_ms": 1061.77409,
+        "selected_kernels": [
+          {
+            "name": "void apxinf::cuda_new::mlp_ops_f16::<unnamed>::fp8_gemv_rows_kernel<(int)4>(const uint4 *, const uint4 *, __half *, int, int, float)",
+            "instances": 1820,
+            "total_ms": 150.669828,
+            "percent_of_kernel_sum": 14.190384698500225
+          },
+          {
+            "name": "void cutlass::device_kernel<cutlass::fmha::kernel::Sm100FmhaFwdKernelTmaWarpspecialized<cute::tuple<int, int, int, cute::tuple<cute::tuple<int, int>, int>>, cutlass::fmha::collective::Sm100FmhaFwdMainloopTmaWarpspecialized<cutlass::half_t, float, float, cute::tuple<cute::C<(int)256>, cute::C<(int)64>, cute::C<(int)256>>, cute::tuple<int, cute::C<(int)1>, cute::tuple<cute::tuple<int, int>, int>>, cute::tuple<int, cute::C<(int)1>, cute::tuple<cute::tuple<cute::C<(int)0>, int>, int>>, cute::tuple<int, cute::C<(int)1>, cute::tuple<cute::tuple<cute::C<(int)0>, int>, int>>, apxinf_qwen_suffix_fmha::<unnamed>::SuffixMask, cute::tuple<cute::C<(int)1>, cute::C<(int)1>, cute::C<(int)1>>, cute::tuple<cute::C<(int)2>, cute::C<(int)1>, cute::C<(int)1>>, cute::C<(bool)0>>, cutlass::fmha::collective::Sm100FmhaFwdEpilogueTmaWarpspecialized<cutlass::half_t, float, cute::tuple<cute::C<(int)128>, cute::C<(int)256>, cute::C<(int)64>>, cute::tuple<int, cute::C<(int)1>, cute::tuple<cute::tuple<int, int>, int>>, cute::tuple<cute::C<(int)1>, cute::tuple<cute::tuple<int, int>, int>>, cute::C<(bool)0>, (int)1, cute::tuple<cute::C<(int)128>, cute::C<(int)256>, cute::C<(int)64>>>, apxinf_qwen_suffix_fmha::ReverseCluster2TileScheduler, cutlass::fmha::kernel::Sm100FmhaCtxKernelWarpspecialized1QSchedule>>(T1::Params)",
+            "instances": 10,
+            "total_ms": 126.517408,
+            "percent_of_kernel_sum": 11.91566164512453
+          },
+          {
+            "name": "void apxinf::cuda_new::qwen35_mr::dynamic_mr_kernel<(int)256, (int)4, (bool)1, apxinf::cuda_new::qwen35_mr::F16IO>(const T4::Scalar *, const T4::Cache *, const T4::Cache *, const float *, const float *, float *, float *, float *, int, int, const int *)",
+            "instances": 140,
+            "total_ms": 31.28432,
+            "percent_of_kernel_sum": 2.9464196098437476
+          },
+          {
+            "name": "void apxinf::cuda_new::qwen35_mr::dynamic_mr_kernel<(int)256, (int)1, (bool)1, apxinf::cuda_new::qwen35_mr::F16IO>(const T4::Scalar *, const T4::Cache *, const T4::Cache *, const float *, const float *, float *, float *, float *, int, int, const int *)",
+            "instances": 46,
+            "total_ms": 7.627584,
+            "percent_of_kernel_sum": 0.7183810635273649
+          },
+          {
+            "name": "void apxinf::cuda_new::qwen35_mr::dynamic_decode_reduce_kernel<(bool)0, __half>(const float *, const float *, const float *, const T2 *, T2 *, int, int, const int *, int, int)",
+            "instances": 186,
+            "total_ms": 2.124576,
+            "percent_of_kernel_sum": 0.20009680213613049
+          }
+        ]
+      }
+    },
+    "ncu_run": "ncu-root-1795929293",
+    "ncu_scope": "read-only independent fixtures, same representative shapes; cache-control all, clock-control none with external1530MHz guard; ten replay passes per profiled launch; profiling timings are not formal latency",
+    "ncu_metrics": [
+      "gpu__time_duration.sum",
+      "sm__throughput.avg.pct_of_peak_sustained_elapsed",
+      "dram__throughput.avg.pct_of_peak_sustained_elapsed",
+      "lts__throughput.avg.pct_of_peak_sustained_elapsed",
+      "sm__warps_active.avg.pct_of_peak_sustained_active",
+      "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed"
+    ],
+    "ncu": {
+      "suffix": [
+        {
+          "gpu__time_duration.sum": "12593888",
+          "sm__throughput.avg.pct_of_peak_sustained_elapsed": "72.23",
+          "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": "56.53",
+          "dram__throughput.avg.pct_of_peak_sustained_elapsed": "UNAVAILABLE",
+          "lts__throughput.avg.pct_of_peak_sustained_elapsed": "31.71",
+          "sm__warps_active.avg.pct_of_peak_sustained_active": "24.99",
+          "id": "0",
+          "grid": "(32, 16, 1)",
+          "block": "(384, 1, 1)",
+          "kernel": "void device_kernel<Sm100FmhaFwdKernelTmaWarpspecialized<tuple<int, int, int, tuple<tuple<int, int>, int>>, Sm100FmhaFwdMainloopTmaWarpspecialized<half_t, float, float, tuple<C<256>, C<64>, C<256>>, tuple<int, C<1>, tuple<tuple<int, int>, int>>, tuple<int, C<1>, tuple<tuple<C<0>, int>, int>>, tuple<int, C<1>, tuple<tuple<C<0>, int>, int>>, unnamed>::SuffixMask, tuple<C<1>, C<1>, C<1>>, tuple<C<2>, C<1>, C<1>>, C<0>>, Sm100FmhaFwdEpilogueTmaWarpspecialized<half_t, float, tuple<C<128>, C<256>, C<64>>, tuple<int, C<1>, tuple<tuple<int, int>, int>>, tuple<C<1>, tuple<tuple<int, int>, int>>, C<0>, 1, tuple<C<128>, C<256>, C<64>>>, ReverseCluster2TileScheduler, Sm100FmhaCtxKernelWarpspecialized1QSchedule>>(Params)"
+        }
+      ],
+      "q1": [
+        {
+          "gpu__time_duration.sum": "174880",
+          "sm__throughput.avg.pct_of_peak_sustained_elapsed": "28.12",
+          "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": "13.14",
+          "dram__throughput.avg.pct_of_peak_sustained_elapsed": "UNAVAILABLE",
+          "lts__throughput.avg.pct_of_peak_sustained_elapsed": "40.87",
+          "sm__warps_active.avg.pct_of_peak_sustained_active": "48.51",
+          "id": "0",
+          "grid": "(85, 2, 1)",
+          "block": "(256, 1, 1)",
+          "kernel": "void dynamic_mr_kernel<256, 1, 1, F16IO>(const Scalar *, const Cache *, const Cache *, const float *, const float *, float *, float *, float *, int, int, const int *)"
+        }
+      ],
+      "reduce": [
+        {
+          "gpu__time_duration.sum": "27872",
+          "sm__throughput.avg.pct_of_peak_sustained_elapsed": "2.83",
+          "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": "0",
+          "dram__throughput.avg.pct_of_peak_sustained_elapsed": "UNAVAILABLE",
+          "lts__throughput.avg.pct_of_peak_sustained_elapsed": "8.34",
+          "sm__warps_active.avg.pct_of_peak_sustained_active": "19.01",
+          "id": "0",
+          "grid": "(16, 1, 1)",
+          "block": "(256, 1, 1)",
+          "kernel": "void dynamic_decode_reduce_kernel<0, __half>(const float *, const float *, const float *, const T2 *, T2 *, int, int, const int *, int, int)"
+        }
+      ],
+      "q4": [
+        {
+          "gpu__time_duration.sum": "24768",
+          "sm__throughput.avg.pct_of_peak_sustained_elapsed": "3.02",
+          "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": "1.16",
+          "dram__throughput.avg.pct_of_peak_sustained_elapsed": "UNAVAILABLE",
+          "lts__throughput.avg.pct_of_peak_sustained_elapsed": "2.21",
+          "sm__warps_active.avg.pct_of_peak_sustained_active": "16.65",
+          "id": "0",
+          "grid": "(1, 2, 1)",
+          "block": "(256, 1, 1)",
+          "kernel": "void dynamic_mr_kernel<256, 4, 1, F16IO>(const Scalar *, const Cache *, const Cache *, const float *, const float *, float *, float *, float *, int, int, const int *)"
+        },
+        {
+          "gpu__time_duration.sum": "32352",
+          "sm__throughput.avg.pct_of_peak_sustained_elapsed": "4.93",
+          "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": "2.00",
+          "dram__throughput.avg.pct_of_peak_sustained_elapsed": "UNAVAILABLE",
+          "lts__throughput.avg.pct_of_peak_sustained_elapsed": "3.10",
+          "sm__warps_active.avg.pct_of_peak_sustained_active": "16.65",
+          "id": "1",
+          "grid": "(2, 2, 1)",
+          "block": "(256, 1, 1)",
+          "kernel": "void dynamic_mr_kernel<256, 4, 1, F16IO>(const Scalar *, const Cache *, const Cache *, const float *, const float *, float *, float *, float *, int, int, const int *)"
+        },
+        {
+          "gpu__time_duration.sum": "111104",
+          "sm__throughput.avg.pct_of_peak_sustained_elapsed": "33.56",
+          "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": "16.54",
+          "dram__throughput.avg.pct_of_peak_sustained_elapsed": "UNAVAILABLE",
+          "lts__throughput.avg.pct_of_peak_sustained_elapsed": "25.82",
+          "sm__warps_active.avg.pct_of_peak_sustained_active": "30.81",
+          "id": "2",
+          "grid": "(32, 2, 1)",
+          "block": "(256, 1, 1)",
+          "kernel": "void dynamic_mr_kernel<256, 4, 1, F16IO>(const Scalar *, const Cache *, const Cache *, const float *, const float *, float *, float *, float *, int, int, const int *)"
+        },
+        {
+          "gpu__time_duration.sum": "111104",
+          "sm__throughput.avg.pct_of_peak_sustained_elapsed": "33.94",
+          "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": "16.60",
+          "dram__throughput.avg.pct_of_peak_sustained_elapsed": "UNAVAILABLE",
+          "lts__throughput.avg.pct_of_peak_sustained_elapsed": "25.82",
+          "sm__warps_active.avg.pct_of_peak_sustained_active": "30.83",
+          "id": "3",
+          "grid": "(33, 2, 1)",
+          "block": "(256, 1, 1)",
+          "kernel": "void dynamic_mr_kernel<256, 4, 1, F16IO>(const Scalar *, const Cache *, const Cache *, const float *, const float *, float *, float *, float *, int, int, const int *)"
+        },
+        {
+          "gpu__time_duration.sum": "229024",
+          "sm__throughput.avg.pct_of_peak_sustained_elapsed": "40.69",
+          "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": "20.05",
+          "dram__throughput.avg.pct_of_peak_sustained_elapsed": "UNAVAILABLE",
+          "lts__throughput.avg.pct_of_peak_sustained_elapsed": "31.24",
+          "sm__warps_active.avg.pct_of_peak_sustained_active": "32.26",
+          "id": "4",
+          "grid": "(80, 2, 1)",
+          "block": "(256, 1, 1)",
+          "kernel": "void dynamic_mr_kernel<256, 4, 1, F16IO>(const Scalar *, const Cache *, const Cache *, const float *, const float *, float *, float *, float *, int, int, const int *)"
+        },
+        {
+          "gpu__time_duration.sum": "235616",
+          "sm__throughput.avg.pct_of_peak_sustained_elapsed": "41.70",
+          "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": "20.49",
+          "dram__throughput.avg.pct_of_peak_sustained_elapsed": "UNAVAILABLE",
+          "lts__throughput.avg.pct_of_peak_sustained_elapsed": "31.87",
+          "sm__warps_active.avg.pct_of_peak_sustained_active": "32.63",
+          "id": "5",
+          "grid": "(85, 2, 1)",
+          "block": "(256, 1, 1)",
+          "kernel": "void dynamic_mr_kernel<256, 4, 1, F16IO>(const Scalar *, const Cache *, const Cache *, const float *, const float *, float *, float *, float *, int, int, const int *)"
+        }
+      ],
+      "projection": [
+        {
+          "gpu__time_duration.sum": "7072",
+          "sm__throughput.avg.pct_of_peak_sustained_elapsed": "0.53",
+          "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": "0",
+          "dram__throughput.avg.pct_of_peak_sustained_elapsed": "UNAVAILABLE",
+          "lts__throughput.avg.pct_of_peak_sustained_elapsed": "0.42",
+          "sm__warps_active.avg.pct_of_peak_sustained_active": "14.90",
+          "id": "0",
+          "grid": "(1, 1, 1)",
+          "block": "(256, 1, 1)",
+          "kernel": "void unnamed>::fp8_gemv_rows_kernel<4>(const uint4 *, const uint4 *, __half *, int, int, float)"
+        },
+        {
+          "gpu__time_duration.sum": "17440",
+          "sm__throughput.avg.pct_of_peak_sustained_elapsed": "42.42",
+          "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": "0",
+          "dram__throughput.avg.pct_of_peak_sustained_elapsed": "UNAVAILABLE",
+          "lts__throughput.avg.pct_of_peak_sustained_elapsed": "10.47",
+          "sm__warps_active.avg.pct_of_peak_sustained_active": "57.34",
+          "id": "1",
+          "grid": "(64, 1, 1)",
+          "block": "(256, 1, 1)",
+          "kernel": "void unnamed>::fp8_gemv_rows_kernel<4>(const uint4 *, const uint4 *, __half *, int, int, float)"
+        },
+        {
+          "gpu__time_duration.sum": "143072",
+          "sm__throughput.avg.pct_of_peak_sustained_elapsed": "82.43",
+          "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": "0",
+          "dram__throughput.avg.pct_of_peak_sustained_elapsed": "UNAVAILABLE",
+          "lts__throughput.avg.pct_of_peak_sustained_elapsed": "19.99",
+          "sm__warps_active.avg.pct_of_peak_sustained_active": "91.96",
+          "id": "2",
+          "grid": "(1024, 1, 1)",
+          "block": "(256, 1, 1)",
+          "kernel": "void unnamed>::fp8_gemv_rows_kernel<4>(const uint4 *, const uint4 *, __half *, int, int, float)"
+        },
+        {
+          "gpu__time_duration.sum": "72480",
+          "sm__throughput.avg.pct_of_peak_sustained_elapsed": "75.15",
+          "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": "0",
+          "dram__throughput.avg.pct_of_peak_sustained_elapsed": "UNAVAILABLE",
+          "lts__throughput.avg.pct_of_peak_sustained_elapsed": "19.78",
+          "sm__warps_active.avg.pct_of_peak_sustained_active": "85.50",
+          "id": "3",
+          "grid": "(256, 1, 1)",
+          "block": "(256, 1, 1)",
+          "kernel": "void unnamed>::fp8_gemv_rows_kernel<4>(const uint4 *, const uint4 *, __half *, int, int, float)"
+        }
+      ]
+    },
+    "dram_utilization": "unavailable in this installation/export; not zero and not substituted by L2 throughput",
+    "excluded_attempts": "unprivileged NCU printed insufficient privileges without launching app; no counters accepted. Initial profiler controller falsely classified its hidden/root collector before ancestry tracking used privileged process inventory; those attempts excluded."
+  },
+  "closeout": {
+    "complete": true,
+    "footprint": "304M\t/opt/data/users/ChenxiHe231/work/qwen36-fp16-fused-attention/run-20261210",
+    "data_free_bytes": 20565667840,
+    "root_free_bytes": 8828096512,
+    "pool_pages": 7380,
+    "gpu_policy": {
+      "min_freq": "54000000",
+      "max_freq": "1530000000"
+    },
+    "cpu_min": {
+      "/sys/devices/system/cpu/cpufreq/policy8/scaling_min_freq": "54000",
+      "/sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq": "54000",
+      "/sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq": "54000",
+      "/sys/devices/system/cpu/cpufreq/policy2/scaling_min_freq": "54000",
+      "/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq": "54000",
+      "/sys/devices/system/cpu/cpufreq/policy10/scaling_min_freq": "54000"
+    },
+    "boot_id": "dcc01348-a6bf-40e6-bc1a-9d197d966cff",
+    "staging": [],
+    "large_files": [],
+    "compute_owners": [],
+    "private_cache_removed": true
+  },
+  "cleanup_audit": {
+    "processes_scanned": 592,
+    "matches": [],
+    "denied": []
+  }
+}

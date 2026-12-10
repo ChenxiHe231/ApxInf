@@ -8,6 +8,7 @@
 
 #include "../../framework/runtime_internal.h"
 #include "../../kernels/custom/mlp_ops_f16.h"
+#include "../../kernels/custom/mlp_ops_f16_rows.h"
 
 #include <cmath>
 #include <cstdint>
@@ -228,5 +229,16 @@ extern "C" apxinf_status_t apxinf_nvfp4_a16_blackwell_gemv_storage_f16(
               static_cast<int>(n), static_cast<int>(k), static_cast<int>(rows),
               static_cast<cudaStream_t>(stream)),
           "NVFP4-A16 Blackwell GEMV");
+  });
+}
+
+extern "C" apxinf_status_t apxinf_fp8_gemv_rows_f16(const void* weight,
+    const void* activation,void* output,int64_t m,int64_t n,int64_t k,
+    float alpha,apxinf_cuda_stream_t stream) {
+  return abi_boundary([&] {
+    if(!weight||!activation||!output||m<2||m>4||!valid_extent(n)||!valid_extent(k)||k%16||
+       reinterpret_cast<uintptr_t>(weight)%16||reinterpret_cast<uintptr_t>(activation)%16)
+      throw Failure(APXINF_STATUS_INVALID_ARGUMENT,"invalid FP16 small-row FP8 projection");
+    check(apxinf::cuda_new::mlp_ops_f16::fp8_gemv_rows(weight,activation,output,int(m),int(n),int(k),alpha,static_cast<cudaStream_t>(stream)),"FP16 small-row FP8 projection");
   });
 }

@@ -989,6 +989,8 @@ impl Qwen35Decoder {
                     .map_err(|error| {
                         layer_error(layer.index, "GDN checkpointed verification", error)
                     })?;
+                trace_hash("gdn_norm", layer.index, &scratch.normalized);
+                trace_hash("gdn_mix", layer.index, scratch.gdn.output());
                 ops::add_into(ctx, scratch.gdn.output(), &scratch.hidden)
                     .map_err(|error| layer_error(layer.index, "GDN residual", error))?;
             }
@@ -2014,13 +2016,60 @@ pub(super) fn trace_hash(label: &str, index: usize, tensor: &Tensor) {
     if !*ENABLED.get_or_init(|| std::env::var("APXINF_QWEN35_HASH_TRACE").is_ok()) {
         return;
     }
-    let host = match apxinf_cuda_new::transfers::to_cpu(tensor) {
+    // Optional bounded per-row diagnostic: avoid copying a 16K activation
+    // merely to inspect the first verifier rows. The normal trace is unchanged.
+    let rows = std::env::var("APXINF_QWEN35_TRACE_ROWS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok());
+    let selected = if let Some(rows) = rows.filter(|n| *n > 0) {
+        let width = tensor.shape().dims().last().copied().unwrap_or(1);
+        let count = (tensor.shape().numel() / width).min(rows);
+        CudaBuffer::from_tensor(tensor)
+            .and_then(|b| b.view(0, count * width * tensor.dtype().size_in_bytes()))
+            .and_then(|b| b.as_tensor(Shape::new(vec![count, width]), tensor.dtype()))
+            .ok()
+    } else {
+        None
+    };
+    let host = match apxinf_cuda_new::transfers::to_cpu(selected.as_ref().unwrap_or(tensor)) {
         Ok(value) => value,
         Err(error) => {
             eprintln!("[qwen35-hash] {label}[{index}] to_cpu failed: {error}");
             return;
         }
     };
+    if let Some(directory) = std::env::var_os("APXINF_QWEN35_TRACE_DIR") {
+        static SEQUENCE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let filename = format!("{sequence:05}-{label}-{index}.bin");
+        let bytes: Vec<u8> = match host.dtype() {
+            DType::F16 => host
+                .as_f16()
+                .unwrap()
+                .iter()
+                .flat_map(|v| v.to_bits().to_le_bytes())
+                .collect(),
+            DType::BF16 => host
+                .as_bf16()
+                .unwrap()
+                .iter()
+                .flat_map(|v| v.to_bits().to_le_bytes())
+                .collect(),
+            DType::F32 => host
+                .as_f32()
+                .unwrap()
+                .iter()
+                .flat_map(|v| v.to_bits().to_le_bytes())
+                .collect(),
+            _ => Vec::new(),
+        };
+        std::fs::write(std::path::Path::new(&directory).join(&filename), bytes)
+            .expect("diagnostic row write");
+        eprintln!(
+            "[qwen35-row-trace] {}",
+            serde_json::json!({"file":filename,"label":label,"layer":index,"shape":host.shape().dims(),"original_shape":tensor.shape().dims(),"dtype":format!("{:?}",host.dtype())})
+        );
+    }
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |bytes: [u8; 4]| {
         for byte in bytes {

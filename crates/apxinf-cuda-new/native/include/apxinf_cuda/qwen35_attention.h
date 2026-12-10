@@ -51,6 +51,15 @@ apxinf_status_t apxinf_qwen35_dynamic_kv_prepare(
 apxinf_status_t apxinf_qwen35_dynamic_decode_attention(
     apxinf_runtime_t runtime, const apxinf_qwen35_dynamic_decode_spec_t* spec,
     const apxinf_qwen35_dynamic_decode_bindings_t* bindings);
+/* FP16 cache specialization of the same fused split-attention core. Optional
+   metadata holds [valid_tokens, query_start] for single-row Graph replay. */
+typedef struct {
+  apxinf_qwen35_dynamic_decode_bindings_t base;
+  const int32_t* decode_meta;
+} apxinf_qwen35_f16_decode_bindings_t;
+apxinf_status_t apxinf_qwen35_f16_decode_attention(
+    apxinf_runtime_t runtime, const apxinf_qwen35_dynamic_decode_spec_t* spec,
+    const apxinf_qwen35_f16_decode_bindings_t* bindings);
 
 /* Expand the valid dynamic FP8 prefix into caller-owned BF16 buffers for
    prefill attention. */
@@ -61,6 +70,9 @@ apxinf_status_t apxinf_qwen35_dynamic_kv_dequant(
 /* Exact-live BF16 suffix-causal attention for the Thor prefill path.
    The caller applies the Qwen output gate to the BF16 result separately. */
 apxinf_status_t apxinf_qwen35_suffix_fmha(
+    apxinf_runtime_t runtime, const apxinf_qwen35_suffix_fmha_spec_t* spec,
+    const apxinf_qwen35_suffix_fmha_bindings_t* bindings);
+apxinf_status_t apxinf_qwen35_suffix_fmha_f16(
     apxinf_runtime_t runtime, const apxinf_qwen35_suffix_fmha_spec_t* spec,
     const apxinf_qwen35_suffix_fmha_bindings_t* bindings);
 

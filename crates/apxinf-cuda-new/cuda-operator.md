@@ -218,6 +218,24 @@ non-default scale, nonuniform scores, uniform scores and graph capture/replay.
 | Graph/tuning identity | For dynamic decode, `key_tokens` in the Spec equals fixed `key_capacity`; exact valid length and query position live only in `decode_meta`, so one execution and graph cover all positions within capacity |
 | Reference test | `kv_cache_attention_all_candidates_match_reference` |
 
+Qwen3.5/3.6 also exposes fixed model building blocks, captured by the surrounding
+phase rather than a separate tunable attention execution. `qwen35_suffix_fmha`
+accepts homogeneous BF16 or FP16 contiguous Q `[1,Tq,16,256]` and K/V
+`[1,Tk,2,256]`, with `4<Tq<=Tk<=262144`, and returns the same dtype/shape as Q.
+The compiled Thor specialization requires device zero and 16-byte alignment.
+`qwen35_decode_attention` accepts FP16 Q/output and optional gate
+`[rows,16,256]` for rows 1–4, plus FP16 K/V `[capacity,2,256]` (or equivalent
+128-row blocked storage). Caller-owned FP32 partial max/sum/output buffers
+cover every split. Q1 may use `KvCacheDecodeMeta` to change valid length and
+causal position without recapture. Metadata and bound storage must remain live
+and unchanged until stream completion. Outputs and writable scratch must be
+disjoint from read-only inputs. The fixed split/tile order is shared by scalar
+and batched FP16 calls; raw FP8 loading/scaling remains a separate IO policy.
+See `tests/fp16_fused_attention.rs` for reference, Graph, tail, metadata and
+read-only/boundary checks. The model's FP16 2–4-row `scaled_gemv` extension
+also preserves the scalar FP8 projection's accumulation order while sharing
+weight loads; it is a fixed operator, not a replacement for large GEMM.
+
 <!-- l3-operator:segmented_attention -->
 ### `segmented_attention`
 

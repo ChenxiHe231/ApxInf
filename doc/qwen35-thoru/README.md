@@ -519,15 +519,16 @@ Consult its closed-direction registry before starting a new candidate.
 
 ## Experimental FP16 storage
 
-Validation status (2026-12-10, Thor-U SM101/CUDA 12.8): the 16K prefix +
-4K append + 1024-output case passes FP16 scalar/MTP token parity, frozen-recipe
-2-warmup/5-measurement runs, and full-vocabulary numerical comparison. The user
-selected the existing scalar path as the formal baseline after the BF16/FP8
-MTP parity check failed. FP16 scalar and MTP are slower on this case. These are
-numerical/protocol and timing results, not a task-quality qualification.
-[Measured results and preparation incidents](results/fp16-storage-20261210.md)
-record the exact scope, two initial preparation reboots, and successful later
-runs with independently qualified projection recipes. Keep this path opt-in.
+The SM101/CUDA 12.8 text path now includes FP16 suffix FMHA, fused FP16-KV
+attention for target/draft, and batched FP16 MTP verification. The requested
+16K prefix + 4K append + 1024-output scalar/MTP gate passes with identical token
+IDs. The existing BF16/dynamic-FP8 scalar path remains the selected reference;
+its MTP mode is excluded following the earlier parity failure.
+See [fused attention and batch verification](results/fp16-fused-attention-20261210.md)
+for formal timing, precision and exact validation scope. The
+[initial generic-attention prototype](results/fp16-storage-20261210.md) remains
+historical evidence. Keep this precision path opt-in; these checks do not
+qualify task quality.
 
 `--qwen35-activation-storage fp16 --qwen35-kv-cache fp16
 --qwen35-draft-kv-cache fp16 --qwen35-moe-activation nvfp4` selects the SM101
@@ -548,25 +549,24 @@ engine's exact kernels or promise bitwise parity.
 
 The GDN Cake prefill already has FP16 Q/K/V/readout. Decode/verify, gated
 normalization, convolution history, all transactional banks, MTP grouped GEMM,
-and the packed W4A16 head now have matching half storage. Target FP16 KV uses half
-FA2 attention directly, without BF16 cache dequantization or BF16 query bridges.
-The draft Graph path uses dynamic FP16 KV attention with tiled score generation
-and FP32 softmax/context accumulation.
-The existing dynamic-FP8 target uses suffix FMHA for large prefill and a fused
-FP8 tile-consuming decode kernel. This FP16 implementation does not yet reuse
-those optimized attention kernels; its timing therefore includes that dispatch
-difference as well as the larger KV payload. The performance gap is not a
-measurement of conversion removal alone.
-The SM101 half AOT producer and exact source identity are recorded beside the
-small provider archive. Other SMs reject this activation specialization.
+and the packed W4A16 head have matching half storage. Large text prefill
+reads FP16 KV directly through the half suffix-FMHA specialization. For 1–4
+query rows, target decode/verify and draft use the shared fused MR attention
+core with FP16 cache loads, GQA sharing, register prefetch, half Tensor Core
+QK/PV and FP32 split-softmax accumulation. The gate preserves an FP16 output
+rounding boundary. No FP8 KV or BF16 temporary cache is introduced into this
+FP16 configuration. FP8/NVFP4 checkpoint payloads and scales are unchanged.
 
-Full FP16 MTP retains the default depth-three proposal schedule but uses the
-existing prepared rowwise target verifier. The batched FP16 verifier did not
-satisfy scalar greedy parity on the short checkpoint gate, despite passing
-operator and state-copy checks. Rowwise verification preserves the selected
-scalar decoder's arithmetic and Graph phases; its cost must be included in
-the FP16 comparison. This is storage alignment, not a TRT execution schedule.
-
+Text MTP retains the depth-three proposal schedule and verifies four rows per
+layer together, including checkpoint/partial-accept rollback. To preserve the
+scalar target's arithmetic, the 2–4-row FP8 projections share weight loads but
+retain the scalar FP32 accumulation/reduction order. Large prefill keeps its
+Tensor Core GEMMs. Image verification remains rowwise. This aligns the storage
+contract with TRT Edge-LLM; it does not reproduce its engine/kernel schedule.
+`APXINF_QWEN35_CUDA_GRAPHS=1` enables the prepared decode, draft and verifier
+phases. The separate `APXINF_QWEN35_VERIFY_GRAPHS` flag runs a bring-up diagnostic;
+it is not the switch that enables batched verification and remains zero in the
+qualified configuration.
 
 Prepare recipes in a separate process and use explicit, independent tuning
 directories for each precision. The context benchmark accepts

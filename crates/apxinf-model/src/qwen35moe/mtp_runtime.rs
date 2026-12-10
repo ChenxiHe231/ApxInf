@@ -2396,6 +2396,9 @@ struct MtpScratch {
     attention_partial_output: Tensor,
     attention_partial_stats: Tensor,
     draft_attention_workspace: Option<Tensor>,
+    f16_partial_max: Option<Tensor>,
+    f16_partial_sum: Option<Tensor>,
+    f16_partial_output: Option<Tensor>,
     /// One fixed-address decode length per draft depth. A shared word would
     /// be overwritten while earlier attention kernels are still in flight.
     bf16_draft_decode_meta: Option<Vec<ops::KvCacheDecodeMeta>>,
@@ -2479,6 +2482,21 @@ impl MtpScratch {
         } else {
             None
         };
+        let f16_splits = ops::qwen35_dynamic_decode_max_splits(cache_capacity)?;
+        let f16_stats = if storage == DType::F16 && draft_kv_cache == Qwen35DraftKvCacheDType::Fp16
+        {
+            Some((
+                zeros(ctx, vec![16, f16_splits], DType::F32)?,
+                zeros(ctx, vec![16, f16_splits], DType::F32)?,
+                zeros(ctx, vec![16, f16_splits, 256], DType::F32)?,
+            ))
+        } else {
+            None
+        };
+        let (f16_partial_max, f16_partial_sum, f16_partial_output) = match f16_stats {
+            Some((a, b, c)) => (Some(a), Some(b), Some(c)),
+            None => (None, None, None),
+        };
         Ok(Self {
             cache_capacity,
             token: zeros(ctx, vec![1], DType::I32)?,
@@ -2556,6 +2574,9 @@ impl MtpScratch {
                 DType::F32,
             )?,
             draft_attention_workspace,
+            f16_partial_max,
+            f16_partial_sum,
+            f16_partial_output,
             bf16_draft_decode_meta,
             projected: zeros(ctx, vec![1, HIDDEN], storage)?,
             moe_out: zeros(ctx, vec![1, HIDDEN], storage)?,
@@ -2948,6 +2969,30 @@ fn bf16_draft_attention(
         .as_ref()
         .and_then(|per_step| per_step.get(draft_step))
         .ok_or_else(|| invalid("BF16 MTP draft decode metadata is missing"))?;
+    if storage == DType::F16 && state.kv_dtype == Qwen35DraftKvCacheDType::Fp16 {
+        let key = reshape(&state.key, vec![state.capacity, 2, 256], DType::F16)?;
+        let value = reshape(&state.value, vec![state.capacity, 2, 256], DType::F16)?;
+        let output = reshape(&scratch.attention_out, vec![1, 16, 256], DType::F16)?;
+        decode_meta.update(valid, cache_row)?;
+        return ops::qwen35_decode_attention(
+            ctx,
+            valid,
+            &scratch.query,
+            Some(&scratch.query_gate),
+            ops::Qwen35Fp16KvCache {
+                key: &key,
+                value: &value,
+            },
+            Some(decode_meta),
+            ops::Qwen35DynamicDecodeScratch {
+                partial_max: scratch.f16_partial_max.as_ref().unwrap(),
+                partial_sum: scratch.f16_partial_sum.as_ref().unwrap(),
+                partial_output: scratch.f16_partial_output.as_ref().unwrap(),
+            },
+            &output,
+        );
+    }
+
     let key = reshape(
         &state.key,
         vec![1, state.capacity, geometry.kv_heads, geometry.head_dim],
@@ -5546,13 +5591,17 @@ pub(super) mod gpu_raw_protocol {
     #[ignore = "diagnostic only: FP16 batch versus scalar target logits; isolated recipe preparation"]
     fn fp16_batch_scalar_target_logits_diagnostic(
     ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let strict = std::env::var("APXINF_QWEN35_DIAGNOSTIC_STRICT").as_deref() == Ok("1");
         let mut f = Fixture::load_with_storage(
-            true,
+            !strict,
             Qwen35DraftKvCacheDType::Fp16,
-            false,
+            strict,
             crate::qwen35moe::Qwen35ActivationStorage::Fp16,
         )?;
-        f.capacity = 147;
+        f.capacity = std::env::var("APXINF_QWEN35_DIAGNOSTIC_CAPACITY")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(147);
         super::super::session::gpu_raw_protocol::fp16_batch_scalar_diagnostic(&f)?;
         Ok(())
     }

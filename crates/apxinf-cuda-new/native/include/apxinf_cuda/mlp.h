@@ -110,6 +110,10 @@ apxinf_status_t apxinf_fp8_gemv_storage_f16(const void* weight, const void* acti
                                 void* output, int64_t n, int64_t k,
                                 float alpha, apxinf_cuda_stream_t stream);
 
+/* 2..4 FP16 output rows, scalar-equivalent FP8 dot order with shared W loads. */
+apxinf_status_t apxinf_fp8_gemv_rows_f16(const void*,const void*,void*,
+    int64_t m,int64_t n,int64_t k,float alpha,apxinf_cuda_stream_t stream);
+
 apxinf_status_t apxinf_nvfp4_gemv_storage_f16(const void* weight, const void* weight_scales,
                                   const void* activation,
                                   const void* activation_scales, void* output,

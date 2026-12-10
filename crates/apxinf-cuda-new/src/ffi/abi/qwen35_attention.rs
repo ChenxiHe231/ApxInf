@@ -177,6 +177,12 @@ pub(crate) struct SuffixFmhaBindings {
     pub stream: CudaStream,
 }
 
+#[repr(C)]
+pub(crate) struct F16DecodeBindings {
+    pub base: DynamicDecodeBindings,
+    pub decode_meta: *const i32,
+}
+
 unsafe extern "C" {
     pub(crate) fn apxinf_qwen35_query_prepare(
         runtime: Runtime,
@@ -221,9 +227,20 @@ unsafe extern "C" {
         spec: *const DynamicDecodeSpec,
         bindings: *const DynamicDecodeBindings,
     ) -> i32;
+    pub(crate) fn apxinf_qwen35_f16_decode_attention(
+        runtime: Runtime,
+        spec: *const DynamicDecodeSpec,
+        bindings: *const F16DecodeBindings,
+    ) -> i32;
 
     #[cfg(apxinf_qwen35_suffix_fmha)]
     pub(crate) fn apxinf_qwen35_suffix_fmha(
+        runtime: Runtime,
+        spec: *const SuffixFmhaSpec,
+        bindings: *const SuffixFmhaBindings,
+    ) -> i32;
+    #[cfg(apxinf_qwen35_suffix_fmha)]
+    pub(crate) fn apxinf_qwen35_suffix_fmha_f16(
         runtime: Runtime,
         spec: *const SuffixFmhaSpec,
         bindings: *const SuffixFmhaBindings,

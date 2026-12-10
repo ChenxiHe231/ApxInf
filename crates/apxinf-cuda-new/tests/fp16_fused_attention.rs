@@ -1,0 +1,462 @@
+//! FP16 specializations of the existing Qwen suffix/MR attention cores.
+//! These device tests require an exclusive board lease supplied by the runner.
+use apxinf_core::{DType, Result, Tensor};
+use apxinf_cuda_new::{ops, transfers, CudaBuffer, CudaContext};
+use half::f16;
+fn out(ctx: &CudaContext, shape: Vec<usize>, dtype: DType) -> Result<Tensor> {
+    let n = shape.iter().product::<usize>() * dtype.size_in_bytes();
+    CudaBuffer::alloc(n, ctx.device_id())
+        .map_err(apxinf_core::Error::Cuda)?
+        .as_tensor(apxinf_core::Shape::new(shape), dtype)
+        .map_err(apxinf_core::Error::Cuda)
+}
+fn upload(ctx: &CudaContext, shape: Vec<usize>, data: &[f16]) -> Result<Tensor> {
+    transfers::to_cuda_on_stream(ctx, Tensor::from_f16(shape, data)?)
+}
+fn vals(t: &Tensor) -> Result<Vec<f16>> {
+    Ok(transfers::to_cpu(t)?.as_f16()?.to_vec())
+}
+fn fixture(n: usize, salt: usize) -> Vec<f16> {
+    (0..n)
+        .map(|i| {
+            f16::from_f32(
+                ((i * 7 + i / 256 * salt + i / 512 * 3 + salt) % 31) as f32 / 32.0 - 0.46875,
+            )
+        })
+        .collect()
+}
+fn expected(
+    q: &[f16],
+    k: &[f16],
+    v: &[f16],
+    valid: usize,
+    heads: &[usize],
+) -> Vec<(usize, usize, f32)> {
+    let mut result = Vec::new();
+    for &h in heads {
+        let kh = h / 8;
+        let mut scores = Vec::with_capacity(valid);
+        for t in 0..valid {
+            let mut s = 0f32;
+            for d in 0..256 {
+                s += q[h * 256 + d].to_f32() * k[(t * 2 + kh) * 256 + d].to_f32();
+            }
+            scores.push(s as f64 / 16.0);
+        }
+        let max = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let p: Vec<f64> = scores.iter().map(|s| (s - max).exp()).collect();
+        let z = p.iter().sum::<f64>();
+        for d in [0, 7, 129, 255] {
+            let r = (0..valid)
+                .map(|t| p[t] * v[(t * 2 + kh) * 256 + d].to_f32() as f64)
+                .sum::<f64>()
+                / z;
+            result.push((h, d, r as f32));
+        }
+    }
+    result
+}
+fn scratch(ctx: &CudaContext, rows: usize, cap: usize) -> Result<(Tensor, Tensor, Tensor)> {
+    let s = ops::qwen35_dynamic_decode_max_splits(cap)?;
+    Ok((
+        out(ctx, vec![rows * 16, s], DType::F32)?,
+        out(ctx, vec![rows * 16, s], DType::F32)?,
+        out(ctx, vec![rows * 16, s, 256], DType::F32)?,
+    ))
+}
+fn launch(
+    ctx: &CudaContext,
+    valid: usize,
+    q: &Tensor,
+    g: Option<&Tensor>,
+    k: &Tensor,
+    v: &Tensor,
+    meta: Option<&ops::KvCacheDecodeMeta>,
+    ws: &(Tensor, Tensor, Tensor),
+    o: &Tensor,
+) -> Result<()> {
+    ops::qwen35_decode_attention(
+        ctx,
+        valid,
+        q,
+        g,
+        ops::Qwen35Fp16KvCache { key: k, value: v },
+        meta,
+        ops::Qwen35DynamicDecodeScratch {
+            partial_max: &ws.0,
+            partial_sum: &ws.1,
+            partial_output: &ws.2,
+        },
+        o,
+    )
+}
+#[test]
+#[ignore = "SM101; CPU reference, scalar/batch parity, tails, read-only, Graph; external lease"]
+fn fp16_fused_decode_reference_and_graph() -> Result<()> {
+    let ctx = CudaContext::new(0).map_err(apxinf_core::Error::Cuda)?;
+    let cap = 21507;
+    let kh = fixture(cap * 512, 11);
+    let vh = fixture(cap * 512, 17);
+    let k = upload(&ctx, vec![cap, 2, 256], &kh)?;
+    let v = upload(&ctx, vec![cap, 2, 256], &vh)?;
+    for valid in [1, 127, 128, 129, 255, 256, 257, 8192, 8193, 20480, 21507] {
+        for rows in [1, 2, 3, 4].into_iter().filter(|r| *r <= valid) {
+            let qh = fixture(rows * 4096, 5);
+            let gh = fixture(rows * 4096, 9);
+            let q = upload(&ctx, vec![rows, 16, 256], &qh)?;
+            let g = upload(&ctx, vec![rows, 16, 256], &gh)?;
+            let o = out(&ctx, vec![rows, 16, 256], DType::F16)?;
+            let ws = scratch(&ctx, rows, cap)?;
+            launch(&ctx, valid, &q, Some(&g), &k, &v, None, &ws, &o)?;
+            let eager = vals(&o)?;
+            assert!(eager.iter().all(|v| v.is_finite()));
+            for row in 0..rows {
+                for (h, d, reference) in expected(
+                    &qh[row * 4096..(row + 1) * 4096],
+                    &kh,
+                    &vh,
+                    valid - rows + row + 1,
+                    &[0, 7, 8, 15],
+                ) {
+                    let index = row * 4096 + h * 256 + d;
+                    let rounded = f16::from_f32(reference).to_f32();
+                    let expected = rounded / (1.0 + (-gh[index].to_f32()).exp());
+                    assert!(
+                        (eager[index].to_f32() - expected).abs() < 0.0005,
+                        "valid={valid} rows={rows} row={row} h={h} dim={d}"
+                    );
+                }
+                let qr = upload(&ctx, vec![1, 16, 256], &qh[row * 4096..(row + 1) * 4096])?;
+                let gr = upload(&ctx, vec![1, 16, 256], &gh[row * 4096..(row + 1) * 4096])?;
+                let one = out(&ctx, vec![1, 16, 256], DType::F16)?;
+                let w1 = scratch(&ctx, 1, cap)?;
+                launch(
+                    &ctx,
+                    valid - rows + row + 1,
+                    &qr,
+                    Some(&gr),
+                    &k,
+                    &v,
+                    None,
+                    &w1,
+                    &one,
+                )?;
+                assert_eq!(
+                    &eager[row * 4096..(row + 1) * 4096],
+                    vals(&one)?.as_slice(),
+                    "scalar/batch valid={valid} rows={rows} row={row}"
+                );
+            }
+            let graph = apxinf_cuda_new::capture(&ctx, || {
+                launch(&ctx, valid, &q, Some(&g), &k, &v, None, &ws, &o)
+            })?;
+            for _ in 0..3 {
+                graph.replay()?;
+                ctx.synchronize().map_err(apxinf_core::Error::Cuda)?;
+                assert_eq!(vals(&o)?, eager);
+            }
+            assert_eq!(vals(&q)?, qh);
+            assert_eq!(vals(&g)?, gh);
+        }
+    }
+    assert_eq!(vals(&k)?, kh);
+    assert_eq!(vals(&v)?, vh);
+    Ok(())
+}
+#[test]
+#[ignore = "SM101; fixed-address draft metadata, earlier causal query, Graph replay, reference; external lease"]
+fn fp16_fused_dynamic_metadata_graph() -> Result<()> {
+    let ctx = CudaContext::new(0).map_err(apxinf_core::Error::Cuda)?;
+    for cap in [127, 128, 129, 21507] {
+        let qh = fixture(4096, 5);
+        let kh = fixture(cap * 512, 11);
+        let vh = fixture(cap * 512, 17);
+        let q = upload(&ctx, vec![1, 16, 256], &qh)?;
+        let k = upload(&ctx, vec![cap, 2, 256], &kh)?;
+        let v = upload(&ctx, vec![cap, 2, 256], &vh)?;
+        let o = out(&ctx, vec![1, 16, 256], DType::F16)?;
+        let ws = scratch(&ctx, 1, cap)?;
+        let meta = ops::KvCacheDecodeMeta::new(ctx.device_id(), cap)?;
+        meta.update(1, 0)?;
+        let graph = apxinf_cuda_new::capture(&ctx, || {
+            launch(&ctx, cap, &q, None, &k, &v, Some(&meta), &ws, &o)
+        })?;
+        for (valid, start) in [
+            (1, 0),
+            (127, 126),
+            (8193, 8192),
+            (20481, 20480),
+            (21507, 31),
+        ] {
+            let valid = valid.min(cap);
+            let start = start.min(valid - 1);
+            meta.update(valid, start)?;
+            graph.replay()?;
+            ctx.synchronize().map_err(apxinf_core::Error::Cuda)?;
+            let actual = vals(&o)?;
+            for (h, d, r) in expected(&qh, &kh, &vh, start + 1, &[0, 7, 8, 15]) {
+                assert!(
+                    (actual[h * 256 + d].to_f32() - r).abs() < 0.0005,
+                    "cap={cap} valid={valid} start={start}"
+                );
+            }
+        }
+        assert_eq!(vals(&q)?, qh);
+        assert_eq!(vals(&k)?, kh);
+        assert_eq!(vals(&v)?, vh);
+        assert!(meta.update(cap + 1, cap).is_err());
+    }
+    Ok(())
+}
+#[test]
+#[ignore = "SM101; nonzero suffix masks and FP32 reference; external lease"]
+fn fp16_suffix_fmha_reference_and_graph() -> Result<()> {
+    let ctx = CudaContext::new(0).map_err(apxinf_core::Error::Cuda)?;
+    for (rows, keys) in [(5, 11), (127, 257), (257, 513)] {
+        let qh = fixture(rows * 4096, 5);
+        let kh = fixture(keys * 512, 11);
+        let vh = fixture(keys * 512, 17);
+        let q = upload(&ctx, vec![1, rows, 16, 256], &qh)?;
+        let k = upload(&ctx, vec![1, keys, 2, 256], &kh)?;
+        let v = upload(&ctx, vec![1, keys, 2, 256], &vh)?;
+        let mut o = out(&ctx, vec![1, rows, 16, 256], DType::F16)?;
+        ops::qwen35_suffix_fmha(&ctx, &q, &k, &v, &mut o)?;
+        let eager = vals(&o)?;
+        for row in [0, rows / 2, rows - 1] {
+            for (h, d, r) in expected(
+                &qh[row * 4096..(row + 1) * 4096],
+                &kh,
+                &vh,
+                keys - rows + row + 1,
+                &[0, 7, 8, 15],
+            ) {
+                assert!(
+                    (eager[row * 4096 + h * 256 + d].to_f32() - r).abs() < 0.0005,
+                    "rows={rows} keys={keys} row={row}"
+                );
+            }
+        }
+        let graph =
+            apxinf_cuda_new::capture(&ctx, || ops::qwen35_suffix_fmha(&ctx, &q, &k, &v, &mut o))?;
+        for _ in 0..3 {
+            graph.replay()?;
+            ctx.synchronize().map_err(apxinf_core::Error::Cuda)?;
+            assert_eq!(vals(&o)?, eager);
+        }
+        assert_eq!(vals(&q)?, qh);
+        assert_eq!(vals(&k)?, kh);
+        assert_eq!(vals(&v)?, vh);
+    }
+    Ok(())
+}
+fn view(t: &Tensor, shape: Vec<usize>) -> Result<Tensor> {
+    CudaBuffer::from_tensor(t)
+        .map_err(apxinf_core::Error::Cuda)?
+        .as_tensor(apxinf_core::Shape::new(shape), t.dtype())
+        .map_err(apxinf_core::Error::Cuda)
+}
+#[test]
+#[ignore = "SM101; rejection must not modify output, and guarded output; external lease"]
+fn fp16_fused_boundaries_and_redzones() -> Result<()> {
+    let ctx = CudaContext::new(0).map_err(apxinf_core::Error::Cuda)?;
+    let cap = 129;
+    let q = upload(&ctx, vec![1, 16, 256], &fixture(4096, 5))?;
+    let k = upload(&ctx, vec![cap, 2, 256], &fixture(cap * 512, 11))?;
+    let v = upload(&ctx, vec![cap, 2, 256], &fixture(cap * 512, 17))?;
+    let color = f16::from_bits(0x3555);
+    let backing = upload(&ctx, vec![16 + 4096 + 16], &vec![color; 16 + 4096 + 16])?;
+    let o = CudaBuffer::from_tensor(&backing)
+        .map_err(apxinf_core::Error::Cuda)?
+        .view(32, 8192)
+        .map_err(apxinf_core::Error::Cuda)?
+        .as_tensor(apxinf_core::Shape::new(vec![1, 16, 256]), DType::F16)
+        .map_err(apxinf_core::Error::Cuda)?;
+    let ws = scratch(&ctx, 1, cap)?;
+    let wrong = ops::KvCacheDecodeMeta::new(ctx.device_id(), cap + 1)?;
+    assert!(launch(&ctx, cap, &q, None, &k, &v, Some(&wrong), &ws, &o).is_err());
+    assert!(launch(&ctx, 0, &q, None, &k, &v, None, &ws, &o).is_err());
+    assert!(launch(&ctx, cap, &q, Some(&o), &k, &v, None, &ws, &o).is_err());
+    assert!(vals(&backing)?.iter().all(|v| *v == color));
+    launch(&ctx, cap, &q, None, &k, &v, None, &ws, &o)?;
+    let actual = vals(&backing)?;
+    assert!(actual[..16]
+        .iter()
+        .chain(&actual[16 + 4096..])
+        .all(|v| *v == color));
+    assert!(actual[16..16 + 4096].iter().all(|v| v.is_finite()));
+    Ok(())
+}
+fn times(ctx: &CudaContext, graph: &apxinf_cuda_new::CapturedGraph) -> Result<Vec<f64>> {
+    for _ in 0..2 {
+        graph.replay()?;
+        ctx.synchronize().map_err(apxinf_core::Error::Cuda)?;
+    }
+    let mut ms = Vec::new();
+    for _ in 0..3 {
+        let t = std::time::Instant::now();
+        graph.replay()?;
+        ctx.synchronize().map_err(apxinf_core::Error::Cuda)?;
+        ms.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    Ok(ms)
+}
+#[test]
+#[ignore = "SM101; separate untraced recipe preparation and 2warm3 Graph timing screen; external lease"]
+fn fp16_fused_attention_short_screen() -> Result<()> {
+    let bank = std::path::PathBuf::from(
+        std::env::var("APXINF_FP16_FUSED_RECIPES").expect("explicit isolated recipe bank"),
+    );
+    let prepare = std::env::var("APXINF_FP16_FUSED_PREPARE").as_deref() == Ok("1");
+    let ctx =
+        CudaContext::new_with_options(0, prepare, Some(&bank)).map_err(apxinf_core::Error::Cuda)?;
+    for (rows, keys) in [(16384, 16384), (4096, 20480)] {
+        let q = upload(&ctx, vec![1, rows, 16, 256], &fixture(rows * 4096, 5))?;
+        let k = upload(&ctx, vec![1, keys, 2, 256], &fixture(keys * 512, 11))?;
+        let v = upload(&ctx, vec![1, keys, 2, 256], &fixture(keys * 512, 17))?;
+        let mut old = out(&ctx, vec![1, rows, 16, 256], DType::F16)?;
+        let mut new = out(&ctx, vec![1, rows, 16, 256], DType::F16)?;
+        let session = ops::ExecutionSession::with_capacity(16 * 1024 * 1024, ctx.device_id())?;
+        let mut baseline =
+            || ops::kv_cache_attention(&ctx, ops::KvCacheAttentionArgs::new(&q, &k, &v, &mut old));
+        ops::prepare_with_session(&session, &mut baseline)?;
+        let g0 = apxinf_cuda_new::capture(&ctx, || ops::with_session(&session, &mut baseline))?;
+        ops::qwen35_suffix_fmha(&ctx, &q, &k, &v, &mut new)?;
+        let g1 =
+            apxinf_cuda_new::capture(&ctx, || ops::qwen35_suffix_fmha(&ctx, &q, &k, &v, &mut new))?;
+        g0.replay()?;
+        g1.replay()?;
+        ctx.synchronize().map_err(apxinf_core::Error::Cuda)?;
+        let a = vals(&old)?;
+        let b = vals(&new)?;
+        assert!(a.iter().zip(&b).all(|(a, b)| a.is_finite()
+            && b.is_finite()
+            && (a.to_f32() - b.to_f32()).abs() < 0.0005));
+        if !prepare {
+            eprintln!("FP16_FUSED_SCREEN prefill Q={rows} K={keys} old_fa2_graph_wall_ms={:?} suffix_graph_wall_ms={:?}; 2warm3; not model performance",times(&ctx,&g0)?,times(&ctx,&g1)?);
+        }
+    }
+    let cap = 21507;
+    let valid = 20481;
+    let q = upload(&ctx, vec![1, 16, 256], &fixture(4096, 5))?;
+    let gate = upload(&ctx, vec![1, 16, 256], &fixture(4096, 9))?;
+    let k = upload(&ctx, vec![cap, 2, 256], &fixture(cap * 512, 11))?;
+    let v = upload(&ctx, vec![cap, 2, 256], &fixture(cap * 512, 17))?;
+    let old = out(&ctx, vec![1, 16, 256], DType::F16)?;
+    let new = out(&ctx, vec![1, 16, 256], DType::F16)?;
+    let ws = scratch(&ctx, 1, cap)?;
+    let q4 = view(&q, vec![1, 1, 16, 256])?;
+    let k4 = view(&k, vec![1, cap, 2, 256])?;
+    let v4 = view(&v, vec![1, cap, 2, 256])?;
+    let mut o4 = view(&old, vec![1, 1, 16, 256])?;
+    let old2 = view(&old, vec![16, 256])?;
+    let g2 = view(&gate, vec![16, 256])?;
+    let meta = ops::KvCacheDecodeMeta::new(ctx.device_id(), cap)?;
+    meta.update(valid, valid - 1)?;
+    let session = ops::ExecutionSession::with_capacity(16 * 1024 * 1024, ctx.device_id())?;
+    let mut baseline = || {
+        let mut args =
+            ops::KvCacheAttentionArgs::new(&q4, &k4, &v4, &mut o4).with_decode_meta(&meta);
+        args.valid_key_tokens = valid;
+        args.query_start = valid - 1;
+        ops::kv_cache_attention(&ctx, args)?;
+        ops::apply_output_gate(&ctx, ops::OutputGateArgs::new(&old2, &g2))
+    };
+    ops::prepare_with_session(&session, &mut baseline)?;
+    let g0 = apxinf_cuda_new::capture(&ctx, || ops::with_session(&session, &mut baseline))?;
+    launch(&ctx, valid, &q, Some(&gate), &k, &v, Some(&meta), &ws, &new)?;
+    let g1 = apxinf_cuda_new::capture(&ctx, || {
+        launch(&ctx, valid, &q, Some(&gate), &k, &v, Some(&meta), &ws, &new)
+    })?;
+    g0.replay()?;
+    g1.replay()?;
+    ctx.synchronize().map_err(apxinf_core::Error::Cuda)?;
+    assert!(vals(&old)?
+        .iter()
+        .zip(vals(&new)?)
+        .all(|(a, b)| (a.to_f32() - b.to_f32()).abs() < 0.0005));
+    if !prepare {
+        eprintln!("FP16_FUSED_SCREEN draft KV={cap} valid={valid} generic_graph_wall_ms={:?} fused_graph_wall_ms={:?}; 2warm3; not model performance",times(&ctx,&g0)?,times(&ctx,&g1)?);
+    }
+    Ok(())
+}
+#[test]
+#[ignore = "SM101; scalar-order 2/3/4-row FP8 projection, CPU oracle, read-only and Graph; external lease"]
+fn fp16_small_projection_preserves_scalar_order() -> Result<()> {
+    let ctx = CudaContext::new(0).map_err(apxinf_core::Error::Cuda)?;
+    for (n, k) in [(7, 512), (512, 2048), (8192, 2048), (2048, 4096)] {
+        let table = [-0.5, -0.25, -0.125, 0.0, 0.125, 0.25, 0.5, 1.0];
+        let w: Vec<u8> = (0..n * k)
+            .map(|i| ops::encode_cache_element(table[(i * 3 + i / k * 5) % 8]))
+            .collect();
+        let weight = transfers::to_cuda_on_stream(
+            &ctx,
+            Tensor::from_raw(
+                apxinf_core::Shape::new(vec![n, k]),
+                DType::F8E4M3,
+                apxinf_core::Device::Cpu,
+                w.clone(),
+            )?,
+        )?;
+        for m in [2, 3, 4] {
+            for alpha in [1.0, 0.013875] {
+                let a: Vec<u8> = (0..m * k)
+                    .map(|i| ops::encode_cache_element(table[(i * 7 + i / k * 3 + i / 32) % 8]))
+                    .collect();
+                let input = transfers::to_cuda_on_stream(
+                    &ctx,
+                    Tensor::from_raw(
+                        apxinf_core::Shape::new(vec![m, k]),
+                        DType::F8E4M3,
+                        apxinf_core::Device::Cpu,
+                        a.clone(),
+                    )?,
+                )?;
+                let output = out(&ctx, vec![m, n], DType::F16)?;
+                ops::scaled_gemv(&ctx, &weight, &input, &output, alpha)?;
+                let batch = vals(&output)?;
+                for row in 0..m {
+                    let inrow = CudaBuffer::from_tensor(&input)
+                        .map_err(apxinf_core::Error::Cuda)?
+                        .view(row * k, k)
+                        .map_err(apxinf_core::Error::Cuda)?
+                        .as_tensor(apxinf_core::Shape::new(vec![1, k]), DType::F8E4M3)
+                        .map_err(apxinf_core::Error::Cuda)?;
+                    let single = out(&ctx, vec![1, n], DType::F16)?;
+                    ops::scaled_gemv(&ctx, &weight, &inrow, &single, alpha)?;
+                    assert_eq!(
+                        &batch[row * n..(row + 1) * n],
+                        vals(&single)?.as_slice(),
+                        "m={m} n={n} k={k} row={row}"
+                    );
+                    for col in [0, n / 2, n - 1] {
+                        let reference = (0..k)
+                            .map(|x| {
+                                ops::decode_cache_element(w[col * k + x])
+                                    * ops::decode_cache_element(a[row * k + x])
+                            })
+                            .sum::<f32>()
+                            * alpha;
+                        assert_eq!(batch[row * n + col], f16::from_f32(reference));
+                    }
+                }
+                let graph = apxinf_cuda_new::capture(&ctx, || {
+                    ops::scaled_gemv(&ctx, &weight, &input, &output, alpha)
+                })?;
+                for _ in 0..3 {
+                    graph.replay()?;
+                    ctx.synchronize().map_err(apxinf_core::Error::Cuda)?;
+                    assert_eq!(vals(&output)?, batch);
+                }
+                assert_eq!(
+                    transfers::to_cpu(&input)?.storage().as_cpu(),
+                    Some(a.as_slice())
+                );
+            }
+        }
+        assert_eq!(
+            transfers::to_cpu(&weight)?.storage().as_cpu(),
+            Some(w.as_slice())
+        );
+    }
+    Ok(())
+}

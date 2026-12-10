@@ -36,6 +36,15 @@ impl KvCacheDecodeMeta {
         })
     }
 
+    pub(crate) fn binding(&self, ctx: &CudaContext, capacity: usize) -> Result<*const i32> {
+        if self.key_capacity != capacity || self.storage.address().device() != ctx.device_id() {
+            return Err(invalid(
+                "decode metadata device/capacity differs from KV cache",
+            ));
+        }
+        Ok(self.storage.address().ptr().cast_const().cast())
+    }
+
     /// Publish the runtime length and query position for a later graph replay.
     ///
     /// The caller must ensure that all earlier CUDA work reading this metadata

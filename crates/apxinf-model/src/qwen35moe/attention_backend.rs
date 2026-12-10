@@ -287,11 +287,9 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
     }
 
     fn requires_rowwise_verification(&self) -> bool {
-        // Preserve the exact scalar target contract for image inputs and full
-        // FP16 storage. The checkpoint parity gate rejects the batched FP16
-        // verifier; use the existing prepared scalar verifier instead,
-        // retaining its native projection kernels and Graph phases.
-        self.image_positions.is_some() || self.storage == DType::F16
+        // Text FP16 verification uses the batch core; image arithmetic remains
+        // scalar-equivalent through the existing rowwise contract.
+        self.image_positions.is_some()
     }
 
     type Cache = Qwen35AttentionCache;
@@ -892,7 +890,32 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
         // AIOS context lengths). Prefix snapshots do not require that execution
         // cache: keep the stable projection sessions, but launch attention from
         // the exact live view so the optimized FA2 provider remains eligible.
-        ops::kv_cache_attention(ctx, fa2_args)?;
+        let fused_gate =
+            storage == DType::F16 && cache.dtype == Qwen35KvCacheDType::Fp16 && tokens <= 4;
+        if fused_gate {
+            ops::qwen35_decode_attention(
+                ctx,
+                valid,
+                &scratch.query,
+                Some(&scratch.gate),
+                ops::Qwen35Fp16KvCache {
+                    key: &cache.key,
+                    value: &cache.value,
+                },
+                None,
+                scratch.dynamic_decode_scratch()?,
+                &scratch.attention_output,
+            )?;
+        } else if storage == DType::F16
+            && request.phase == DecoderPhase::Prefill
+            && ops::QWEN35_SUFFIX_FMHA_AVAILABLE
+            && ctx.device_id() == 0
+            && tokens > 4
+        {
+            ops::qwen35_suffix_fmha(ctx, &query_fa2, &key_prefix, &value_prefix, &mut attn_out)?;
+        } else {
+            ops::kv_cache_attention(ctx, fa2_args)?;
+        }
         if fp16 {
             ops::cast(
                 ctx,
@@ -918,7 +941,9 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
             ],
             storage,
         )?;
-        ops::apply_output_gate(ctx, ops::OutputGateArgs::new(&output_2d, &gate_2d))?;
+        if !fused_gate {
+            ops::apply_output_gate(ctx, ops::OutputGateArgs::new(&output_2d, &gate_2d))?;
+        }
 
         // ---- o_proj GEMM ----
         let attention_output = view(
@@ -1233,8 +1258,9 @@ impl AttentionScratch {
         } else {
             (None, None)
         };
-        let (dynamic_partial_max, dynamic_partial_sum, dynamic_partial_output) = if cache_dtype
+        let (dynamic_partial_max, dynamic_partial_sum, dynamic_partial_output) = if (cache_dtype
             == Qwen35KvCacheDType::Fp8Dynamic
+            || (cache_dtype == Qwen35KvCacheDType::Fp16 && storage == DType::F16))
             && tokens <= ops::QWEN35_MTP_DRAFT_STEPS + 1
         {
             let max_splits = ops::qwen35_dynamic_decode_max_splits(physical_cache_capacity)?;

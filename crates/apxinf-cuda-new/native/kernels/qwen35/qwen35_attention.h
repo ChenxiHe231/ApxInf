@@ -23,6 +23,9 @@ apxinf_status_t qwen35_dynamic_kv_prepare(
 apxinf_status_t qwen35_dynamic_decode_attention(
     apxinf_runtime_t runtime, const apxinf_qwen35_dynamic_decode_spec_t* spec,
     const apxinf_qwen35_dynamic_decode_bindings_t* bindings);
+apxinf_status_t qwen35_f16_decode_attention(
+    apxinf_runtime_t runtime, const apxinf_qwen35_dynamic_decode_spec_t* spec,
+    const apxinf_qwen35_f16_decode_bindings_t* bindings);
 apxinf_status_t qwen35_dynamic_kv_dequant(
     apxinf_runtime_t runtime, const apxinf_qwen35_dynamic_dequant_spec_t* spec,
     const apxinf_qwen35_dynamic_dequant_bindings_t* bindings);

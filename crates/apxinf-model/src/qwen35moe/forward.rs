@@ -207,7 +207,7 @@ pub(crate) fn project_static_fp8_prequantized(
     output: &mut Tensor,
     rows: usize,
 ) -> Result<()> {
-    if rows == 1 {
+    if rows == 1 || (rows <= 4 && output.dtype() == DType::F16) {
         ops::scaled_gemv(ctx, &weight.weight, quantized, output, weight.alpha)
     } else {
         let mut args = ops::GemmArgs::new(quantized, &weight.transposed, output);
