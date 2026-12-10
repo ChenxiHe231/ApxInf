@@ -1,0 +1,1985 @@
+{
+  "calculation_source_python": "\"\"\"CPU-only conditional necessary-work roofline references, not GPU scores.\nAll bytes decimal; FMA=2operations. A100/B200/20SMadvertisedceilings notused.\n\"\"\"\nimport json,math\nfrom pathlib import Path\nH,I,E,TOP,LAYERS,VOCAB=2048,512,256,8,40,248320\nSTATE=32*128*128\nFP4_BYTES=9/16\nPEAK={'fp4':14*1.53e9*32768,'fp8':14*1.53e9*16384,'bf16':14*1.53e9*8192,'fp32_simt':14*1.53e9*256}\nBW=256/8*2*4266e6\nPROJ=30*(H*(8192+4096)+4096*H)+10*(H*(8192+512*2)+4096*H)\nEXPERT=3*H*I\nROUTER=LAYERS*H*E\nAB=30*H*64\nMTP_JOIN_KV=4096*H+H*512*2\nMTP_ATTN=H*(8192+512*2)+4096*H\nMTP_DENSE=4096*H+MTP_ATTN+TOP*EXPERT+EXPERT+H*E\n\ndef prefill(c):\n m,p=c['inputs'],c['prefix'];teacher=m if p else m-1\n pairs=m*p+m*(m+1)/2\n ops={'fp8_projection':2*m*PROJ,'fp4_routed':2*m*TOP*LAYERS*EXPERT,'fp4_shared':2*m*LAYERS*EXPERT,'bf16_attention_QK_PV':4*10*16*256*pairs,'bf16_router_and_GDN_ab':2*m*(ROUTER+AB),'bf16_MTP_KVonly_teacherforcing':2*teacher*MTP_JOIN_KV,'fp32_SIMT_single_token_head_useful_dot':2*VOCAB*H}\n times={k:flops/PEAK['fp8'if k.startswith('fp8')else'fp4'if k.startswith('fp4')else'bf16'if k.startswith('bf16')else'fp32_simt']for k,flops in ops.items()}\n # Shared CUDA-core head executes after the main decoder. Core GDN/softmax/SFU and other ops omitted.\n compute=sum(times.values())\n weights={'fp8_projection_weights':PROJ,'all_experts_NVFP4_and_blockscales':LAYERS*E*EXPERT*FP4_BYTES,'shared_experts_NVFP4_and_blockscales':LAYERS*EXPERT*FP4_BYTES,'BF16_router_and_GDN_ab':(ROUTER+AB)*2,'MTP_KVonly_weights':MTP_JOIN_KV*2,'one_NVFP4_head':VOCAB*H*FP4_BYTES,'FP8_target_KV_and_dynamic_scales_read_floor':10*(p+m)*(2*2*256+2*2*4)}\n bandwidth=sum(weights.values())/BW\n stage_pairs=[('fp8_projection','fp8_projection_weights'),('fp4_routed','all_experts_NVFP4_and_blockscales'),('fp4_shared','shared_experts_NVFP4_and_blockscales'),('bf16_attention_QK_PV','FP8_target_KV_and_dynamic_scales_read_floor'),('bf16_router_and_GDN_ab','BF16_router_and_GDN_ab'),('bf16_MTP_KVonly_teacherforcing','MTP_KVonly_weights'),('fp32_SIMT_single_token_head_useful_dot','one_NVFP4_head')]\n staged=sum(max(times[op],weights[b]/BW)for op,b in stage_pairs)\n return {'necessary_arithmetic_FLOPs':ops,'compute100_reference_ms':compute*1e3,'once_read_weight_and_KV_bytes':weights,'bandwidth100_reference_ms':bandwidth*1e3,'sequential_major_stage_reference_ms':staged*1e3,'assumptions':['all256experts visited by longprefill;actualexpertcoverage notrecorded','Only necessary dotwork; excludesGDNcore,softmax,SFU,quant/unpack/scale/index work,launches,andmostactivation/workspaceIO','Bandwidth reference excludes routed-outputmaterialization and mosttemporaryIO;notallmemorytraffic','Both figures are optimistic lower references; max(aggregatecompute,aggregatebandwidth)doesnot modelallstagedependencies; sequentialmajorstagealsoincomplete']}\n\ndef decode(c,stats):\n R=stats['rounds'];D=stats['proposed_tokens'];T=stats['target_verified_rows'];N=c['inputs'];L=N+1023/2\n # Mixed actual execution types: M4 target LMhead is BF16 WMMA; M1 draft head SIMT.\n # Draft projection upper arithmetic capability uses BF16 TensorCore peak (optimistic).\n tensor_target=(2*T*PROJ/PEAK['fp8']+2*T*LAYERS*(TOP+1)*EXPERT/PEAK['fp4']+2*T*(ROUTER+AB)/PEAK['bf16']+4*T*10*16*256*L/PEAK['bf16']+2*T*VOCAB*H/PEAK['bf16'])\n tensor_draft=(2*D*MTP_DENSE+4*D*16*256*L)/PEAK['bf16']\n simt_GDN=7*T*30*STATE/PEAK['fp32_simt']\n # Shortlist/full-head frequency is not included in the benchmark stats. Bound the choices.\n branches=[]\n for short in [True,False]:\n  headN=131712 if short else VOCAB\n  compute=tensor_target+tensor_draft+simt_GDN+2*D*headN*H/PEAK['fp32_simt']\n  for U in [8,16,24,30,32]:\n   components={\n    'target_FP8_projection_weights':R*PROJ,\n    'target_BF16_router_and_GDN_ab':R*(ROUTER+AB)*2,\n    'target_NVFP4_shared':R*LAYERS*EXPERT*FP4_BYTES,\n    'target_NVFP4_routed':R*LAYERS*U*EXPERT*FP4_BYTES,\n    'target_FP8_KV_and_dynamic_scales':R*10*L*(2*2*256+2*2*4),\n    'target_FP32_GDNstate_initial_and_checkpoints':(T+R)*30*STATE*4,\n    'target_NVFP4_fullhead':R*VOCAB*H*FP4_BYTES,\n    'draft_BF16_projection_MoE_weights':D*MTP_DENSE*2,\n    'draft_FP8_KV':D*L*2*2*256,\n    'draft_NVFP4_head':D*headN*H*FP4_BYTES}\n   phase_compute={\n    'target_FP8_projection_weights':2*T*PROJ/PEAK['fp8'],\n    'target_BF16_router_and_GDN_ab':2*T*(ROUTER+AB)/PEAK['bf16'],\n    'target_NVFP4_shared':2*T*LAYERS*EXPERT/PEAK['fp4'],\n    'target_NVFP4_routed':2*T*LAYERS*TOP*EXPERT/PEAK['fp4'],\n    'target_FP8_KV_and_dynamic_scales':4*T*10*16*256*L/PEAK['bf16'],\n    'target_FP32_GDNstate_initial_and_checkpoints':simt_GDN,\n    'target_NVFP4_fullhead':2*T*VOCAB*H/PEAK['bf16'],\n    'draft_BF16_projection_MoE_weights':2*D*MTP_DENSE/PEAK['bf16'],\n    'draft_FP8_KV':4*D*16*256*L/PEAK['bf16'],\n    'draft_NVFP4_head':2*D*headN*H/PEAK['fp32_simt']}\n   assert math.isclose(sum(phase_compute.values()),compute,rel_tol=1e-12)\n   secs=sum(components.values())/BW\n   staged=sum(max(phase_compute[k],v/BW)for k,v in components.items())\n   assert math.isclose(staged,secs,rel_tol=1e-12),'Unexpected compute-limited phase: update report roofline formula'\n   branches.append({'different_experts_U':U,'draft_head':headN,'arithmetic100_s':compute,'arithmetic100_tps':1023/compute,'bandwidth100_s':secs,'bandwidth100_tps':1023/secs,'sequential_major_stage100_tps':1023/staged,'phase_compute100_s':phase_compute,'read_once_bytes':components})\n return {'R':R,'D':D,'T':T,'average_context_assumption':L,'arithmetic100_tps_range':[min(x['arithmetic100_tps']for x in branches),max(x['arithmetic100_tps']for x in branches)],'bandwidth100_tps_range':[min(x['bandwidth100_tps']for x in branches),max(x['bandwidth100_tps']for x in branches)],'branches':branches,'assumptions':['Use actualcase MTPwork,not344roundsfor everycase','U8..32averagedistinctexpertsperlayerperverify; QKVandGQAqueriesreuseeachKVread','Draftheadrange131712..248320becausefull/shortlistcallcountsnotexported','Arithmetic necessarydotwork+7FLOPs/statecell/targetrow; ignorespadding,dequant,SFU,softmax,launch/sync andotherinstructions','Idealonce-readweight/KVmodel; no measuredphysicalDRAMbytesavailable; ignoresmostactivation/copytraffic andL2residual','Thus optimisticconditionalroofline references,not measured100pctutilization,completeexecutiontimeor anachievabletarget']}\n\ndef main():\n r=Path(__file__).parent;plan=json.loads((r/'plan.json').read_text());formal=r/'evidence/formal-receipt.json'\n actual={c['id']:c for c in json.loads(formal.read_text())['cases']}if formal.exists()else{}\n out={'calculation_source_python':Path(__file__).read_text(encoding='utf-8'),'constants':{'H':H,'I':I,'experts':E,'topK':TOP,'layers':LAYERS,'vocab':VOCAB,'GDN_state_cells_per_layer':STATE,'NVFP4_bytes_per_param_including_scales':FP4_BYTES,'major_FP8_projection_params':PROJ,'one_expert_params':EXPERT,'MTP_BF16_dense_params':MTP_DENSE},'schema':'apxinf.apx6.aios-theory.v1','hardware':'Thor-U14SM1.53GHz,256bitLPDDR5x4266MHz','dense_TFLOPs':{k:v/1e12 for k,v in PEAK.items()},'bandwidth_GBps':BW/1e9,'FMA_operations':2,'precision':'NVFP4MoE+staticFP8majorprojections+BF16attention+FP32SIMTstate/drafthead;dynamicFP8KV','not':'complete measuredhardwarelimit; cannot inferfromSM8.10pct orL2memory10.68pct','cases':[]}\n for c in plan['cases']:\n  t=prefill(c)if c['kind']!='decode'else decode(c,actual[c['id']]['speculation'])if c['id']in actual else {'pending':'actual measured MTPwork required'}\n  out['cases'].append({'case':c['id'],**t})\n (r/'theory.json').write_text(json.dumps(out,indent=2)+'\\n')\n for c in out['cases']:\n  print(c['case'],c.get('compute100_reference_ms'),c.get('bandwidth100_reference_ms'),c.get('bandwidth100_tps_range',c.get('pending')))\nif __name__=='__main__':main()\n",
+  "constants": {
+    "H": 2048,
+    "I": 512,
+    "experts": 256,
+    "topK": 8,
+    "layers": 40,
+    "vocab": 248320,
+    "GDN_state_cells_per_layer": 524288,
+    "NVFP4_bytes_per_param_including_scales": 0.5625,
+    "major_FP8_projection_params": 1279262720,
+    "one_expert_params": 3145728,
+    "MTP_BF16_dense_params": 64487424
+  },
+  "schema": "apxinf.apx6.aios-theory.v1",
+  "hardware": "Thor-U14SM1.53GHz,256bitLPDDR5x4266MHz",
+  "dense_TFLOPs": {
+    "fp4": 701.89056,
+    "fp8": 350.94528,
+    "bf16": 175.47264,
+    "fp32_simt": 5.48352
+  },
+  "bandwidth_GBps": 273.024,
+  "FMA_operations": 2,
+  "precision": "NVFP4MoE+staticFP8majorprojections+BF16attention+FP32SIMTstate/drafthead;dynamicFP8KV",
+  "not": "complete measuredhardwarelimit; cannot inferfromSM8.10pct orL2memory10.68pct",
+  "cases": [
+    {
+      "case": "cold-8k",
+      "necessary_arithmetic_FLOPs": {
+        "fp8_projection": 20959440404480,
+        "fp4_routed": 16492674416640,
+        "fp4_shared": 2061584302080,
+        "bf16_attention_QK_PV": 5498229227520.0,
+        "bf16_router_and_GDN_ab": 408021893120,
+        "bf16_MTP_KVonly_teacherforcing": 171777720320,
+        "fp32_SIMT_single_token_head_useful_dot": 1017118720
+      },
+      "compute100_reference_ms": 120.98103454715219,
+      "once_read_weight_and_KV_bytes": {
+        "fp8_projection_weights": 1279262720,
+        "all_experts_NVFP4_and_blockscales": 18119393280.0,
+        "shared_experts_NVFP4_and_blockscales": 70778880.0,
+        "BF16_router_and_GDN_ab": 49807360,
+        "MTP_KVonly_weights": 20971520,
+        "one_NVFP4_head": 286064640.0,
+        "FP8_target_KV_and_dynamic_scales_read_floor": 85196800
+      },
+      "bandwidth100_reference_ms": 72.92939521800282,
+      "sequential_major_stage_reference_ms": 164.71138001867413,
+      "assumptions": [
+        "all256experts visited by longprefill;actualexpertcoverage notrecorded",
+        "Only necessary dotwork; excludesGDNcore,softmax,SFU,quant/unpack/scale/index work,launches,andmostactivation/workspaceIO",
+        "Bandwidth reference excludes routed-outputmaterialization and mosttemporaryIO;notallmemorytraffic",
+        "Both figures are optimistic lower references; max(aggregatecompute,aggregatebandwidth)doesnot modelallstagedependencies; sequentialmajorstagealsoincomplete"
+      ]
+    },
+    {
+      "case": "cold-16k",
+      "necessary_arithmetic_FLOPs": {
+        "fp8_projection": 41918880808960,
+        "fp4_routed": 32985348833280,
+        "fp4_shared": 4123168604160,
+        "bf16_attention_QK_PV": 21991574732800.0,
+        "bf16_router_and_GDN_ab": 816043786240,
+        "bf16_MTP_KVonly_teacherforcing": 343576412160,
+        "fp32_SIMT_single_token_head_useful_dot": 1017118720
+      },
+      "compute100_reference_ms": 304.43670588235295,
+      "once_read_weight_and_KV_bytes": {
+        "fp8_projection_weights": 1279262720,
+        "all_experts_NVFP4_and_blockscales": 18119393280.0,
+        "shared_experts_NVFP4_and_blockscales": 70778880.0,
+        "BF16_router_and_GDN_ab": 49807360,
+        "MTP_KVonly_weights": 20971520,
+        "one_NVFP4_head": 286064640.0,
+        "FP8_target_KV_and_dynamic_scales_read_floor": 170393600
+      },
+      "bandwidth100_reference_ms": 73.24144397562118,
+      "sequential_major_stage_reference_ms": 324.66954995331463,
+      "assumptions": [
+        "all256experts visited by longprefill;actualexpertcoverage notrecorded",
+        "Only necessary dotwork; excludesGDNcore,softmax,SFU,quant/unpack/scale/index work,launches,andmostactivation/workspaceIO",
+        "Bandwidth reference excludes routed-outputmaterialization and mosttemporaryIO;notallmemorytraffic",
+        "Both figures are optimistic lower references; max(aggregatecompute,aggregatebandwidth)doesnot modelallstagedependencies; sequentialmajorstagealsoincomplete"
+      ]
+    },
+    {
+      "case": "append-4k",
+      "necessary_arithmetic_FLOPs": {
+        "fp8_projection": 10479720202240,
+        "fp4_routed": 8246337208320,
+        "fp4_shared": 1030792151040,
+        "bf16_attention_QK_PV": 4123504148480.0,
+        "bf16_router_and_GDN_ab": 204010946560,
+        "bf16_MTP_KVonly_teacherforcing": 85899345920,
+        "fp32_SIMT_single_token_head_useful_dot": 1017118720
+      },
+      "compute100_reference_ms": 68.41582072829131,
+      "once_read_weight_and_KV_bytes": {
+        "fp8_projection_weights": 1279262720,
+        "all_experts_NVFP4_and_blockscales": 18119393280.0,
+        "shared_experts_NVFP4_and_blockscales": 70778880.0,
+        "BF16_router_and_GDN_ab": 49807360,
+        "MTP_KVonly_weights": 20971520,
+        "one_NVFP4_head": 286064640.0,
+        "FP8_target_KV_and_dynamic_scales_read_floor": 85196800
+      },
+      "bandwidth100_reference_ms": 72.92939521800282,
+      "sequential_major_stage_reference_ms": 123.89491690009338,
+      "assumptions": [
+        "all256experts visited by longprefill;actualexpertcoverage notrecorded",
+        "Only necessary dotwork; excludesGDNcore,softmax,SFU,quant/unpack/scale/index work,launches,andmostactivation/workspaceIO",
+        "Bandwidth reference excludes routed-outputmaterialization and mosttemporaryIO;notallmemorytraffic",
+        "Both figures are optimistic lower references; max(aggregatecompute,aggregatebandwidth)doesnot modelallstagedependencies; sequentialmajorstagealsoincomplete"
+      ]
+    },
+    {
+      "case": "append-8k",
+      "necessary_arithmetic_FLOPs": {
+        "fp8_projection": 10479720202240,
+        "fp4_routed": 8246337208320,
+        "fp4_shared": 1030792151040,
+        "bf16_attention_QK_PV": 6872283217920.0,
+        "bf16_router_and_GDN_ab": 204010946560,
+        "bf16_MTP_KVonly_teacherforcing": 85899345920,
+        "fp32_SIMT_single_token_head_useful_dot": 1017118720
+      },
+      "compute100_reference_ms": 84.08082166199813,
+      "once_read_weight_and_KV_bytes": {
+        "fp8_projection_weights": 1279262720,
+        "all_experts_NVFP4_and_blockscales": 18119393280.0,
+        "shared_experts_NVFP4_and_blockscales": 70778880.0,
+        "BF16_router_and_GDN_ab": 49807360,
+        "MTP_KVonly_weights": 20971520,
+        "one_NVFP4_head": 286064640.0,
+        "FP8_target_KV_and_dynamic_scales_read_floor": 127795200
+      },
+      "bandwidth100_reference_ms": 73.085419596812,
+      "sequential_major_stage_reference_ms": 139.5599178338002,
+      "assumptions": [
+        "all256experts visited by longprefill;actualexpertcoverage notrecorded",
+        "Only necessary dotwork; excludesGDNcore,softmax,SFU,quant/unpack/scale/index work,launches,andmostactivation/workspaceIO",
+        "Bandwidth reference excludes routed-outputmaterialization and mosttemporaryIO;notallmemorytraffic",
+        "Both figures are optimistic lower references; max(aggregatecompute,aggregatebandwidth)doesnot modelallstagedependencies; sequentialmajorstagealsoincomplete"
+      ]
+    },
+    {
+      "case": "append-16k",
+      "necessary_arithmetic_FLOPs": {
+        "fp8_projection": 10479720202240,
+        "fp4_routed": 8246337208320,
+        "fp4_shared": 1030792151040,
+        "bf16_attention_QK_PV": 12369841356800.0,
+        "bf16_router_and_GDN_ab": 204010946560,
+        "bf16_MTP_KVonly_teacherforcing": 85899345920,
+        "fp32_SIMT_single_token_head_useful_dot": 1017118720
+      },
+      "compute100_reference_ms": 115.41082352941174,
+      "once_read_weight_and_KV_bytes": {
+        "fp8_projection_weights": 1279262720,
+        "all_experts_NVFP4_and_blockscales": 18119393280.0,
+        "shared_experts_NVFP4_and_blockscales": 70778880.0,
+        "BF16_router_and_GDN_ab": 49807360,
+        "MTP_KVonly_weights": 20971520,
+        "one_NVFP4_head": 286064640.0,
+        "FP8_target_KV_and_dynamic_scales_read_floor": 212992000
+      },
+      "bandwidth100_reference_ms": 73.39746835443039,
+      "sequential_major_stage_reference_ms": 170.88991970121384,
+      "assumptions": [
+        "all256experts visited by longprefill;actualexpertcoverage notrecorded",
+        "Only necessary dotwork; excludesGDNcore,softmax,SFU,quant/unpack/scale/index work,launches,andmostactivation/workspaceIO",
+        "Bandwidth reference excludes routed-outputmaterialization and mosttemporaryIO;notallmemorytraffic",
+        "Both figures are optimistic lower references; max(aggregatecompute,aggregatebandwidth)doesnot modelallstagedependencies; sequentialmajorstagealsoincomplete"
+      ]
+    },
+    {
+      "case": "append-32k",
+      "necessary_arithmetic_FLOPs": {
+        "fp8_projection": 10479720202240,
+        "fp4_routed": 8246337208320,
+        "fp4_shared": 1030792151040,
+        "bf16_attention_QK_PV": 23364957634560.0,
+        "bf16_router_and_GDN_ab": 204010946560,
+        "bf16_MTP_KVonly_teacherforcing": 85899345920,
+        "fp32_SIMT_single_token_head_useful_dot": 1017118720
+      },
+      "compute100_reference_ms": 178.07082726423903,
+      "once_read_weight_and_KV_bytes": {
+        "fp8_projection_weights": 1279262720,
+        "all_experts_NVFP4_and_blockscales": 18119393280.0,
+        "shared_experts_NVFP4_and_blockscales": 70778880.0,
+        "BF16_router_and_GDN_ab": 49807360,
+        "MTP_KVonly_weights": 20971520,
+        "one_NVFP4_head": 286064640.0,
+        "FP8_target_KV_and_dynamic_scales_read_floor": 383385600
+      },
+      "bandwidth100_reference_ms": 74.02156586966714,
+      "sequential_major_stage_reference_ms": 233.5499234360411,
+      "assumptions": [
+        "all256experts visited by longprefill;actualexpertcoverage notrecorded",
+        "Only necessary dotwork; excludesGDNcore,softmax,SFU,quant/unpack/scale/index work,launches,andmostactivation/workspaceIO",
+        "Bandwidth reference excludes routed-outputmaterialization and mosttemporaryIO;notallmemorytraffic",
+        "Both figures are optimistic lower references; max(aggregatecompute,aggregatebandwidth)doesnot modelallstagedependencies; sequentialmajorstagealsoincomplete"
+      ]
+    },
+    {
+      "case": "decode-4k",
+      "R": 330,
+      "D": 990,
+      "T": 1320,
+      "average_context_assumption": 4607.5,
+      "arithmetic100_tps_range": [
+        4282.553049656706,
+        6701.821235716038
+      ],
+      "bandwidth100_tps_range": [
+        151.8813853536821,
+        243.8479192811869
+      ],
+      "branches": [
+        {
+          "different_experts_U": 8,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.15264507422969187,
+          "arithmetic100_tps": 6701.821235716038,
+          "bandwidth100_s": 4.195237765471167,
+          "bandwidth100_tps": 243.8479192811869,
+          "sequential_major_stage100_tps": 243.84791928118685,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009623305322128852,
+            "target_BF16_router_and_GDN_ab": 0.0003746778711484594,
+            "target_NVFP4_shared": 0.0004732773109243697,
+            "target_NVFP4_routed": 0.0037862184873949578,
+            "target_FP8_KV_and_dynamic_scales": 0.005678711484593838,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.026503529411764707,
+            "target_NVFP4_fullhead": 0.007651316526610644,
+            "draft_BF16_projection_MoE_weights": 0.0007276638655462185,
+            "draft_FP8_KV": 0.00042590336134453783,
+            "draft_NVFP4_head": 0.0974004705882353
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 422156697600,
+            "target_BF16_router_and_GDN_ab": 16436428800,
+            "target_NVFP4_shared": 23357030400.0,
+            "target_NVFP4_routed": 186856243200.0,
+            "target_FP8_KV_and_dynamic_scales": 15812940000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 103809024000,
+            "target_NVFP4_fullhead": 94401331200.0,
+            "draft_BF16_projection_MoE_weights": 127685099520,
+            "draft_FP8_KV": 4670899200.0,
+            "draft_NVFP4_head": 150214901760.0
+          }
+        },
+        {
+          "different_experts_U": 16,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.15264507422969187,
+          "arithmetic100_tps": 6701.821235716038,
+          "bandwidth100_s": 4.879632702180028,
+          "bandwidth100_tps": 209.64692681540637,
+          "sequential_major_stage100_tps": 209.64692681540635,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009623305322128852,
+            "target_BF16_router_and_GDN_ab": 0.0003746778711484594,
+            "target_NVFP4_shared": 0.0004732773109243697,
+            "target_NVFP4_routed": 0.0037862184873949578,
+            "target_FP8_KV_and_dynamic_scales": 0.005678711484593838,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.026503529411764707,
+            "target_NVFP4_fullhead": 0.007651316526610644,
+            "draft_BF16_projection_MoE_weights": 0.0007276638655462185,
+            "draft_FP8_KV": 0.00042590336134453783,
+            "draft_NVFP4_head": 0.0974004705882353
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 422156697600,
+            "target_BF16_router_and_GDN_ab": 16436428800,
+            "target_NVFP4_shared": 23357030400.0,
+            "target_NVFP4_routed": 373712486400.0,
+            "target_FP8_KV_and_dynamic_scales": 15812940000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 103809024000,
+            "target_NVFP4_fullhead": 94401331200.0,
+            "draft_BF16_projection_MoE_weights": 127685099520,
+            "draft_FP8_KV": 4670899200.0,
+            "draft_NVFP4_head": 150214901760.0
+          }
+        },
+        {
+          "different_experts_U": 24,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.15264507422969187,
+          "arithmetic100_tps": 6701.821235716038,
+          "bandwidth100_s": 5.564027638888889,
+          "bandwidth100_tps": 183.8596186780065,
+          "sequential_major_stage100_tps": 183.85961867800648,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009623305322128852,
+            "target_BF16_router_and_GDN_ab": 0.0003746778711484594,
+            "target_NVFP4_shared": 0.0004732773109243697,
+            "target_NVFP4_routed": 0.0037862184873949578,
+            "target_FP8_KV_and_dynamic_scales": 0.005678711484593838,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.026503529411764707,
+            "target_NVFP4_fullhead": 0.007651316526610644,
+            "draft_BF16_projection_MoE_weights": 0.0007276638655462185,
+            "draft_FP8_KV": 0.00042590336134453783,
+            "draft_NVFP4_head": 0.0974004705882353
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 422156697600,
+            "target_BF16_router_and_GDN_ab": 16436428800,
+            "target_NVFP4_shared": 23357030400.0,
+            "target_NVFP4_routed": 560568729600.0,
+            "target_FP8_KV_and_dynamic_scales": 15812940000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 103809024000,
+            "target_NVFP4_fullhead": 94401331200.0,
+            "draft_BF16_projection_MoE_weights": 127685099520,
+            "draft_FP8_KV": 4670899200.0,
+            "draft_NVFP4_head": 150214901760.0
+          }
+        },
+        {
+          "different_experts_U": 30,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.15264507422969187,
+          "arithmetic100_tps": 6701.821235716038,
+          "bandwidth100_s": 6.077323841420535,
+          "bandwidth100_tps": 168.33067098179853,
+          "sequential_major_stage100_tps": 168.33067098179853,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009623305322128852,
+            "target_BF16_router_and_GDN_ab": 0.0003746778711484594,
+            "target_NVFP4_shared": 0.0004732773109243697,
+            "target_NVFP4_routed": 0.0037862184873949578,
+            "target_FP8_KV_and_dynamic_scales": 0.005678711484593838,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.026503529411764707,
+            "target_NVFP4_fullhead": 0.007651316526610644,
+            "draft_BF16_projection_MoE_weights": 0.0007276638655462185,
+            "draft_FP8_KV": 0.00042590336134453783,
+            "draft_NVFP4_head": 0.0974004705882353
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 422156697600,
+            "target_BF16_router_and_GDN_ab": 16436428800,
+            "target_NVFP4_shared": 23357030400.0,
+            "target_NVFP4_routed": 700710912000.0,
+            "target_FP8_KV_and_dynamic_scales": 15812940000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 103809024000,
+            "target_NVFP4_fullhead": 94401331200.0,
+            "draft_BF16_projection_MoE_weights": 127685099520,
+            "draft_FP8_KV": 4670899200.0,
+            "draft_NVFP4_head": 150214901760.0
+          }
+        },
+        {
+          "different_experts_U": 32,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.15264507422969187,
+          "arithmetic100_tps": 6701.821235716038,
+          "bandwidth100_s": 6.24842257559775,
+          "bandwidth100_tps": 163.7213212811772,
+          "sequential_major_stage100_tps": 163.72132128117718,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009623305322128852,
+            "target_BF16_router_and_GDN_ab": 0.0003746778711484594,
+            "target_NVFP4_shared": 0.0004732773109243697,
+            "target_NVFP4_routed": 0.0037862184873949578,
+            "target_FP8_KV_and_dynamic_scales": 0.005678711484593838,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.026503529411764707,
+            "target_NVFP4_fullhead": 0.007651316526610644,
+            "draft_BF16_projection_MoE_weights": 0.0007276638655462185,
+            "draft_FP8_KV": 0.00042590336134453783,
+            "draft_NVFP4_head": 0.0974004705882353
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 422156697600,
+            "target_BF16_router_and_GDN_ab": 16436428800,
+            "target_NVFP4_shared": 23357030400.0,
+            "target_NVFP4_routed": 747424972800.0,
+            "target_FP8_KV_and_dynamic_scales": 15812940000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 103809024000,
+            "target_NVFP4_fullhead": 94401331200.0,
+            "draft_BF16_projection_MoE_weights": 127685099520,
+            "draft_FP8_KV": 4670899200.0,
+            "draft_NVFP4_head": 150214901760.0
+          }
+        },
+        {
+          "different_experts_U": 8,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.23887620028011206,
+          "arithmetic100_tps": 4282.553049656706,
+          "bandwidth100_s": 4.682334474331927,
+          "bandwidth100_tps": 218.48076116902374,
+          "sequential_major_stage100_tps": 218.4807611690237,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009623305322128852,
+            "target_BF16_router_and_GDN_ab": 0.0003746778711484594,
+            "target_NVFP4_shared": 0.0004732773109243697,
+            "target_NVFP4_routed": 0.0037862184873949578,
+            "target_FP8_KV_and_dynamic_scales": 0.005678711484593838,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.026503529411764707,
+            "target_NVFP4_fullhead": 0.007651316526610644,
+            "draft_BF16_projection_MoE_weights": 0.0007276638655462185,
+            "draft_FP8_KV": 0.00042590336134453783,
+            "draft_NVFP4_head": 0.18363159663865547
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 422156697600,
+            "target_BF16_router_and_GDN_ab": 16436428800,
+            "target_NVFP4_shared": 23357030400.0,
+            "target_NVFP4_routed": 186856243200.0,
+            "target_FP8_KV_and_dynamic_scales": 15812940000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 103809024000,
+            "target_NVFP4_fullhead": 94401331200.0,
+            "draft_BF16_projection_MoE_weights": 127685099520,
+            "draft_FP8_KV": 4670899200.0,
+            "draft_NVFP4_head": 283203993600.0
+          }
+        },
+        {
+          "different_experts_U": 16,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.23887620028011206,
+          "arithmetic100_tps": 4282.553049656706,
+          "bandwidth100_s": 5.3667294110407875,
+          "bandwidth100_tps": 190.61888939200426,
+          "sequential_major_stage100_tps": 190.61888939200423,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009623305322128852,
+            "target_BF16_router_and_GDN_ab": 0.0003746778711484594,
+            "target_NVFP4_shared": 0.0004732773109243697,
+            "target_NVFP4_routed": 0.0037862184873949578,
+            "target_FP8_KV_and_dynamic_scales": 0.005678711484593838,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.026503529411764707,
+            "target_NVFP4_fullhead": 0.007651316526610644,
+            "draft_BF16_projection_MoE_weights": 0.0007276638655462185,
+            "draft_FP8_KV": 0.00042590336134453783,
+            "draft_NVFP4_head": 0.18363159663865547
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 422156697600,
+            "target_BF16_router_and_GDN_ab": 16436428800,
+            "target_NVFP4_shared": 23357030400.0,
+            "target_NVFP4_routed": 373712486400.0,
+            "target_FP8_KV_and_dynamic_scales": 15812940000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 103809024000,
+            "target_NVFP4_fullhead": 94401331200.0,
+            "draft_BF16_projection_MoE_weights": 127685099520,
+            "draft_FP8_KV": 4670899200.0,
+            "draft_NVFP4_head": 283203993600.0
+          }
+        },
+        {
+          "different_experts_U": 24,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.23887620028011206,
+          "arithmetic100_tps": 4282.553049656706,
+          "bandwidth100_s": 6.051124347749648,
+          "bandwidth100_tps": 169.05949063506574,
+          "sequential_major_stage100_tps": 169.0594906350657,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009623305322128852,
+            "target_BF16_router_and_GDN_ab": 0.0003746778711484594,
+            "target_NVFP4_shared": 0.0004732773109243697,
+            "target_NVFP4_routed": 0.0037862184873949578,
+            "target_FP8_KV_and_dynamic_scales": 0.005678711484593838,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.026503529411764707,
+            "target_NVFP4_fullhead": 0.007651316526610644,
+            "draft_BF16_projection_MoE_weights": 0.0007276638655462185,
+            "draft_FP8_KV": 0.00042590336134453783,
+            "draft_NVFP4_head": 0.18363159663865547
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 422156697600,
+            "target_BF16_router_and_GDN_ab": 16436428800,
+            "target_NVFP4_shared": 23357030400.0,
+            "target_NVFP4_routed": 560568729600.0,
+            "target_FP8_KV_and_dynamic_scales": 15812940000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 103809024000,
+            "target_NVFP4_fullhead": 94401331200.0,
+            "draft_BF16_projection_MoE_weights": 127685099520,
+            "draft_FP8_KV": 4670899200.0,
+            "draft_NVFP4_head": 283203993600.0
+          }
+        },
+        {
+          "different_experts_U": 30,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.23887620028011206,
+          "arithmetic100_tps": 4282.553049656706,
+          "bandwidth100_s": 6.564420550281294,
+          "bandwidth100_tps": 155.8401068554578,
+          "sequential_major_stage100_tps": 155.8401068554578,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009623305322128852,
+            "target_BF16_router_and_GDN_ab": 0.0003746778711484594,
+            "target_NVFP4_shared": 0.0004732773109243697,
+            "target_NVFP4_routed": 0.0037862184873949578,
+            "target_FP8_KV_and_dynamic_scales": 0.005678711484593838,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.026503529411764707,
+            "target_NVFP4_fullhead": 0.007651316526610644,
+            "draft_BF16_projection_MoE_weights": 0.0007276638655462185,
+            "draft_FP8_KV": 0.00042590336134453783,
+            "draft_NVFP4_head": 0.18363159663865547
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 422156697600,
+            "target_BF16_router_and_GDN_ab": 16436428800,
+            "target_NVFP4_shared": 23357030400.0,
+            "target_NVFP4_routed": 700710912000.0,
+            "target_FP8_KV_and_dynamic_scales": 15812940000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 103809024000,
+            "target_NVFP4_fullhead": 94401331200.0,
+            "draft_BF16_projection_MoE_weights": 127685099520,
+            "draft_FP8_KV": 4670899200.0,
+            "draft_NVFP4_head": 283203993600.0
+          }
+        },
+        {
+          "different_experts_U": 32,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.23887620028011206,
+          "arithmetic100_tps": 4282.553049656706,
+          "bandwidth100_s": 6.735519284458509,
+          "bandwidth100_tps": 151.8813853536821,
+          "sequential_major_stage100_tps": 151.88138535368208,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009623305322128852,
+            "target_BF16_router_and_GDN_ab": 0.0003746778711484594,
+            "target_NVFP4_shared": 0.0004732773109243697,
+            "target_NVFP4_routed": 0.0037862184873949578,
+            "target_FP8_KV_and_dynamic_scales": 0.005678711484593838,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.026503529411764707,
+            "target_NVFP4_fullhead": 0.007651316526610644,
+            "draft_BF16_projection_MoE_weights": 0.0007276638655462185,
+            "draft_FP8_KV": 0.00042590336134453783,
+            "draft_NVFP4_head": 0.18363159663865547
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 422156697600,
+            "target_BF16_router_and_GDN_ab": 16436428800,
+            "target_NVFP4_shared": 23357030400.0,
+            "target_NVFP4_routed": 747424972800.0,
+            "target_FP8_KV_and_dynamic_scales": 15812940000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 103809024000,
+            "target_NVFP4_fullhead": 94401331200.0,
+            "draft_BF16_projection_MoE_weights": 127685099520,
+            "draft_FP8_KV": 4670899200.0,
+            "draft_NVFP4_head": 283203993600.0
+          }
+        }
+      ],
+      "assumptions": [
+        "Use actualcase MTPwork,not344roundsfor everycase",
+        "U8..32averagedistinctexpertsperlayerperverify; QKVandGQAqueriesreuseeachKVread",
+        "Draftheadrange131712..248320becausefull/shortlistcallcountsnotexported",
+        "Arithmetic necessarydotwork+7FLOPs/statecell/targetrow; ignorespadding,dequant,SFU,softmax,launch/sync andotherinstructions",
+        "Idealonce-readweight/KVmodel; no measuredphysicalDRAMbytesavailable; ignoresmostactivation/copytraffic andL2residual",
+        "Thus optimisticconditionalroofline references,not measured100pctutilization,completeexecutiontimeor anachievabletarget"
+      ]
+    },
+    {
+      "case": "decode-8k",
+      "R": 343,
+      "D": 1029,
+      "T": 1372,
+      "average_context_assumption": 8703.5,
+      "arithmetic100_tps_range": [
+        4028.7141304397223,
+        6226.4505018756245
+      ],
+      "bandwidth100_tps_range": [
+        144.69216942450078,
+        230.93442313373714
+      ],
+      "branches": [
+        {
+          "different_experts_U": 8,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.1642990656862745,
+          "arithmetic100_tps": 6226.4505018756245,
+          "bandwidth100_s": 4.429828979664792,
+          "bandwidth100_tps": 230.93442313373714,
+          "sequential_major_stage100_tps": 230.93442313373714,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.01000240522875817,
+            "target_BF16_router_and_GDN_ab": 0.000389437908496732,
+            "target_NVFP4_shared": 0.000491921568627451,
+            "target_NVFP4_routed": 0.003935372549019608,
+            "target_FP8_KV_and_dynamic_scales": 0.011149581699346406,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.027547607843137256,
+            "target_NVFP4_fullhead": 0.00795273202614379,
+            "draft_BF16_projection_MoE_weights": 0.0007563294117647059,
+            "draft_FP8_KV": 0.0008362186274509804,
+            "draft_NVFP4_head": 0.10123745882352941
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 438787112960,
+            "target_BF16_router_and_GDN_ab": 17083924480,
+            "target_NVFP4_shared": 24277155840.0,
+            "target_NVFP4_routed": 194217246720.0,
+            "target_FP8_KV_and_dynamic_scales": 31047125200.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 107898470400,
+            "target_NVFP4_fullhead": 98120171520.0,
+            "draft_BF16_projection_MoE_weights": 132715118592,
+            "draft_FP8_KV": 9170843136.0,
+            "draft_NVFP4_head": 156132458496.0
+          }
+        },
+        {
+          "different_experts_U": 16,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.1642990656862745,
+          "arithmetic100_tps": 6226.4505018756245,
+          "bandwidth100_s": 5.14118492903188,
+          "bandwidth100_tps": 198.98136599273,
+          "sequential_major_stage100_tps": 198.98136599273,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.01000240522875817,
+            "target_BF16_router_and_GDN_ab": 0.000389437908496732,
+            "target_NVFP4_shared": 0.000491921568627451,
+            "target_NVFP4_routed": 0.003935372549019608,
+            "target_FP8_KV_and_dynamic_scales": 0.011149581699346406,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.027547607843137256,
+            "target_NVFP4_fullhead": 0.00795273202614379,
+            "draft_BF16_projection_MoE_weights": 0.0007563294117647059,
+            "draft_FP8_KV": 0.0008362186274509804,
+            "draft_NVFP4_head": 0.10123745882352941
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 438787112960,
+            "target_BF16_router_and_GDN_ab": 17083924480,
+            "target_NVFP4_shared": 24277155840.0,
+            "target_NVFP4_routed": 388434493440.0,
+            "target_FP8_KV_and_dynamic_scales": 31047125200.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 107898470400,
+            "target_NVFP4_fullhead": 98120171520.0,
+            "draft_BF16_projection_MoE_weights": 132715118592,
+            "draft_FP8_KV": 9170843136.0,
+            "draft_NVFP4_head": 156132458496.0
+          }
+        },
+        {
+          "different_experts_U": 24,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.1642990656862745,
+          "arithmetic100_tps": 6226.4505018756245,
+          "bandwidth100_s": 5.852540878398969,
+          "bandwidth100_tps": 174.7958743484853,
+          "sequential_major_stage100_tps": 174.7958743484853,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.01000240522875817,
+            "target_BF16_router_and_GDN_ab": 0.000389437908496732,
+            "target_NVFP4_shared": 0.000491921568627451,
+            "target_NVFP4_routed": 0.003935372549019608,
+            "target_FP8_KV_and_dynamic_scales": 0.011149581699346406,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.027547607843137256,
+            "target_NVFP4_fullhead": 0.00795273202614379,
+            "draft_BF16_projection_MoE_weights": 0.0007563294117647059,
+            "draft_FP8_KV": 0.0008362186274509804,
+            "draft_NVFP4_head": 0.10123745882352941
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 438787112960,
+            "target_BF16_router_and_GDN_ab": 17083924480,
+            "target_NVFP4_shared": 24277155840.0,
+            "target_NVFP4_routed": 582651740160.0,
+            "target_FP8_KV_and_dynamic_scales": 31047125200.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 107898470400,
+            "target_NVFP4_fullhead": 98120171520.0,
+            "draft_BF16_projection_MoE_weights": 132715118592,
+            "draft_FP8_KV": 9170843136.0,
+            "draft_NVFP4_head": 156132458496.0
+          }
+        },
+        {
+          "different_experts_U": 30,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.1642990656862745,
+          "arithmetic100_tps": 6226.4505018756245,
+          "bandwidth100_s": 6.386057840424285,
+          "bandwidth100_tps": 160.19272383101884,
+          "sequential_major_stage100_tps": 160.19272383101884,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.01000240522875817,
+            "target_BF16_router_and_GDN_ab": 0.000389437908496732,
+            "target_NVFP4_shared": 0.000491921568627451,
+            "target_NVFP4_routed": 0.003935372549019608,
+            "target_FP8_KV_and_dynamic_scales": 0.011149581699346406,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.027547607843137256,
+            "target_NVFP4_fullhead": 0.00795273202614379,
+            "draft_BF16_projection_MoE_weights": 0.0007563294117647059,
+            "draft_FP8_KV": 0.0008362186274509804,
+            "draft_NVFP4_head": 0.10123745882352941
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 438787112960,
+            "target_BF16_router_and_GDN_ab": 17083924480,
+            "target_NVFP4_shared": 24277155840.0,
+            "target_NVFP4_routed": 728314675200.0,
+            "target_FP8_KV_and_dynamic_scales": 31047125200.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 107898470400,
+            "target_NVFP4_fullhead": 98120171520.0,
+            "draft_BF16_projection_MoE_weights": 132715118592,
+            "draft_FP8_KV": 9170843136.0,
+            "draft_NVFP4_head": 156132458496.0
+          }
+        },
+        {
+          "different_experts_U": 32,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.1642990656862745,
+          "arithmetic100_tps": 6226.4505018756245,
+          "bandwidth100_s": 6.563896827766057,
+          "bandwidth100_tps": 155.85254108086974,
+          "sequential_major_stage100_tps": 155.85254108086974,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.01000240522875817,
+            "target_BF16_router_and_GDN_ab": 0.000389437908496732,
+            "target_NVFP4_shared": 0.000491921568627451,
+            "target_NVFP4_routed": 0.003935372549019608,
+            "target_FP8_KV_and_dynamic_scales": 0.011149581699346406,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.027547607843137256,
+            "target_NVFP4_fullhead": 0.00795273202614379,
+            "draft_BF16_projection_MoE_weights": 0.0007563294117647059,
+            "draft_FP8_KV": 0.0008362186274509804,
+            "draft_NVFP4_head": 0.10123745882352941
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 438787112960,
+            "target_BF16_router_and_GDN_ab": 17083924480,
+            "target_NVFP4_shared": 24277155840.0,
+            "target_NVFP4_routed": 776868986880.0,
+            "target_FP8_KV_and_dynamic_scales": 31047125200.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 107898470400,
+            "target_NVFP4_fullhead": 98120171520.0,
+            "draft_BF16_projection_MoE_weights": 132715118592,
+            "draft_FP8_KV": 9170843136.0,
+            "draft_NVFP4_head": 156132458496.0
+          }
+        },
+        {
+          "different_experts_U": 8,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.25392717549019606,
+          "arithmetic100_tps": 4028.7141304397223,
+          "bandwidth100_s": 4.936114346753399,
+          "bandwidth100_tps": 207.24803522285737,
+          "sequential_major_stage100_tps": 207.24803522285737,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.01000240522875817,
+            "target_BF16_router_and_GDN_ab": 0.000389437908496732,
+            "target_NVFP4_shared": 0.000491921568627451,
+            "target_NVFP4_routed": 0.003935372549019608,
+            "target_FP8_KV_and_dynamic_scales": 0.011149581699346406,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.027547607843137256,
+            "target_NVFP4_fullhead": 0.00795273202614379,
+            "draft_BF16_projection_MoE_weights": 0.0007563294117647059,
+            "draft_FP8_KV": 0.0008362186274509804,
+            "draft_NVFP4_head": 0.190865568627451
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 438787112960,
+            "target_BF16_router_and_GDN_ab": 17083924480,
+            "target_NVFP4_shared": 24277155840.0,
+            "target_NVFP4_routed": 194217246720.0,
+            "target_FP8_KV_and_dynamic_scales": 31047125200.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 107898470400,
+            "target_NVFP4_fullhead": 98120171520.0,
+            "draft_BF16_projection_MoE_weights": 132715118592,
+            "draft_FP8_KV": 9170843136.0,
+            "draft_NVFP4_head": 294360514560.0
+          }
+        },
+        {
+          "different_experts_U": 16,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.25392717549019606,
+          "arithmetic100_tps": 4028.7141304397223,
+          "bandwidth100_s": 5.6474702961204875,
+          "bandwidth100_tps": 181.14305102281756,
+          "sequential_major_stage100_tps": 181.14305102281756,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.01000240522875817,
+            "target_BF16_router_and_GDN_ab": 0.000389437908496732,
+            "target_NVFP4_shared": 0.000491921568627451,
+            "target_NVFP4_routed": 0.003935372549019608,
+            "target_FP8_KV_and_dynamic_scales": 0.011149581699346406,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.027547607843137256,
+            "target_NVFP4_fullhead": 0.00795273202614379,
+            "draft_BF16_projection_MoE_weights": 0.0007563294117647059,
+            "draft_FP8_KV": 0.0008362186274509804,
+            "draft_NVFP4_head": 0.190865568627451
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 438787112960,
+            "target_BF16_router_and_GDN_ab": 17083924480,
+            "target_NVFP4_shared": 24277155840.0,
+            "target_NVFP4_routed": 388434493440.0,
+            "target_FP8_KV_and_dynamic_scales": 31047125200.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 107898470400,
+            "target_NVFP4_fullhead": 98120171520.0,
+            "draft_BF16_projection_MoE_weights": 132715118592,
+            "draft_FP8_KV": 9170843136.0,
+            "draft_NVFP4_head": 294360514560.0
+          }
+        },
+        {
+          "different_experts_U": 24,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.25392717549019606,
+          "arithmetic100_tps": 4028.7141304397223,
+          "bandwidth100_s": 6.358826245487577,
+          "bandwidth100_tps": 160.87874719425665,
+          "sequential_major_stage100_tps": 160.87874719425665,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.01000240522875817,
+            "target_BF16_router_and_GDN_ab": 0.000389437908496732,
+            "target_NVFP4_shared": 0.000491921568627451,
+            "target_NVFP4_routed": 0.003935372549019608,
+            "target_FP8_KV_and_dynamic_scales": 0.011149581699346406,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.027547607843137256,
+            "target_NVFP4_fullhead": 0.00795273202614379,
+            "draft_BF16_projection_MoE_weights": 0.0007563294117647059,
+            "draft_FP8_KV": 0.0008362186274509804,
+            "draft_NVFP4_head": 0.190865568627451
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 438787112960,
+            "target_BF16_router_and_GDN_ab": 17083924480,
+            "target_NVFP4_shared": 24277155840.0,
+            "target_NVFP4_routed": 582651740160.0,
+            "target_FP8_KV_and_dynamic_scales": 31047125200.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 107898470400,
+            "target_NVFP4_fullhead": 98120171520.0,
+            "draft_BF16_projection_MoE_weights": 132715118592,
+            "draft_FP8_KV": 9170843136.0,
+            "draft_NVFP4_head": 294360514560.0
+          }
+        },
+        {
+          "different_experts_U": 30,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.25392717549019606,
+          "arithmetic100_tps": 4028.7141304397223,
+          "bandwidth100_s": 6.8923432075128925,
+          "bandwidth100_tps": 148.42557446717026,
+          "sequential_major_stage100_tps": 148.42557446717026,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.01000240522875817,
+            "target_BF16_router_and_GDN_ab": 0.000389437908496732,
+            "target_NVFP4_shared": 0.000491921568627451,
+            "target_NVFP4_routed": 0.003935372549019608,
+            "target_FP8_KV_and_dynamic_scales": 0.011149581699346406,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.027547607843137256,
+            "target_NVFP4_fullhead": 0.00795273202614379,
+            "draft_BF16_projection_MoE_weights": 0.0007563294117647059,
+            "draft_FP8_KV": 0.0008362186274509804,
+            "draft_NVFP4_head": 0.190865568627451
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 438787112960,
+            "target_BF16_router_and_GDN_ab": 17083924480,
+            "target_NVFP4_shared": 24277155840.0,
+            "target_NVFP4_routed": 728314675200.0,
+            "target_FP8_KV_and_dynamic_scales": 31047125200.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 107898470400,
+            "target_NVFP4_fullhead": 98120171520.0,
+            "draft_BF16_projection_MoE_weights": 132715118592,
+            "draft_FP8_KV": 9170843136.0,
+            "draft_NVFP4_head": 294360514560.0
+          }
+        },
+        {
+          "different_experts_U": 32,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.25392717549019606,
+          "arithmetic100_tps": 4028.7141304397223,
+          "bandwidth100_s": 7.070182194854665,
+          "bandwidth100_tps": 144.69216942450078,
+          "sequential_major_stage100_tps": 144.69216942450078,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.01000240522875817,
+            "target_BF16_router_and_GDN_ab": 0.000389437908496732,
+            "target_NVFP4_shared": 0.000491921568627451,
+            "target_NVFP4_routed": 0.003935372549019608,
+            "target_FP8_KV_and_dynamic_scales": 0.011149581699346406,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.027547607843137256,
+            "target_NVFP4_fullhead": 0.00795273202614379,
+            "draft_BF16_projection_MoE_weights": 0.0007563294117647059,
+            "draft_FP8_KV": 0.0008362186274509804,
+            "draft_NVFP4_head": 0.190865568627451
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 438787112960,
+            "target_BF16_router_and_GDN_ab": 17083924480,
+            "target_NVFP4_shared": 24277155840.0,
+            "target_NVFP4_routed": 776868986880.0,
+            "target_FP8_KV_and_dynamic_scales": 31047125200.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 107898470400,
+            "target_NVFP4_fullhead": 98120171520.0,
+            "draft_BF16_projection_MoE_weights": 132715118592,
+            "draft_FP8_KV": 9170843136.0,
+            "draft_NVFP4_head": 294360514560.0
+          }
+        }
+      ],
+      "assumptions": [
+        "Use actualcase MTPwork,not344roundsfor everycase",
+        "U8..32averagedistinctexpertsperlayerperverify; QKVandGQAqueriesreuseeachKVread",
+        "Draftheadrange131712..248320becausefull/shortlistcallcountsnotexported",
+        "Arithmetic necessarydotwork+7FLOPs/statecell/targetrow; ignorespadding,dequant,SFU,softmax,launch/sync andotherinstructions",
+        "Idealonce-readweight/KVmodel; no measuredphysicalDRAMbytesavailable; ignoresmostactivation/copytraffic andL2residual",
+        "Thus optimisticconditionalroofline references,not measured100pctutilization,completeexecutiontimeor anachievabletarget"
+      ]
+    },
+    {
+      "case": "decode-16k",
+      "R": 283,
+      "D": 849,
+      "T": 1132,
+      "average_context_assumption": 16895.5,
+      "arithmetic100_tps_range": [
+        4675.152192801105,
+        7061.665119105261
+      ],
+      "bandwidth100_tps_range": [
+        171.99605654624295,
+        271.4012388122941
+      ],
+      "branches": [
+        {
+          "different_experts_U": 8,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.14486668267973857,
+          "arithmetic100_tps": 7061.665119105261,
+          "bandwidth100_s": 3.7693269362986404,
+          "bandwidth100_tps": 271.4012388122941,
+          "sequential_major_stage100_tps": 271.4012388122941,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.00825271335200747,
+            "target_BF16_router_and_GDN_ab": 0.00032131465919701214,
+            "target_NVFP4_shared": 0.00040587114845938376,
+            "target_NVFP4_routed": 0.00324696918767507,
+            "target_FP8_KV_and_dynamic_scales": 0.017857802054154995,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.022728784313725492,
+            "target_NVFP4_fullhead": 0.0065615835667600375,
+            "draft_BF16_projection_MoE_weights": 0.0006240268907563026,
+            "draft_FP8_KV": 0.0013393351540616247,
+            "draft_NVFP4_head": 0.08352828235294117
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 362031349760,
+            "target_BF16_router_and_GDN_ab": 14095482880,
+            "target_NVFP4_shared": 20030423040.0,
+            "target_NVFP4_routed": 160243384320.0,
+            "target_FP8_KV_and_dynamic_scales": 49726835600.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 89024102400,
+            "target_NVFP4_fullhead": 80956293120.0,
+            "draft_BF16_projection_MoE_weights": 109499645952,
+            "draft_FP8_KV": 14688542208.0,
+            "draft_NVFP4_head": 128820658176.0
+          }
+        },
+        {
+          "different_experts_U": 16,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.14486668267973857,
+          "arithmetic100_tps": 7061.665119105261,
+          "bandwidth100_s": 4.356247442627755,
+          "bandwidth100_tps": 234.83514503549662,
+          "sequential_major_stage100_tps": 234.83514503549662,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.00825271335200747,
+            "target_BF16_router_and_GDN_ab": 0.00032131465919701214,
+            "target_NVFP4_shared": 0.00040587114845938376,
+            "target_NVFP4_routed": 0.00324696918767507,
+            "target_FP8_KV_and_dynamic_scales": 0.017857802054154995,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.022728784313725492,
+            "target_NVFP4_fullhead": 0.0065615835667600375,
+            "draft_BF16_projection_MoE_weights": 0.0006240268907563026,
+            "draft_FP8_KV": 0.0013393351540616247,
+            "draft_NVFP4_head": 0.08352828235294117
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 362031349760,
+            "target_BF16_router_and_GDN_ab": 14095482880,
+            "target_NVFP4_shared": 20030423040.0,
+            "target_NVFP4_routed": 320486768640.0,
+            "target_FP8_KV_and_dynamic_scales": 49726835600.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 89024102400,
+            "target_NVFP4_fullhead": 80956293120.0,
+            "draft_BF16_projection_MoE_weights": 109499645952,
+            "draft_FP8_KV": 14688542208.0,
+            "draft_NVFP4_head": 128820658176.0
+          }
+        },
+        {
+          "different_experts_U": 24,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.14486668267973857,
+          "arithmetic100_tps": 7061.665119105261,
+          "bandwidth100_s": 4.9431679489568685,
+          "bandwidth100_tps": 206.95230478986224,
+          "sequential_major_stage100_tps": 206.95230478986227,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.00825271335200747,
+            "target_BF16_router_and_GDN_ab": 0.00032131465919701214,
+            "target_NVFP4_shared": 0.00040587114845938376,
+            "target_NVFP4_routed": 0.00324696918767507,
+            "target_FP8_KV_and_dynamic_scales": 0.017857802054154995,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.022728784313725492,
+            "target_NVFP4_fullhead": 0.0065615835667600375,
+            "draft_BF16_projection_MoE_weights": 0.0006240268907563026,
+            "draft_FP8_KV": 0.0013393351540616247,
+            "draft_NVFP4_head": 0.08352828235294117
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 362031349760,
+            "target_BF16_router_and_GDN_ab": 14095482880,
+            "target_NVFP4_shared": 20030423040.0,
+            "target_NVFP4_routed": 480730152960.0,
+            "target_FP8_KV_and_dynamic_scales": 49726835600.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 89024102400,
+            "target_NVFP4_fullhead": 80956293120.0,
+            "draft_BF16_projection_MoE_weights": 109499645952,
+            "draft_FP8_KV": 14688542208.0,
+            "draft_NVFP4_head": 128820658176.0
+          }
+        },
+        {
+          "different_experts_U": 30,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.14486668267973857,
+          "arithmetic100_tps": 7061.665119105261,
+          "bandwidth100_s": 5.383358328703704,
+          "bandwidth100_tps": 190.03007742312693,
+          "sequential_major_stage100_tps": 190.03007742312695,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.00825271335200747,
+            "target_BF16_router_and_GDN_ab": 0.00032131465919701214,
+            "target_NVFP4_shared": 0.00040587114845938376,
+            "target_NVFP4_routed": 0.00324696918767507,
+            "target_FP8_KV_and_dynamic_scales": 0.017857802054154995,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.022728784313725492,
+            "target_NVFP4_fullhead": 0.0065615835667600375,
+            "draft_BF16_projection_MoE_weights": 0.0006240268907563026,
+            "draft_FP8_KV": 0.0013393351540616247,
+            "draft_NVFP4_head": 0.08352828235294117
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 362031349760,
+            "target_BF16_router_and_GDN_ab": 14095482880,
+            "target_NVFP4_shared": 20030423040.0,
+            "target_NVFP4_routed": 600912691200.0,
+            "target_FP8_KV_and_dynamic_scales": 49726835600.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 89024102400,
+            "target_NVFP4_fullhead": 80956293120.0,
+            "draft_BF16_projection_MoE_weights": 109499645952,
+            "draft_FP8_KV": 14688542208.0,
+            "draft_NVFP4_head": 128820658176.0
+          }
+        },
+        {
+          "different_experts_U": 32,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.14486668267973857,
+          "arithmetic100_tps": 7061.665119105261,
+          "bandwidth100_s": 5.530088455285982,
+          "bandwidth100_tps": 184.98799942741545,
+          "sequential_major_stage100_tps": 184.98799942741547,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.00825271335200747,
+            "target_BF16_router_and_GDN_ab": 0.00032131465919701214,
+            "target_NVFP4_shared": 0.00040587114845938376,
+            "target_NVFP4_routed": 0.00324696918767507,
+            "target_FP8_KV_and_dynamic_scales": 0.017857802054154995,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.022728784313725492,
+            "target_NVFP4_fullhead": 0.0065615835667600375,
+            "draft_BF16_projection_MoE_weights": 0.0006240268907563026,
+            "draft_FP8_KV": 0.0013393351540616247,
+            "draft_NVFP4_head": 0.08352828235294117
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 362031349760,
+            "target_BF16_router_and_GDN_ab": 14095482880,
+            "target_NVFP4_shared": 20030423040.0,
+            "target_NVFP4_routed": 640973537280.0,
+            "target_FP8_KV_and_dynamic_scales": 49726835600.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 89024102400,
+            "target_NVFP4_fullhead": 80956293120.0,
+            "draft_BF16_projection_MoE_weights": 109499645952,
+            "draft_FP8_KV": 14688542208.0,
+            "draft_NVFP4_head": 128820658176.0
+          }
+        },
+        {
+          "different_experts_U": 8,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.21881640592903828,
+          "arithmetic100_tps": 4675.152192801105,
+          "bandwidth100_s": 4.187049265412565,
+          "bandwidth100_tps": 244.3248061231494,
+          "sequential_major_stage100_tps": 244.3248061231494,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.00825271335200747,
+            "target_BF16_router_and_GDN_ab": 0.00032131465919701214,
+            "target_NVFP4_shared": 0.00040587114845938376,
+            "target_NVFP4_routed": 0.00324696918767507,
+            "target_FP8_KV_and_dynamic_scales": 0.017857802054154995,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.022728784313725492,
+            "target_NVFP4_fullhead": 0.0065615835667600375,
+            "draft_BF16_projection_MoE_weights": 0.0006240268907563026,
+            "draft_FP8_KV": 0.0013393351540616247,
+            "draft_NVFP4_head": 0.1574780056022409
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 362031349760,
+            "target_BF16_router_and_GDN_ab": 14095482880,
+            "target_NVFP4_shared": 20030423040.0,
+            "target_NVFP4_routed": 160243384320.0,
+            "target_FP8_KV_and_dynamic_scales": 49726835600.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 89024102400,
+            "target_NVFP4_fullhead": 80956293120.0,
+            "draft_BF16_projection_MoE_weights": 109499645952,
+            "draft_FP8_KV": 14688542208.0,
+            "draft_NVFP4_head": 242868879360.0
+          }
+        },
+        {
+          "different_experts_U": 16,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.21881640592903828,
+          "arithmetic100_tps": 4675.152192801105,
+          "bandwidth100_s": 4.773969771741679,
+          "bandwidth100_tps": 214.28707111959378,
+          "sequential_major_stage100_tps": 214.28707111959378,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.00825271335200747,
+            "target_BF16_router_and_GDN_ab": 0.00032131465919701214,
+            "target_NVFP4_shared": 0.00040587114845938376,
+            "target_NVFP4_routed": 0.00324696918767507,
+            "target_FP8_KV_and_dynamic_scales": 0.017857802054154995,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.022728784313725492,
+            "target_NVFP4_fullhead": 0.0065615835667600375,
+            "draft_BF16_projection_MoE_weights": 0.0006240268907563026,
+            "draft_FP8_KV": 0.0013393351540616247,
+            "draft_NVFP4_head": 0.1574780056022409
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 362031349760,
+            "target_BF16_router_and_GDN_ab": 14095482880,
+            "target_NVFP4_shared": 20030423040.0,
+            "target_NVFP4_routed": 320486768640.0,
+            "target_FP8_KV_and_dynamic_scales": 49726835600.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 89024102400,
+            "target_NVFP4_fullhead": 80956293120.0,
+            "draft_BF16_projection_MoE_weights": 109499645952,
+            "draft_FP8_KV": 14688542208.0,
+            "draft_NVFP4_head": 242868879360.0
+          }
+        },
+        {
+          "different_experts_U": 24,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.21881640592903828,
+          "arithmetic100_tps": 4675.152192801105,
+          "bandwidth100_s": 5.3608902780707925,
+          "bandwidth100_tps": 190.8265133096781,
+          "sequential_major_stage100_tps": 190.82651330967812,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.00825271335200747,
+            "target_BF16_router_and_GDN_ab": 0.00032131465919701214,
+            "target_NVFP4_shared": 0.00040587114845938376,
+            "target_NVFP4_routed": 0.00324696918767507,
+            "target_FP8_KV_and_dynamic_scales": 0.017857802054154995,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.022728784313725492,
+            "target_NVFP4_fullhead": 0.0065615835667600375,
+            "draft_BF16_projection_MoE_weights": 0.0006240268907563026,
+            "draft_FP8_KV": 0.0013393351540616247,
+            "draft_NVFP4_head": 0.1574780056022409
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 362031349760,
+            "target_BF16_router_and_GDN_ab": 14095482880,
+            "target_NVFP4_shared": 20030423040.0,
+            "target_NVFP4_routed": 480730152960.0,
+            "target_FP8_KV_and_dynamic_scales": 49726835600.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 89024102400,
+            "target_NVFP4_fullhead": 80956293120.0,
+            "draft_BF16_projection_MoE_weights": 109499645952,
+            "draft_FP8_KV": 14688542208.0,
+            "draft_NVFP4_head": 242868879360.0
+          }
+        },
+        {
+          "different_experts_U": 30,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.21881640592903828,
+          "arithmetic100_tps": 4675.152192801105,
+          "bandwidth100_s": 5.801080657817628,
+          "bandwidth100_tps": 176.3464534183625,
+          "sequential_major_stage100_tps": 176.34645341836253,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.00825271335200747,
+            "target_BF16_router_and_GDN_ab": 0.00032131465919701214,
+            "target_NVFP4_shared": 0.00040587114845938376,
+            "target_NVFP4_routed": 0.00324696918767507,
+            "target_FP8_KV_and_dynamic_scales": 0.017857802054154995,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.022728784313725492,
+            "target_NVFP4_fullhead": 0.0065615835667600375,
+            "draft_BF16_projection_MoE_weights": 0.0006240268907563026,
+            "draft_FP8_KV": 0.0013393351540616247,
+            "draft_NVFP4_head": 0.1574780056022409
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 362031349760,
+            "target_BF16_router_and_GDN_ab": 14095482880,
+            "target_NVFP4_shared": 20030423040.0,
+            "target_NVFP4_routed": 600912691200.0,
+            "target_FP8_KV_and_dynamic_scales": 49726835600.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 89024102400,
+            "target_NVFP4_fullhead": 80956293120.0,
+            "draft_BF16_projection_MoE_weights": 109499645952,
+            "draft_FP8_KV": 14688542208.0,
+            "draft_NVFP4_head": 242868879360.0
+          }
+        },
+        {
+          "different_experts_U": 32,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.21881640592903828,
+          "arithmetic100_tps": 4675.152192801105,
+          "bandwidth100_s": 5.947810784399906,
+          "bandwidth100_tps": 171.99605654624295,
+          "sequential_major_stage100_tps": 171.99605654624298,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.00825271335200747,
+            "target_BF16_router_and_GDN_ab": 0.00032131465919701214,
+            "target_NVFP4_shared": 0.00040587114845938376,
+            "target_NVFP4_routed": 0.00324696918767507,
+            "target_FP8_KV_and_dynamic_scales": 0.017857802054154995,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.022728784313725492,
+            "target_NVFP4_fullhead": 0.0065615835667600375,
+            "draft_BF16_projection_MoE_weights": 0.0006240268907563026,
+            "draft_FP8_KV": 0.0013393351540616247,
+            "draft_NVFP4_head": 0.1574780056022409
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 362031349760,
+            "target_BF16_router_and_GDN_ab": 14095482880,
+            "target_NVFP4_shared": 20030423040.0,
+            "target_NVFP4_routed": 640973537280.0,
+            "target_FP8_KV_and_dynamic_scales": 49726835600.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 89024102400,
+            "target_NVFP4_fullhead": 80956293120.0,
+            "draft_BF16_projection_MoE_weights": 109499645952,
+            "draft_FP8_KV": 14688542208.0,
+            "draft_NVFP4_head": 242868879360.0
+          }
+        }
+      ],
+      "assumptions": [
+        "Use actualcase MTPwork,not344roundsfor everycase",
+        "U8..32averagedistinctexpertsperlayerperverify; QKVandGQAqueriesreuseeachKVread",
+        "Draftheadrange131712..248320becausefull/shortlistcallcountsnotexported",
+        "Arithmetic necessarydotwork+7FLOPs/statecell/targetrow; ignorespadding,dequant,SFU,softmax,launch/sync andotherinstructions",
+        "Idealonce-readweight/KVmodel; no measuredphysicalDRAMbytesavailable; ignoresmostactivation/copytraffic andL2residual",
+        "Thus optimisticconditionalroofline references,not measured100pctutilization,completeexecutiontimeor anachievabletarget"
+      ]
+    },
+    {
+      "case": "decode-24k",
+      "R": 317,
+      "D": 951,
+      "T": 1268,
+      "average_context_assumption": 25087.5,
+      "arithmetic100_tps_range": [
+        4003.41947423992,
+        5923.655654534379
+      ],
+      "bandwidth100_tps_range": [
+        150.65103557470525,
+        235.15524057395282
+      ],
+      "branches": [
+        {
+          "different_experts_U": 8,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.17269741181139123,
+          "arithmetic100_tps": 5923.655654534379,
+          "bandwidth100_s": 4.350317677390999,
+          "bandwidth100_tps": 235.15524057395282,
+          "sequential_major_stage100_tps": 235.15524057395282,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009244205415499532,
+            "target_BF16_router_and_GDN_ab": 0.00035991783380018673,
+            "target_NVFP4_shared": 0.0004546330532212885,
+            "target_NVFP4_routed": 0.003637064425770308,
+            "target_FP8_KV_and_dynamic_scales": 0.029702100840336136,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.025459450980392158,
+            "target_NVFP4_fullhead": 0.007349901027077498,
+            "draft_BF16_projection_MoE_weights": 0.0006989983193277311,
+            "draft_FP8_KV": 0.0022276575630252103,
+            "draft_NVFP4_head": 0.09356348235294118
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 405526282240,
+            "target_BF16_router_and_GDN_ab": 15788933120,
+            "target_NVFP4_shared": 22436904960.0,
+            "target_NVFP4_routed": 179495239680.0,
+            "target_FP8_KV_and_dynamic_scales": 82708470000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 99719577600,
+            "target_NVFP4_fullhead": 90682490880.0,
+            "draft_BF16_projection_MoE_weights": 122655080448,
+            "draft_FP8_KV": 24430809600.0,
+            "draft_NVFP4_head": 144297345024.0
+          }
+        },
+        {
+          "different_experts_U": 16,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.17269741181139123,
+          "arithmetic100_tps": 5923.655654534379,
+          "bandwidth100_s": 5.0077516014416315,
+          "bandwidth100_tps": 204.28329546247838,
+          "sequential_major_stage100_tps": 204.28329546247832,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009244205415499532,
+            "target_BF16_router_and_GDN_ab": 0.00035991783380018673,
+            "target_NVFP4_shared": 0.0004546330532212885,
+            "target_NVFP4_routed": 0.003637064425770308,
+            "target_FP8_KV_and_dynamic_scales": 0.029702100840336136,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.025459450980392158,
+            "target_NVFP4_fullhead": 0.007349901027077498,
+            "draft_BF16_projection_MoE_weights": 0.0006989983193277311,
+            "draft_FP8_KV": 0.0022276575630252103,
+            "draft_NVFP4_head": 0.09356348235294118
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 405526282240,
+            "target_BF16_router_and_GDN_ab": 15788933120,
+            "target_NVFP4_shared": 22436904960.0,
+            "target_NVFP4_routed": 358990479360.0,
+            "target_FP8_KV_and_dynamic_scales": 82708470000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 99719577600,
+            "target_NVFP4_fullhead": 90682490880.0,
+            "draft_BF16_projection_MoE_weights": 122655080448,
+            "draft_FP8_KV": 24430809600.0,
+            "draft_NVFP4_head": 144297345024.0
+          }
+        },
+        {
+          "different_experts_U": 24,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.17269741181139123,
+          "arithmetic100_tps": 5923.655654534379,
+          "bandwidth100_s": 5.665185525492264,
+          "bandwidth100_tps": 180.5766104916941,
+          "sequential_major_stage100_tps": 180.57661049169408,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009244205415499532,
+            "target_BF16_router_and_GDN_ab": 0.00035991783380018673,
+            "target_NVFP4_shared": 0.0004546330532212885,
+            "target_NVFP4_routed": 0.003637064425770308,
+            "target_FP8_KV_and_dynamic_scales": 0.029702100840336136,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.025459450980392158,
+            "target_NVFP4_fullhead": 0.007349901027077498,
+            "draft_BF16_projection_MoE_weights": 0.0006989983193277311,
+            "draft_FP8_KV": 0.0022276575630252103,
+            "draft_NVFP4_head": 0.09356348235294118
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 405526282240,
+            "target_BF16_router_and_GDN_ab": 15788933120,
+            "target_NVFP4_shared": 22436904960.0,
+            "target_NVFP4_routed": 538485719040.0,
+            "target_FP8_KV_and_dynamic_scales": 82708470000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 99719577600,
+            "target_NVFP4_fullhead": 90682490880.0,
+            "draft_BF16_projection_MoE_weights": 122655080448,
+            "draft_FP8_KV": 24430809600.0,
+            "draft_NVFP4_head": 144297345024.0
+          }
+        },
+        {
+          "different_experts_U": 30,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.17269741181139123,
+          "arithmetic100_tps": 5923.655654534379,
+          "bandwidth100_s": 6.158260968530239,
+          "bandwidth100_tps": 166.11832548631892,
+          "sequential_major_stage100_tps": 166.11832548631892,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009244205415499532,
+            "target_BF16_router_and_GDN_ab": 0.00035991783380018673,
+            "target_NVFP4_shared": 0.0004546330532212885,
+            "target_NVFP4_routed": 0.003637064425770308,
+            "target_FP8_KV_and_dynamic_scales": 0.029702100840336136,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.025459450980392158,
+            "target_NVFP4_fullhead": 0.007349901027077498,
+            "draft_BF16_projection_MoE_weights": 0.0006989983193277311,
+            "draft_FP8_KV": 0.0022276575630252103,
+            "draft_NVFP4_head": 0.09356348235294118
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 405526282240,
+            "target_BF16_router_and_GDN_ab": 15788933120,
+            "target_NVFP4_shared": 22436904960.0,
+            "target_NVFP4_routed": 673107148800.0,
+            "target_FP8_KV_and_dynamic_scales": 82708470000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 99719577600,
+            "target_NVFP4_fullhead": 90682490880.0,
+            "draft_BF16_projection_MoE_weights": 122655080448,
+            "draft_FP8_KV": 24430809600.0,
+            "draft_NVFP4_head": 144297345024.0
+          }
+        },
+        {
+          "different_experts_U": 32,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.17269741181139123,
+          "arithmetic100_tps": 5923.655654534379,
+          "bandwidth100_s": 6.322619449542898,
+          "bandwidth100_tps": 161.8000273721929,
+          "sequential_major_stage100_tps": 161.8000273721929,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009244205415499532,
+            "target_BF16_router_and_GDN_ab": 0.00035991783380018673,
+            "target_NVFP4_shared": 0.0004546330532212885,
+            "target_NVFP4_routed": 0.003637064425770308,
+            "target_FP8_KV_and_dynamic_scales": 0.029702100840336136,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.025459450980392158,
+            "target_NVFP4_fullhead": 0.007349901027077498,
+            "draft_BF16_projection_MoE_weights": 0.0006989983193277311,
+            "draft_FP8_KV": 0.0022276575630252103,
+            "draft_NVFP4_head": 0.09356348235294118
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 405526282240,
+            "target_BF16_router_and_GDN_ab": 15788933120,
+            "target_NVFP4_shared": 22436904960.0,
+            "target_NVFP4_routed": 717980958720.0,
+            "target_FP8_KV_and_dynamic_scales": 82708470000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 99719577600,
+            "target_NVFP4_fullhead": 90682490880.0,
+            "draft_BF16_projection_MoE_weights": 122655080448,
+            "draft_FP8_KV": 24430809600.0,
+            "draft_NVFP4_head": 144297345024.0
+          }
+        },
+        {
+          "different_experts_U": 8,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.25553155410830997,
+          "arithmetic100_tps": 4003.41947423992,
+          "bandwidth100_s": 4.81822572802391,
+          "bandwidth100_tps": 212.3188197784086,
+          "sequential_major_stage100_tps": 212.31881977840857,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009244205415499532,
+            "target_BF16_router_and_GDN_ab": 0.00035991783380018673,
+            "target_NVFP4_shared": 0.0004546330532212885,
+            "target_NVFP4_routed": 0.003637064425770308,
+            "target_FP8_KV_and_dynamic_scales": 0.029702100840336136,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.025459450980392158,
+            "target_NVFP4_fullhead": 0.007349901027077498,
+            "draft_BF16_projection_MoE_weights": 0.0006989983193277311,
+            "draft_FP8_KV": 0.0022276575630252103,
+            "draft_NVFP4_head": 0.17639762464985995
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 405526282240,
+            "target_BF16_router_and_GDN_ab": 15788933120,
+            "target_NVFP4_shared": 22436904960.0,
+            "target_NVFP4_routed": 179495239680.0,
+            "target_FP8_KV_and_dynamic_scales": 82708470000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 99719577600,
+            "target_NVFP4_fullhead": 90682490880.0,
+            "draft_BF16_projection_MoE_weights": 122655080448,
+            "draft_FP8_KV": 24430809600.0,
+            "draft_NVFP4_head": 272047472640.0
+          }
+        },
+        {
+          "different_experts_U": 16,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.25553155410830997,
+          "arithmetic100_tps": 4003.41947423992,
+          "bandwidth100_s": 5.475659652074543,
+          "bandwidth100_tps": 186.82680535347367,
+          "sequential_major_stage100_tps": 186.82680535347365,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009244205415499532,
+            "target_BF16_router_and_GDN_ab": 0.00035991783380018673,
+            "target_NVFP4_shared": 0.0004546330532212885,
+            "target_NVFP4_routed": 0.003637064425770308,
+            "target_FP8_KV_and_dynamic_scales": 0.029702100840336136,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.025459450980392158,
+            "target_NVFP4_fullhead": 0.007349901027077498,
+            "draft_BF16_projection_MoE_weights": 0.0006989983193277311,
+            "draft_FP8_KV": 0.0022276575630252103,
+            "draft_NVFP4_head": 0.17639762464985995
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 405526282240,
+            "target_BF16_router_and_GDN_ab": 15788933120,
+            "target_NVFP4_shared": 22436904960.0,
+            "target_NVFP4_routed": 358990479360.0,
+            "target_FP8_KV_and_dynamic_scales": 82708470000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 99719577600,
+            "target_NVFP4_fullhead": 90682490880.0,
+            "draft_BF16_projection_MoE_weights": 122655080448,
+            "draft_FP8_KV": 24430809600.0,
+            "draft_NVFP4_head": 272047472640.0
+          }
+        },
+        {
+          "different_experts_U": 24,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.25553155410830997,
+          "arithmetic100_tps": 4003.41947423992,
+          "bandwidth100_s": 6.133093576125176,
+          "bandwidth100_tps": 166.79999861445464,
+          "sequential_major_stage100_tps": 166.7999986144546,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009244205415499532,
+            "target_BF16_router_and_GDN_ab": 0.00035991783380018673,
+            "target_NVFP4_shared": 0.0004546330532212885,
+            "target_NVFP4_routed": 0.003637064425770308,
+            "target_FP8_KV_and_dynamic_scales": 0.029702100840336136,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.025459450980392158,
+            "target_NVFP4_fullhead": 0.007349901027077498,
+            "draft_BF16_projection_MoE_weights": 0.0006989983193277311,
+            "draft_FP8_KV": 0.0022276575630252103,
+            "draft_NVFP4_head": 0.17639762464985995
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 405526282240,
+            "target_BF16_router_and_GDN_ab": 15788933120,
+            "target_NVFP4_shared": 22436904960.0,
+            "target_NVFP4_routed": 538485719040.0,
+            "target_FP8_KV_and_dynamic_scales": 82708470000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 99719577600,
+            "target_NVFP4_fullhead": 90682490880.0,
+            "draft_BF16_projection_MoE_weights": 122655080448,
+            "draft_FP8_KV": 24430809600.0,
+            "draft_NVFP4_head": 272047472640.0
+          }
+        },
+        {
+          "different_experts_U": 30,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.25553155410830997,
+          "arithmetic100_tps": 4003.41947423992,
+          "bandwidth100_s": 6.62616901916315,
+          "bandwidth100_tps": 154.38785171966524,
+          "sequential_major_stage100_tps": 154.3878517196652,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009244205415499532,
+            "target_BF16_router_and_GDN_ab": 0.00035991783380018673,
+            "target_NVFP4_shared": 0.0004546330532212885,
+            "target_NVFP4_routed": 0.003637064425770308,
+            "target_FP8_KV_and_dynamic_scales": 0.029702100840336136,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.025459450980392158,
+            "target_NVFP4_fullhead": 0.007349901027077498,
+            "draft_BF16_projection_MoE_weights": 0.0006989983193277311,
+            "draft_FP8_KV": 0.0022276575630252103,
+            "draft_NVFP4_head": 0.17639762464985995
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 405526282240,
+            "target_BF16_router_and_GDN_ab": 15788933120,
+            "target_NVFP4_shared": 22436904960.0,
+            "target_NVFP4_routed": 673107148800.0,
+            "target_FP8_KV_and_dynamic_scales": 82708470000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 99719577600,
+            "target_NVFP4_fullhead": 90682490880.0,
+            "draft_BF16_projection_MoE_weights": 122655080448,
+            "draft_FP8_KV": 24430809600.0,
+            "draft_NVFP4_head": 272047472640.0
+          }
+        },
+        {
+          "different_experts_U": 32,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.25553155410830997,
+          "arithmetic100_tps": 4003.41947423992,
+          "bandwidth100_s": 6.790527500175808,
+          "bandwidth100_tps": 150.65103557470525,
+          "sequential_major_stage100_tps": 150.65103557470522,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.009244205415499532,
+            "target_BF16_router_and_GDN_ab": 0.00035991783380018673,
+            "target_NVFP4_shared": 0.0004546330532212885,
+            "target_NVFP4_routed": 0.003637064425770308,
+            "target_FP8_KV_and_dynamic_scales": 0.029702100840336136,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.025459450980392158,
+            "target_NVFP4_fullhead": 0.007349901027077498,
+            "draft_BF16_projection_MoE_weights": 0.0006989983193277311,
+            "draft_FP8_KV": 0.0022276575630252103,
+            "draft_NVFP4_head": 0.17639762464985995
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 405526282240,
+            "target_BF16_router_and_GDN_ab": 15788933120,
+            "target_NVFP4_shared": 22436904960.0,
+            "target_NVFP4_routed": 717980958720.0,
+            "target_FP8_KV_and_dynamic_scales": 82708470000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 99719577600,
+            "target_NVFP4_fullhead": 90682490880.0,
+            "draft_BF16_projection_MoE_weights": 122655080448,
+            "draft_FP8_KV": 24430809600.0,
+            "draft_NVFP4_head": 272047472640.0
+          }
+        }
+      ],
+      "assumptions": [
+        "Use actualcase MTPwork,not344roundsfor everycase",
+        "U8..32averagedistinctexpertsperlayerperverify; QKVandGQAqueriesreuseeachKVread",
+        "Draftheadrange131712..248320becausefull/shortlistcallcountsnotexported",
+        "Arithmetic necessarydotwork+7FLOPs/statecell/targetrow; ignorespadding,dequant,SFU,softmax,launch/sync andotherinstructions",
+        "Idealonce-readweight/KVmodel; no measuredphysicalDRAMbytesavailable; ignoresmostactivation/copytraffic andL2residual",
+        "Thus optimisticconditionalroofline references,not measured100pctutilization,completeexecutiontimeor anachievabletarget"
+      ]
+    },
+    {
+      "case": "decode-32k",
+      "R": 260,
+      "D": 780,
+      "T": 1040,
+      "average_context_assumption": 33279.5,
+      "arithmetic100_tps_range": [
+        4689.740444938437,
+        6811.097240870687
+      ],
+      "bandwidth100_tps_range": [
+        180.27652054925673,
+        278.505127706983
+      ],
+      "branches": [
+        {
+          "different_experts_U": 8,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.1501960644257703,
+          "arithmetic100_tps": 6811.097240870687,
+          "bandwidth100_s": 3.6731819210032817,
+          "bandwidth100_tps": 278.505127706983,
+          "sequential_major_stage100_tps": 278.505127706983,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.007581998132586368,
+            "target_BF16_router_and_GDN_ab": 0.00029520074696545284,
+            "target_NVFP4_shared": 0.00037288515406162467,
+            "target_NVFP4_routed": 0.0029830812324929974,
+            "target_FP8_KV_and_dynamic_scales": 0.03231622782446312,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.02088156862745098,
+            "target_NVFP4_fullhead": 0.006028309990662932,
+            "draft_BF16_projection_MoE_weights": 0.0005733109243697479,
+            "draft_FP8_KV": 0.002423717086834734,
+            "draft_NVFP4_head": 0.07673976470588235
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 332608307200,
+            "target_BF16_router_and_GDN_ab": 12949913600,
+            "target_NVFP4_shared": 18402508800.0,
+            "target_NVFP4_routed": 147220070400.0,
+            "target_FP8_KV_and_dynamic_scales": 89987768000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 81788928000,
+            "target_NVFP4_fullhead": 74376806400.0,
+            "draft_BF16_projection_MoE_weights": 100600381440,
+            "draft_FP8_KV": 26581002240.0,
+            "draft_NVFP4_head": 118351134720.0
+          }
+        },
+        {
+          "different_experts_U": 16,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.1501960644257703,
+          "arithmetic100_tps": 6811.097240870687,
+          "bandwidth100_s": 4.212402174167838,
+          "bandwidth100_tps": 242.85430443309798,
+          "sequential_major_stage100_tps": 242.85430443309792,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.007581998132586368,
+            "target_BF16_router_and_GDN_ab": 0.00029520074696545284,
+            "target_NVFP4_shared": 0.00037288515406162467,
+            "target_NVFP4_routed": 0.0029830812324929974,
+            "target_FP8_KV_and_dynamic_scales": 0.03231622782446312,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.02088156862745098,
+            "target_NVFP4_fullhead": 0.006028309990662932,
+            "draft_BF16_projection_MoE_weights": 0.0005733109243697479,
+            "draft_FP8_KV": 0.002423717086834734,
+            "draft_NVFP4_head": 0.07673976470588235
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 332608307200,
+            "target_BF16_router_and_GDN_ab": 12949913600,
+            "target_NVFP4_shared": 18402508800.0,
+            "target_NVFP4_routed": 294440140800.0,
+            "target_FP8_KV_and_dynamic_scales": 89987768000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 81788928000,
+            "target_NVFP4_fullhead": 74376806400.0,
+            "draft_BF16_projection_MoE_weights": 100600381440,
+            "draft_FP8_KV": 26581002240.0,
+            "draft_NVFP4_head": 118351134720.0
+          }
+        },
+        {
+          "different_experts_U": 24,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.1501960644257703,
+          "arithmetic100_tps": 6811.097240870687,
+          "bandwidth100_s": 4.7516224273323955,
+          "bandwidth100_tps": 215.29488414640755,
+          "sequential_major_stage100_tps": 215.29488414640755,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.007581998132586368,
+            "target_BF16_router_and_GDN_ab": 0.00029520074696545284,
+            "target_NVFP4_shared": 0.00037288515406162467,
+            "target_NVFP4_routed": 0.0029830812324929974,
+            "target_FP8_KV_and_dynamic_scales": 0.03231622782446312,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.02088156862745098,
+            "target_NVFP4_fullhead": 0.006028309990662932,
+            "draft_BF16_projection_MoE_weights": 0.0005733109243697479,
+            "draft_FP8_KV": 0.002423717086834734,
+            "draft_NVFP4_head": 0.07673976470588235
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 332608307200,
+            "target_BF16_router_and_GDN_ab": 12949913600,
+            "target_NVFP4_shared": 18402508800.0,
+            "target_NVFP4_routed": 441660211200.0,
+            "target_FP8_KV_and_dynamic_scales": 89987768000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 81788928000,
+            "target_NVFP4_fullhead": 74376806400.0,
+            "draft_BF16_projection_MoE_weights": 100600381440,
+            "draft_FP8_KV": 26581002240.0,
+            "draft_NVFP4_head": 118351134720.0
+          }
+        },
+        {
+          "different_experts_U": 30,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.1501960644257703,
+          "arithmetic100_tps": 6811.097240870687,
+          "bandwidth100_s": 5.156037617205813,
+          "bandwidth100_tps": 198.40817231166548,
+          "sequential_major_stage100_tps": 198.40817231166548,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.007581998132586368,
+            "target_BF16_router_and_GDN_ab": 0.00029520074696545284,
+            "target_NVFP4_shared": 0.00037288515406162467,
+            "target_NVFP4_routed": 0.0029830812324929974,
+            "target_FP8_KV_and_dynamic_scales": 0.03231622782446312,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.02088156862745098,
+            "target_NVFP4_fullhead": 0.006028309990662932,
+            "draft_BF16_projection_MoE_weights": 0.0005733109243697479,
+            "draft_FP8_KV": 0.002423717086834734,
+            "draft_NVFP4_head": 0.07673976470588235
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 332608307200,
+            "target_BF16_router_and_GDN_ab": 12949913600,
+            "target_NVFP4_shared": 18402508800.0,
+            "target_NVFP4_routed": 552075264000.0,
+            "target_FP8_KV_and_dynamic_scales": 89987768000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 81788928000,
+            "target_NVFP4_fullhead": 74376806400.0,
+            "draft_BF16_projection_MoE_weights": 100600381440,
+            "draft_FP8_KV": 26581002240.0,
+            "draft_NVFP4_head": 118351134720.0
+          }
+        },
+        {
+          "different_experts_U": 32,
+          "draft_head": 131712,
+          "arithmetic100_s": 0.1501960644257703,
+          "arithmetic100_tps": 6811.097240870687,
+          "bandwidth100_s": 5.290842680496953,
+          "bandwidth100_tps": 193.35294239062742,
+          "sequential_major_stage100_tps": 193.35294239062742,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.007581998132586368,
+            "target_BF16_router_and_GDN_ab": 0.00029520074696545284,
+            "target_NVFP4_shared": 0.00037288515406162467,
+            "target_NVFP4_routed": 0.0029830812324929974,
+            "target_FP8_KV_and_dynamic_scales": 0.03231622782446312,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.02088156862745098,
+            "target_NVFP4_fullhead": 0.006028309990662932,
+            "draft_BF16_projection_MoE_weights": 0.0005733109243697479,
+            "draft_FP8_KV": 0.002423717086834734,
+            "draft_NVFP4_head": 0.07673976470588235
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 332608307200,
+            "target_BF16_router_and_GDN_ab": 12949913600,
+            "target_NVFP4_shared": 18402508800.0,
+            "target_NVFP4_routed": 588880281600.0,
+            "target_FP8_KV_and_dynamic_scales": 89987768000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 81788928000,
+            "target_NVFP4_fullhead": 74376806400.0,
+            "draft_BF16_projection_MoE_weights": 100600381440,
+            "draft_FP8_KV": 26581002240.0,
+            "draft_NVFP4_head": 118351134720.0
+          }
+        },
+        {
+          "different_experts_U": 8,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.2181357394957983,
+          "arithmetic100_tps": 4689.740444938437,
+          "bandwidth100_s": 4.056955085560244,
+          "bandwidth100_tps": 252.1595577040334,
+          "sequential_major_stage100_tps": 252.1595577040334,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.007581998132586368,
+            "target_BF16_router_and_GDN_ab": 0.00029520074696545284,
+            "target_NVFP4_shared": 0.00037288515406162467,
+            "target_NVFP4_routed": 0.0029830812324929974,
+            "target_FP8_KV_and_dynamic_scales": 0.03231622782446312,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.02088156862745098,
+            "target_NVFP4_fullhead": 0.006028309990662932,
+            "draft_BF16_projection_MoE_weights": 0.0005733109243697479,
+            "draft_FP8_KV": 0.002423717086834734,
+            "draft_NVFP4_head": 0.14467943977591036
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 332608307200,
+            "target_BF16_router_and_GDN_ab": 12949913600,
+            "target_NVFP4_shared": 18402508800.0,
+            "target_NVFP4_routed": 147220070400.0,
+            "target_FP8_KV_and_dynamic_scales": 89987768000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 81788928000,
+            "target_NVFP4_fullhead": 74376806400.0,
+            "draft_BF16_projection_MoE_weights": 100600381440,
+            "draft_FP8_KV": 26581002240.0,
+            "draft_NVFP4_head": 223130419200.0
+          }
+        },
+        {
+          "different_experts_U": 16,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.2181357394957983,
+          "arithmetic100_tps": 4689.740444938437,
+          "bandwidth100_s": 4.596175338724801,
+          "bandwidth100_tps": 222.57636504438258,
+          "sequential_major_stage100_tps": 222.57636504438258,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.007581998132586368,
+            "target_BF16_router_and_GDN_ab": 0.00029520074696545284,
+            "target_NVFP4_shared": 0.00037288515406162467,
+            "target_NVFP4_routed": 0.0029830812324929974,
+            "target_FP8_KV_and_dynamic_scales": 0.03231622782446312,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.02088156862745098,
+            "target_NVFP4_fullhead": 0.006028309990662932,
+            "draft_BF16_projection_MoE_weights": 0.0005733109243697479,
+            "draft_FP8_KV": 0.002423717086834734,
+            "draft_NVFP4_head": 0.14467943977591036
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 332608307200,
+            "target_BF16_router_and_GDN_ab": 12949913600,
+            "target_NVFP4_shared": 18402508800.0,
+            "target_NVFP4_routed": 294440140800.0,
+            "target_FP8_KV_and_dynamic_scales": 89987768000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 81788928000,
+            "target_NVFP4_fullhead": 74376806400.0,
+            "draft_BF16_projection_MoE_weights": 100600381440,
+            "draft_FP8_KV": 26581002240.0,
+            "draft_NVFP4_head": 223130419200.0
+          }
+        },
+        {
+          "different_experts_U": 24,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.2181357394957983,
+          "arithmetic100_tps": 4689.740444938437,
+          "bandwidth100_s": 5.135395591889358,
+          "bandwidth100_tps": 199.20568565656092,
+          "sequential_major_stage100_tps": 199.20568565656095,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.007581998132586368,
+            "target_BF16_router_and_GDN_ab": 0.00029520074696545284,
+            "target_NVFP4_shared": 0.00037288515406162467,
+            "target_NVFP4_routed": 0.0029830812324929974,
+            "target_FP8_KV_and_dynamic_scales": 0.03231622782446312,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.02088156862745098,
+            "target_NVFP4_fullhead": 0.006028309990662932,
+            "draft_BF16_projection_MoE_weights": 0.0005733109243697479,
+            "draft_FP8_KV": 0.002423717086834734,
+            "draft_NVFP4_head": 0.14467943977591036
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 332608307200,
+            "target_BF16_router_and_GDN_ab": 12949913600,
+            "target_NVFP4_shared": 18402508800.0,
+            "target_NVFP4_routed": 441660211200.0,
+            "target_FP8_KV_and_dynamic_scales": 89987768000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 81788928000,
+            "target_NVFP4_fullhead": 74376806400.0,
+            "draft_BF16_projection_MoE_weights": 100600381440,
+            "draft_FP8_KV": 26581002240.0,
+            "draft_NVFP4_head": 223130419200.0
+          }
+        },
+        {
+          "different_experts_U": 30,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.2181357394957983,
+          "arithmetic100_tps": 4689.740444938437,
+          "bandwidth100_s": 5.5398107817627755,
+          "bandwidth100_tps": 184.66334687237818,
+          "sequential_major_stage100_tps": 184.6633468723782,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.007581998132586368,
+            "target_BF16_router_and_GDN_ab": 0.00029520074696545284,
+            "target_NVFP4_shared": 0.00037288515406162467,
+            "target_NVFP4_routed": 0.0029830812324929974,
+            "target_FP8_KV_and_dynamic_scales": 0.03231622782446312,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.02088156862745098,
+            "target_NVFP4_fullhead": 0.006028309990662932,
+            "draft_BF16_projection_MoE_weights": 0.0005733109243697479,
+            "draft_FP8_KV": 0.002423717086834734,
+            "draft_NVFP4_head": 0.14467943977591036
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 332608307200,
+            "target_BF16_router_and_GDN_ab": 12949913600,
+            "target_NVFP4_shared": 18402508800.0,
+            "target_NVFP4_routed": 552075264000.0,
+            "target_FP8_KV_and_dynamic_scales": 89987768000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 81788928000,
+            "target_NVFP4_fullhead": 74376806400.0,
+            "draft_BF16_projection_MoE_weights": 100600381440,
+            "draft_FP8_KV": 26581002240.0,
+            "draft_NVFP4_head": 223130419200.0
+          }
+        },
+        {
+          "different_experts_U": 32,
+          "draft_head": 248320,
+          "arithmetic100_s": 0.2181357394957983,
+          "arithmetic100_tps": 4689.740444938437,
+          "bandwidth100_s": 5.674615845053915,
+          "bandwidth100_tps": 180.27652054925673,
+          "sequential_major_stage100_tps": 180.27652054925676,
+          "phase_compute100_s": {
+            "target_FP8_projection_weights": 0.007581998132586368,
+            "target_BF16_router_and_GDN_ab": 0.00029520074696545284,
+            "target_NVFP4_shared": 0.00037288515406162467,
+            "target_NVFP4_routed": 0.0029830812324929974,
+            "target_FP8_KV_and_dynamic_scales": 0.03231622782446312,
+            "target_FP32_GDNstate_initial_and_checkpoints": 0.02088156862745098,
+            "target_NVFP4_fullhead": 0.006028309990662932,
+            "draft_BF16_projection_MoE_weights": 0.0005733109243697479,
+            "draft_FP8_KV": 0.002423717086834734,
+            "draft_NVFP4_head": 0.14467943977591036
+          },
+          "read_once_bytes": {
+            "target_FP8_projection_weights": 332608307200,
+            "target_BF16_router_and_GDN_ab": 12949913600,
+            "target_NVFP4_shared": 18402508800.0,
+            "target_NVFP4_routed": 588880281600.0,
+            "target_FP8_KV_and_dynamic_scales": 89987768000.0,
+            "target_FP32_GDNstate_initial_and_checkpoints": 81788928000,
+            "target_NVFP4_fullhead": 74376806400.0,
+            "draft_BF16_projection_MoE_weights": 100600381440,
+            "draft_FP8_KV": 26581002240.0,
+            "draft_NVFP4_head": 223130419200.0
+          }
+        }
+      ],
+      "assumptions": [
+        "Use actualcase MTPwork,not344roundsfor everycase",
+        "U8..32averagedistinctexpertsperlayerperverify; QKVandGQAqueriesreuseeachKVread",
+        "Draftheadrange131712..248320becausefull/shortlistcallcountsnotexported",
+        "Arithmetic necessarydotwork+7FLOPs/statecell/targetrow; ignorespadding,dequant,SFU,softmax,launch/sync andotherinstructions",
+        "Idealonce-readweight/KVmodel; no measuredphysicalDRAMbytesavailable; ignoresmostactivation/copytraffic andL2residual",
+        "Thus optimisticconditionalroofline references,not measured100pctutilization,completeexecutiontimeor anachievabletarget"
+      ]
+    }
+  ]
+}

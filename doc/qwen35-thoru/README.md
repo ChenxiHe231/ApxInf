@@ -1,6 +1,8 @@
 # Qwen3.6-35B-A3B-NVFP4 on Thor-U
 
 
+Latest AIOS benchmark snapshot and conditional roofline references: [ApxInf6.0 on Thor-U](AIOS_APXINF6_THORU_20261210.md).
+
 Current-main integration and validation limits: [Final branch rebase](REBASE_MAIN.md).
 This guide covers the `Qwen3.6-35B-A3B-NVFP4` checkpoint installed on Thor-U.
 Its Hugging Face architecture metadata remains `qwen3_5_moe`, so the internal
@@ -363,8 +365,11 @@ Stage All/WMMA path passes a separate
 scalar Decode changes by -0.18% within measurement noise; the two MTP cases
 improve by 1.37% and 1.16%. Each arm uses 2 warmups and 10 scored requests, with
 identical outputs and MTP work. These numbers compare against optimized Final,
-not #268's separate SIMT operator baseline. SM101 remains unvalidated for the
-new integration.
+not #268's separate SIMT operator baseline. SM101 head/Graph/lifetime and native FP8 contracts, plus a fresh11-case
+AIOS benchmark matrix, are recorded in the
+[2026-12-10 Thor-U snapshot](AIOS_APXINF6_THORU_20261210.md). This establishes
+that integration scope; it is not a paired SM101 performance A/B against
+the pre-restoration implementation.
 Real-checkpoint head tests at M=1/2/3/4 match the legacy path with max_abs=0 and
 exact eager/Graph replay. Synthetic tests cover arbitrary row decomposition,
 weight/scale permutations, storage-budget rejection, shared slices, live global

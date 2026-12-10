@@ -1080,3 +1080,42 @@ Model ELF and native archive hashes remain unchanged; this is a test fix,
 not a model performance improvement. The old supplementary FP8 C++ fixture
 also required its Spec metadata updated from ABI9 to current ABI10; its
 initial invalid-Spec rejection occurred before numerical execution.
+
+### AIOS6 fresh Thor-U matrix completed
+
+Runtime Final a9a96786, SM10114SM/CUDA12.8, GPU1530MHz, NVFP4 MoE, static
+FP8 major projections, dynamicFP8 target KV/FP8 draft KV, fixedMTP3/greedy,
+Graph/fullGDN.11cases each2warm+10scored, median;132rows with repeat-stable
+outputs/MTP work, frozen recipes, no fallback/autotune.
+
+- cold-8k: 1194.333166 ms.
+- cold-16k: 2744.050120 ms.
+- append-4k: 567.805198 ms.
+- append-8k: 607.336380 ms.
+- append-16k: 671.138176 ms.
+- append-32k: 795.205319 ms.
+- decode-4k: 118.092269 token/s.
+- decode-8k: 111.905303 token/s.
+- decode-16k: 133.296901 token/s.
+- decode-24k: 108.231636 token/s.
+- decode-32k: 131.504744 token/s.
+
+Historical1.0–5.0/TRT remain user-supplied observations, with hardware recalled
+as probablyThor-U but unconfirmed and original inputs/configuration unverified.
+The new snapshot is not uniformly faster; no paired code gain is inferred from
+those historical differences. The two recently accepted SM110 optimizations
+retain their original qualification domain. This matrix is release/integration
+validation, not a new Thor-U performance optimization.
+
+The supplementary FP8 fixture passes all8cases after correcting ABI metadata
+and migrating only compatible layout0/1 recipe keys9→10, without changing
+choices or accuracy thresholds. Prepared-head/Graph/lifetime and canonical
+contracts pass; head memcheck reports0errors. Model ELFs/native archive are
+hash-identical before/after. GPU/CPU clock policy and initial7380HugeTLBpages
+restored, no own remaining CUDA process or staging files. Raw run463MiB before
+content deduplication, retained through2027-01-09.
+
+Maintained result: [AIOS6 Thor-U matrix and conditional roofline](AIOS_APXINF6_THORU_20261210.md).
+Theoretical numbers cover declared necessary work/ideal once-read traffic;
+omitted GDN-prefill core/SFU/padding/temporary traffic prevent interpreting
+them as a complete achievable end-to-end ceiling. D19 remains paused.
