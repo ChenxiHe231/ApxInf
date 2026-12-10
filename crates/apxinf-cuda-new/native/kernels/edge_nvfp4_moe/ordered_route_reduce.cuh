@@ -3,6 +3,8 @@
 #include <cuda_runtime.h>
 #include <cstddef>
 #include <cstdint>
+#include "../custom/storage_precision.cuh"
+#include <type_traits>
 
 namespace apxinf::experimental::ordered_route_reduce {
 constexpr unsigned kSlots = 8;
@@ -12,13 +14,15 @@ constexpr unsigned kThreads = 256;
 // BF16-bit buffer; hidden>0, all eight source words exist and are finite BF16.
 // Explicit PTX add.rn.f32 (without FTZ) fixes each rounding point even when the
 // enclosing translation unit uses --use_fast_math. volatile prevents reassociation.
+template<class T=__nv_bfloat16>
 static __device__ __forceinline__ float ordered_eight_sum(
     const uint16_t* token_slot0_column, size_t hidden) {
   float accumulator = __uint_as_float(0U);  // Explicit +0 initial state.
 #pragma unroll
   for (unsigned slot = 0; slot < kSlots; ++slot) {
-    const float value = __uint_as_float(
-        static_cast<uint32_t>(token_slot0_column[slot * hidden]) << 16);
+    const float value = std::is_same<T,__nv_bfloat16>::value
+        ? __uint_as_float(static_cast<uint32_t>(token_slot0_column[slot * hidden]) << 16)
+        : apxinf::cuda_new::StoragePrecision<T>::load(*reinterpret_cast<const T*>(token_slot0_column + slot * hidden));
     float next;
     asm volatile("add.rn.f32 %0, %1, %2;"
                  : "=f"(next) : "f"(accumulator), "f"(value));
@@ -38,6 +42,7 @@ static __device__ __forceinline__ uint16_t bf16_rne(float value) {
 // nonaliasing, capacities and lifetime before launch. Source is [token,slot,H],
 // destination and optional diagnostic FP32 bits are [token,H]. No atomics.
 // Rounded and raw writes each cover exactly live_elements, including tails.
+template<class T=__nv_bfloat16>
 static __global__ void ordered_route_reduce_kernel(
     const uint16_t* __restrict__ expanded,
     uint16_t* __restrict__ output,
@@ -47,8 +52,9 @@ static __global__ void ordered_route_reduce_kernel(
   if (index >= live_elements) return;
   const size_t token = index / hidden;
   const size_t column = index % hidden;
-  const float value = ordered_eight_sum(expanded + token * kSlots * hidden + column, hidden);
-  output[index] = bf16_rne(value);
+  const float value = ordered_eight_sum<T>(expanded + token * kSlots * hidden + column, hidden);
+  if constexpr(std::is_same<T,__nv_bfloat16>::value) output[index]=bf16_rne(value);
+  else output[index]=apxinf::cuda_new::StoragePrecision<T>::bits(apxinf::cuda_new::StoragePrecision<T>::round(value));
   if (fp32_bits != nullptr) fp32_bits[index] = __float_as_uint(value);
 }
 }  // namespace apxinf::experimental::ordered_route_reduce

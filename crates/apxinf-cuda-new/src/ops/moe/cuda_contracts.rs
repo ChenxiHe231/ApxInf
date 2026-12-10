@@ -248,6 +248,7 @@ pub(crate) fn normalize_edge_bf16_decode(
     ctx: &CudaContext,
     args: EdgeBf16DecodeMoeArgs<'_>,
 ) -> Result<NormalizedEdgeBf16Decode> {
+    let storage = crate::ops::mlp::storage_dtype(args.input)?;
     let shape = args.input.shape().dims();
     if shape.len() != 2 || shape[0] != 1 {
         return Err(invalid(
@@ -255,8 +256,9 @@ pub(crate) fn normalize_edge_bf16_decode(
         ));
     }
     let hidden = shape[1];
-    let spec = edge_bf16_decode_spec(args.config, hidden, args.intermediate)?;
-    let input = tensor_storage(ctx, args.input, DType::BF16, &[1, hidden])?;
+    let mut spec = edge_bf16_decode_spec(args.config, hidden, args.intermediate)?;
+    spec.dtype = dtype(storage)?;
+    let input = tensor_storage(ctx, args.input, storage, &[1, hidden])?;
     let expert_ids = tensor_storage(ctx, args.expert_ids, DType::I32, &[1, args.config.top_k])?;
     let expert_weights = tensor_storage(
         ctx,
@@ -267,16 +269,16 @@ pub(crate) fn normalize_edge_bf16_decode(
     let fc1_weight = tensor_storage(
         ctx,
         args.weights.fc1_weight,
-        DType::BF16,
+        storage,
         &[args.config.experts, 2 * args.intermediate, hidden],
     )?;
     let fc2_weight = tensor_storage(
         ctx,
         args.weights.fc2_weight,
-        DType::BF16,
+        storage,
         &[args.config.experts, hidden, args.intermediate],
     )?;
-    let output = tensor_storage(ctx, args.output, DType::BF16, &[1, hidden])?;
+    let output = tensor_storage(ctx, args.output, storage, &[1, hidden])?;
     if args.workspace.device() != ctx.device_id() {
         return Err(invalid(
             "Edge BF16 decode workspace is on the wrong CUDA device",
@@ -369,13 +371,15 @@ pub(crate) fn normalize_edge_nvfp4(
     ctx: &CudaContext,
     args: EdgeNvfp4MoeArgs<'_>,
 ) -> Result<NormalizedEdgeNvfp4> {
+    let storage = crate::ops::mlp::storage_dtype(args.input)?;
     let shape = args.input.shape().dims();
     if shape.len() != 2 {
         return Err(invalid("Edge NVFP4 input must have shape [tokens, hidden]"));
     }
     let (tokens, hidden) = (shape[0], shape[1]);
-    let spec = edge_spec(args.config, tokens, hidden, args.intermediate)?;
-    let input = tensor_storage(ctx, args.input, DType::BF16, &[tokens, hidden])?;
+    let mut spec = edge_spec(args.config, tokens, hidden, args.intermediate)?;
+    spec.dtype = dtype(storage)?;
+    let input = tensor_storage(ctx, args.input, storage, &[tokens, hidden])?;
     let expert_ids = tensor_storage(
         ctx,
         args.expert_ids,
@@ -434,7 +438,7 @@ pub(crate) fn normalize_edge_nvfp4(
     let fc2_alpha = tensor_storage(ctx, args.weights.fc2_alpha, DType::F32, &[experts])?;
     let down_input_scale =
         tensor_storage(ctx, args.weights.down_input_scale, DType::F32, &[experts])?;
-    let output = tensor_storage(ctx, args.output, DType::BF16, &[tokens, hidden])?;
+    let output = tensor_storage(ctx, args.output, storage, &[tokens, hidden])?;
     if args.workspace.device() != ctx.device_id() {
         return Err(invalid("Edge NVFP4 workspace is on the wrong CUDA device"));
     }

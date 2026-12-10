@@ -26,3 +26,13 @@ mod fixed_launchers {
     }
 }
 pub(crate) use fixed_launchers::*;
+
+unsafe extern "C" {
+    pub(crate) fn apxinf_sampling_argmax_f16(
+        logits: *const c_void,
+        index: *mut c_void,
+        count: i64,
+        remap: *const c_void,
+        stream: CudaStream,
+    ) -> i32;
+}

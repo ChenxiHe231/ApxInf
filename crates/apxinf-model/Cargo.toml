@@ -121,3 +121,7 @@ required-features = ["cuda"]
 [[example]]
 name = "clef_decision_index"
 required-features = ["mlx"]
+
+[[example]]
+name = "qwen35_precision_compare"
+required-features = ["qwen35-cuda"]

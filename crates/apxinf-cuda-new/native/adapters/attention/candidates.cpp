@@ -188,7 +188,6 @@ bool supports_fa2(const Spec& spec) {
   const bool bf16_supported =
       spec.dtype == APXINF_DTYPE_BF16 && fa2_head_dim_supported(spec);
   const bool f16_supported = spec.dtype == APXINF_DTYPE_F16 &&
-                             spec.mask == APXINF_ATTENTION_MASK_NONE &&
                              fa2_head_dim_supported(spec);
   const bool supported = layout_supported &&
                          spec.qkv_layout ==

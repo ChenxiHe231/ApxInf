@@ -31,29 +31,34 @@ fn report_repeat_divergence(
     expected: &[u32],
     actual: &[u32],
 ) -> usize {
-    let first_diff = expected.iter().zip(actual)
+    let first_diff = expected
+        .iter()
+        .zip(actual)
         .position(|(a, b)| a != b)
         .unwrap_or(expected.len().min(actual.len()));
     let start = first_diff.saturating_sub(3);
     let expected_start = start.min(expected.len());
     let actual_start = start.min(actual.len());
-    eprintln!("{}", json!({
-        "schema": "apxinf.qwen35.benchmark.repeat_divergence.v1",
-        "benchmark": "context",
-        "mode": mode,
-        "iteration": iteration,
-        "warmup": warmup,
-        "allow_repeat_divergence": allow_repeat_divergence,
-        "first_diff": first_diff,
-        "expected_output_tokens": expected.len(),
-        "actual_output_tokens": actual.len(),
-        "expected_digest_fnv1a64": format!("{:016x}", token_digest(expected)),
-        "actual_digest_fnv1a64": format!("{:016x}", token_digest(actual)),
-        "expected_first_diff_token": expected.get(first_diff),
-        "actual_first_diff_token": actual.get(first_diff),
-        "expected_window": {"start": expected_start, "tokens": &expected[expected_start..expected_start.saturating_add(8).min(expected.len())]},
-        "actual_window": {"start": actual_start, "tokens": &actual[actual_start..actual_start.saturating_add(8).min(actual.len())]},
-    }));
+    eprintln!(
+        "{}",
+        json!({
+            "schema": "apxinf.qwen35.benchmark.repeat_divergence.v1",
+            "benchmark": "context",
+            "mode": mode,
+            "iteration": iteration,
+            "warmup": warmup,
+            "allow_repeat_divergence": allow_repeat_divergence,
+            "first_diff": first_diff,
+            "expected_output_tokens": expected.len(),
+            "actual_output_tokens": actual.len(),
+            "expected_digest_fnv1a64": format!("{:016x}", token_digest(expected)),
+            "actual_digest_fnv1a64": format!("{:016x}", token_digest(actual)),
+            "expected_first_diff_token": expected.get(first_diff),
+            "actual_first_diff_token": actual.get(first_diff),
+            "expected_window": {"start": expected_start, "tokens": &expected[expected_start..expected_start.saturating_add(8).min(expected.len())]},
+            "actual_window": {"start": actual_start, "tokens": &actual[actual_start..actual_start.saturating_add(8).min(actual.len())]},
+        })
+    );
     first_diff
 }
 
@@ -183,10 +188,19 @@ fn run_mode(
         if let Some(expected) = &canonical_tokens {
             if expected != &tokens {
                 let first_diff = report_repeat_divergence(
-                    mode.name(), iteration, warmup, allow_repeat_divergence, expected, &tokens,
+                    mode.name(),
+                    iteration,
+                    warmup,
+                    allow_repeat_divergence,
+                    expected,
+                    &tokens,
                 );
                 if !allow_repeat_divergence {
-                    return Err(format!("{} output changed across repeats at token {first_diff}", mode.name()).into());
+                    return Err(format!(
+                        "{} output changed across repeats at token {first_diff}",
+                        mode.name()
+                    )
+                    .into());
                 }
                 repeat_diverged = true;
                 if warmup {
@@ -350,8 +364,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         backend,
         capacity,
         Qwen35ExecutionOptions {
+            activation_storage: string_arg(&args, "--qwen35-activation-storage", "bf16").parse()?,
             moe_activation,
             kv_cache,
+            draft_kv_cache: string_arg(&args, "--qwen35-draft-kv-cache", "fp8").parse()?,
         },
         autotune,
         tuning_path.clone(),
@@ -372,6 +388,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "recipe_audit_required": true,
             "tuning_dir": tuning_path,
             "qwen35_moe_activation": moe_activation.as_str(),
+            "qwen35_activation_storage": string_arg(&args,"--qwen35-activation-storage","bf16"),
             "qwen35_kv_cache": kv_cache.as_str(),
             "temperature": 0.0,
             "sampling_mode": "greedy",
@@ -379,8 +396,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "mtp_enabled": !matches!(benchmark_mode, BenchmarkMode::Scalar),
             "mtp_strategy": if matches!(benchmark_mode, BenchmarkMode::Scalar) { "disabled" } else { "fixed" },
             "mtp_depth": (!matches!(benchmark_mode, BenchmarkMode::Scalar)).then_some(MTP_LOOKAHEAD),
-            "draft_kv_dtype": "fp8",
-            "draft_kv_scale": 1.0,
+            "draft_kv_dtype": string_arg(&args,"--qwen35-draft-kv-cache","fp8"),
+            "draft_kv_scale": (string_arg(&args,"--qwen35-draft-kv-cache","fp8")=="fp8").then_some(1.0),
             "fixed_depth": (!matches!(benchmark_mode, BenchmarkMode::Scalar)).then_some(MTP_LOOKAHEAD),
             "allow_repeat_divergence": allow_repeat_divergence,
             "input_seed_hex": format!("{:016x}", INPUT_SEED),
@@ -414,6 +431,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 profiling,
                 allow_repeat_divergence,
             )?;
+            if let Some(path) = benchmark::optional_path(&args, "--tokens-output")? {
+                std::fs::write(path, serde_json::to_vec(&scalar.canonical_tokens)?)?;
+            }
             println!("{}", scalar.summary);
         }
         BenchmarkMode::Mtp => {
@@ -429,6 +449,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 profiling,
                 allow_repeat_divergence,
             )?;
+            if let Some(path) = benchmark::optional_path(&args, "--tokens-output")? {
+                std::fs::write(path, serde_json::to_vec(&mtp.canonical_tokens)?)?;
+            }
             println!("{}", mtp.summary);
         }
         BenchmarkMode::Both => {
@@ -457,9 +480,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 allow_repeat_divergence,
             )?;
             if scalar.canonical_tokens != mtp.canonical_tokens {
+                let first_diff = scalar
+                    .canonical_tokens
+                    .iter()
+                    .zip(&mtp.canonical_tokens)
+                    .position(|(a, b)| a != b)
+                    .unwrap_or(
+                        scalar
+                            .canonical_tokens
+                            .len()
+                            .min(mtp.canonical_tokens.len()),
+                    );
+                let diagnostic = json!({"schema":"apxinf.qwen35.context_benchmark.scalar_mtp_divergence.v1","first_diff":first_diff,"scalar":scalar.canonical_tokens,"mtp":mtp.canonical_tokens,"accepted":false});
+                if let Some(path) = benchmark::optional_path(&args, "--tokens-output")? {
+                    std::fs::write(
+                        path.with_extension("parity-failure.json"),
+                        serde_json::to_vec(&diagnostic)?,
+                    )?;
+                }
+                eprintln!("{}", diagnostic);
                 return Err("MTP token IDs differ from forced-scalar greedy token IDs".into());
             }
+            if let Some(path) = benchmark::optional_path(&args, "--tokens-output")? {
+                std::fs::write(path, serde_json::to_vec(&scalar.canonical_tokens)?)?;
+            }
             println!("{}", scalar.summary);
+            if let Some(path) = benchmark::optional_path(&args, "--tokens-output")? {
+                std::fs::write(path, serde_json::to_vec(&mtp.canonical_tokens)?)?;
+            }
             println!("{}", mtp.summary);
             println!(
                 "{}",

@@ -19,6 +19,19 @@ use super::device_weights::{
 };
 use super::execution::Qwen35MoeActivation;
 
+pub(super) fn copy_half_storage(ctx: &CudaContext, input: &Tensor, output: &Tensor) -> Result<()> {
+    if !matches!(input.dtype(), DType::BF16 | DType::F16)
+        || !matches!(output.dtype(), DType::BF16 | DType::F16)
+    {
+        return Err(invalid("half storage copy requires FP16/BF16 operands"));
+    }
+    if input.dtype() == output.dtype() {
+        transfers::copy_cuda_to_cuda(ctx, input, output)
+    } else {
+        ops::cast(ctx, input, output)
+    }
+}
+
 const NVFP4_BLOCK_SIZE: u32 = 16;
 
 /// Stable buffers for checkpoint embedding and final normalization/head.
@@ -44,14 +57,24 @@ impl TextBoundaryScratch {
         hidden_size: usize,
         vocab_size: usize,
     ) -> Result<Self> {
+        Self::with_storage(ctx, tokens, hidden_size, vocab_size, DType::BF16)
+    }
+
+    pub fn with_storage(
+        ctx: &CudaContext,
+        tokens: usize,
+        hidden_size: usize,
+        vocab_size: usize,
+        storage: DType,
+    ) -> Result<Self> {
         if tokens == 0 || hidden_size == 0 || vocab_size == 0 {
             return Err(invalid("Qwen3.5 text boundary dimensions must be non-zero"));
         }
         Ok(Self {
             token_ids: zeros(ctx, vec![tokens], DType::I32)?,
-            hidden: zeros(ctx, vec![tokens, hidden_size], DType::BF16)?,
-            normalized: zeros(ctx, vec![tokens, hidden_size], DType::BF16)?,
-            logits: zeros(ctx, vec![tokens, vocab_size], DType::BF16)?,
+            hidden: zeros(ctx, vec![tokens, hidden_size], storage)?,
+            normalized: zeros(ctx, vec![tokens, hidden_size], storage)?,
+            logits: zeros(ctx, vec![tokens, vocab_size], storage)?,
             tokens,
             hidden_size,
             vocab_size,
@@ -79,10 +102,11 @@ impl TextBoundaryScratch {
 
     /// Run checkpoint embedding lookup into resident hidden storage.
     pub fn embed(&self, ctx: &CudaContext, weights: &Qwen35DeviceWeights) -> Result<()> {
+        let storage = self.hidden.dtype();
         validate_tensor(
             &weights.embedding,
             ctx,
-            DType::BF16,
+            storage,
             &[self.vocab_size, self.hidden_size],
             "embedding",
         )?;
@@ -96,10 +120,11 @@ impl TextBoundaryScratch {
         weights: &Qwen35DeviceWeights,
         eps: f32,
     ) -> Result<()> {
+        let storage = self.hidden.dtype();
         validate_tensor(
             &weights.final_norm,
             ctx,
-            DType::BF16,
+            storage,
             &[self.hidden_size],
             "final norm",
         )?;
@@ -149,8 +174,10 @@ pub(crate) fn project_lm_head(
         .as_ref()
         .ok_or_else(|| invalid("Qwen3.6 lm_head W4A16 layout is unavailable"))?;
     if let Some(prepared) = &weight.prepared {
-        return ops::gemm(ctx, ops::GemmArgs::prepared_weight_only(
-            input, prepared, &weight.global_scale, output));
+        return ops::gemm(
+            ctx,
+            ops::GemmArgs::prepared_weight_only(input, prepared, &weight.global_scale, output),
+        );
     }
     ops::gemm(
         ctx,
@@ -252,6 +279,26 @@ impl BaseMoeScratch {
         top_k: usize,
         intermediate: usize,
     ) -> Result<Self> {
+        Self::with_storage(
+            ctx,
+            tokens,
+            hidden,
+            experts,
+            top_k,
+            intermediate,
+            DType::BF16,
+        )
+    }
+
+    pub fn with_storage(
+        ctx: &CudaContext,
+        tokens: usize,
+        hidden: usize,
+        experts: usize,
+        top_k: usize,
+        intermediate: usize,
+        storage: DType,
+    ) -> Result<Self> {
         let config = RoutedMoeConfig::new(experts, top_k);
         config.validate()?;
         if tokens == 0 || hidden == 0 || intermediate == 0 {
@@ -280,7 +327,7 @@ impl BaseMoeScratch {
             })
             .transpose()?;
         Ok(Self {
-            router_logits: zeros(ctx, vec![tokens, experts], DType::BF16)?,
+            router_logits: zeros(ctx, vec![tokens, experts], storage)?,
             expert_ids: zeros(ctx, vec![tokens, top_k], DType::I32)?,
             expert_weights: zeros(ctx, vec![tokens, top_k], DType::F32)?,
             assignment_expert_ids: zeros(ctx, vec![routes], DType::I32)?,
@@ -289,14 +336,14 @@ impl BaseMoeScratch {
             token_assignment_indices: zeros(ctx, vec![routes], DType::I32)?,
             assignment_weights: zeros(ctx, vec![routes], DType::F32)?,
             expert_offsets: zeros(ctx, vec![experts + 1], DType::I32)?,
-            route_intermediate: zeros(ctx, vec![routes, intermediate], DType::BF16)?,
-            shared_intermediate: zeros(ctx, vec![tokens, intermediate], DType::BF16)?,
-            assignment_output: zeros(ctx, vec![routes, hidden], DType::BF16)?,
-            shared_output: zeros(ctx, vec![tokens, hidden], DType::BF16)?,
-            shared_gate_logits: zeros(ctx, vec![tokens, 1], DType::BF16)?,
-            output: zeros(ctx, vec![tokens, hidden], DType::BF16)?,
+            route_intermediate: zeros(ctx, vec![routes, intermediate], storage)?,
+            shared_intermediate: zeros(ctx, vec![tokens, intermediate], storage)?,
+            assignment_output: zeros(ctx, vec![routes, hidden], storage)?,
+            shared_output: zeros(ctx, vec![tokens, hidden], storage)?,
+            shared_gate_logits: zeros(ctx, vec![tokens, 1], storage)?,
+            output: zeros(ctx, vec![tokens, hidden], storage)?,
             expert_fused: (nvfp4_ok || edge_ok)
-                .then(|| zeros(ctx, vec![quant_rows, 2 * intermediate], DType::BF16))
+                .then(|| zeros(ctx, vec![quant_rows, 2 * intermediate], storage))
                 .transpose()?,
             act_packed: (nvfp4_ok || edge_ok)
                 .then(|| zeros(ctx, vec![quant_rows, hidden / 2], DType::E2M1Pair))
@@ -337,6 +384,7 @@ impl BaseMoeScratch {
         weights: &DeviceNvfp4Moe,
         input: &Tensor,
     ) -> Result<()> {
+        let storage = self.output.dtype();
         self.validate(ctx, weights, input)?;
         let config = RoutedMoeConfig::new(self.experts, self.top_k);
         let nvfp4_ok = weights.activation == Qwen35MoeActivation::Nvfp4;
@@ -407,9 +455,9 @@ impl BaseMoeScratch {
             }
             let mut routed_output = CudaBuffer::from_tensor(&self.assignment_output)
                 .map_err(Error::Cuda)?
-                .view(0, self.tokens * self.hidden * DType::BF16.size_in_bytes())
+                .view(0, self.tokens * self.hidden * storage.size_in_bytes())
                 .map_err(Error::Cuda)?
-                .as_tensor(Shape::new(vec![self.tokens, self.hidden]), DType::BF16)
+                .as_tensor(Shape::new(vec![self.tokens, self.hidden]), storage)
                 .map_err(Error::Cuda)?;
             ops::fused_routed_moe(
                 ctx,
@@ -442,8 +490,7 @@ impl BaseMoeScratch {
                     &mut self.shared_gate_logits,
                 ),
             )?;
-            let shared_gate_logits =
-                view(&self.shared_gate_logits, vec![self.tokens], DType::BF16)?;
+            let shared_gate_logits = view(&self.shared_gate_logits, vec![self.tokens], storage)?;
             return ops::routed_moe_add_shared(
                 ctx,
                 RoutedMoeAddSharedArgs {
@@ -515,13 +562,13 @@ impl BaseMoeScratch {
                 let alpha_down = input_scales[e] * ws2_down[e];
 
                 let ids_view = i32_slice(&self.assignment_token_ids, start, expert_tokens)?;
-                let gather_offset = start * self.hidden * DType::BF16.size_in_bytes();
-                let gather_bytes = expert_tokens * self.hidden * DType::BF16.size_in_bytes();
+                let gather_offset = start * self.hidden * storage.size_in_bytes();
+                let gather_bytes = expert_tokens * self.hidden * storage.size_in_bytes();
                 let gather_out = CudaBuffer::from_tensor(&self.assignment_output)
                     .map_err(Error::Cuda)?
                     .view(gather_offset, gather_bytes)
                     .map_err(Error::Cuda)?
-                    .as_tensor(Shape::new(vec![expert_tokens, self.hidden]), DType::BF16)
+                    .as_tensor(Shape::new(vec![expert_tokens, self.hidden]), storage)
                     .map_err(Error::Cuda)?;
                 ops::embedding_gather(ctx, input, &ids_view, &gather_out)?;
                 // After gather, the expert's input is in the assignment_output
@@ -596,7 +643,7 @@ impl BaseMoeScratch {
                 let mut gate_out = view(
                     expert_fused,
                     vec![expert_tokens, self.intermediate],
-                    DType::BF16,
+                    storage,
                 )?;
                 nvfp4_gemm_expert(
                     ctx,
@@ -607,19 +654,15 @@ impl BaseMoeScratch {
                     alpha_gate,
                     &mut gate_out,
                 )?;
-                let up_offset_bytes =
-                    expert_tokens * self.intermediate * DType::BF16.size_in_bytes();
+                let up_offset_bytes = expert_tokens * self.intermediate * storage.size_in_bytes();
                 let mut up_out = CudaBuffer::from_tensor(expert_fused)
                     .map_err(Error::Cuda)?
                     .view(
                         up_offset_bytes,
-                        expert_tokens * self.intermediate * DType::BF16.size_in_bytes(),
+                        expert_tokens * self.intermediate * storage.size_in_bytes(),
                     )
                     .map_err(Error::Cuda)?
-                    .as_tensor(
-                        Shape::new(vec![expert_tokens, self.intermediate]),
-                        DType::BF16,
-                    )
+                    .as_tensor(Shape::new(vec![expert_tokens, self.intermediate]), storage)
                     .map_err(Error::Cuda)?;
                 nvfp4_gemm_expert(
                     ctx,
@@ -634,7 +677,7 @@ impl BaseMoeScratch {
                 let mut inter_out = view(
                     &self.route_intermediate,
                     vec![expert_tokens, self.intermediate],
-                    DType::BF16,
+                    storage,
                 )?;
                 ops::swiglu_split(ctx, &gate_out, &up_out, &mut inter_out)?;
 
@@ -664,7 +707,7 @@ impl BaseMoeScratch {
                     .map_err(Error::Cuda)?
                     .view(gather_offset, gather_bytes)
                     .map_err(Error::Cuda)?
-                    .as_tensor(Shape::new(vec![expert_tokens, self.hidden]), DType::BF16)
+                    .as_tensor(Shape::new(vec![expert_tokens, self.hidden]), storage)
                     .map_err(Error::Cuda)?;
                 nvfp4_gemm_expert(
                     ctx,
@@ -704,11 +747,7 @@ impl BaseMoeScratch {
                 ),
             )?;
 
-            let mut s_gate = view(
-                expert_fused,
-                vec![self.tokens, self.intermediate],
-                DType::BF16,
-            )?;
+            let mut s_gate = view(expert_fused, vec![self.tokens, self.intermediate], storage)?;
             nvfp4_gemm_expert(
                 ctx,
                 &s_packed,
@@ -718,18 +757,15 @@ impl BaseMoeScratch {
                 s_alpha_gate,
                 &mut s_gate,
             )?;
-            let s_up_offset = self.tokens * self.intermediate * DType::BF16.size_in_bytes();
+            let s_up_offset = self.tokens * self.intermediate * storage.size_in_bytes();
             let mut s_up = CudaBuffer::from_tensor(expert_fused)
                 .map_err(Error::Cuda)?
                 .view(
                     s_up_offset,
-                    self.tokens * self.intermediate * DType::BF16.size_in_bytes(),
+                    self.tokens * self.intermediate * storage.size_in_bytes(),
                 )
                 .map_err(Error::Cuda)?
-                .as_tensor(
-                    Shape::new(vec![self.tokens, self.intermediate]),
-                    DType::BF16,
-                )
+                .as_tensor(Shape::new(vec![self.tokens, self.intermediate]), storage)
                 .map_err(Error::Cuda)?;
             nvfp4_gemm_expert(
                 ctx,
@@ -831,7 +867,7 @@ impl BaseMoeScratch {
                 &mut self.shared_gate_logits,
             ),
         )?;
-        let shared_gate_logits = view(&self.shared_gate_logits, vec![self.tokens], DType::BF16)?;
+        let shared_gate_logits = view(&self.shared_gate_logits, vec![self.tokens], storage)?;
         ops::routed_moe_combine(
             ctx,
             RoutedMoeCombineArgs {
@@ -856,12 +892,13 @@ impl BaseMoeScratch {
         edge: &super::device_weights::DeviceEdgeNvfp4Experts,
         input: &Tensor,
     ) -> Result<bool> {
+        let storage = self.output.dtype();
         let config = RoutedMoeConfig::new(self.experts, self.top_k);
         let mut routed_output = CudaBuffer::from_tensor(&self.assignment_output)
             .map_err(Error::Cuda)?
-            .view(0, self.tokens * self.hidden * DType::BF16.size_in_bytes())
+            .view(0, self.tokens * self.hidden * storage.size_in_bytes())
             .map_err(Error::Cuda)?
-            .as_tensor(Shape::new(vec![self.tokens, self.hidden]), DType::BF16)
+            .as_tensor(Shape::new(vec![self.tokens, self.hidden]), storage)
             .map_err(Error::Cuda)?;
         let captured = apxinf_cuda_new::capture_independent(
             ctx,
@@ -940,7 +977,7 @@ impl BaseMoeScratch {
         if !captured {
             return Ok(false);
         }
-        let shared_gate_logits = view(&self.shared_gate_logits, vec![self.tokens], DType::BF16)?;
+        let shared_gate_logits = view(&self.shared_gate_logits, vec![self.tokens], storage)?;
         ops::routed_moe_add_shared(
             ctx,
             RoutedMoeAddSharedArgs {
@@ -959,6 +996,7 @@ impl BaseMoeScratch {
         weights: &DeviceNvfp4Moe,
         input: &Tensor,
     ) -> Result<()> {
+        let storage = self.output.dtype();
         let expert_fused = self
             .expert_fused
             .as_ref()
@@ -1005,15 +1043,12 @@ impl BaseMoeScratch {
             DType::E2M1Pair,
         )?;
         let scales = act_scales;
-        let half_fused_bytes = self.tokens * self.intermediate * DType::BF16.size_in_bytes();
+        let half_fused_bytes = self.tokens * self.intermediate * storage.size_in_bytes();
         let mut gate_output = CudaBuffer::from_tensor(expert_fused)
             .map_err(Error::Cuda)?
             .view(0, half_fused_bytes)
             .map_err(Error::Cuda)?
-            .as_tensor(
-                Shape::new(vec![self.tokens, self.intermediate]),
-                DType::BF16,
-            )
+            .as_tensor(Shape::new(vec![self.tokens, self.intermediate]), storage)
             .map_err(Error::Cuda)?;
         ops::block_quantize(
             ctx,
@@ -1045,13 +1080,10 @@ impl BaseMoeScratch {
             .map_err(Error::Cuda)?
             .view(
                 up_offset,
-                self.tokens * self.intermediate * DType::BF16.size_in_bytes(),
+                self.tokens * self.intermediate * storage.size_in_bytes(),
             )
             .map_err(Error::Cuda)?
-            .as_tensor(
-                Shape::new(vec![self.tokens, self.intermediate]),
-                DType::BF16,
-            )
+            .as_tensor(Shape::new(vec![self.tokens, self.intermediate]), storage)
             .map_err(Error::Cuda)?;
         ops::block_quantize(
             ctx,
@@ -1115,10 +1147,11 @@ impl BaseMoeScratch {
     }
 
     fn validate(&self, ctx: &CudaContext, weights: &DeviceNvfp4Moe, input: &Tensor) -> Result<()> {
+        let storage = self.output.dtype();
         validate_tensor(
             input,
             ctx,
-            DType::BF16,
+            storage,
             &[self.tokens, self.hidden],
             "MoE input",
         )?;
@@ -1214,6 +1247,10 @@ pub(super) struct GdnStateCheckpoints {
 
 impl GdnStateCheckpoints {
     pub(super) fn new(ctx: &CudaContext, rows: usize) -> Result<Self> {
+        Self::with_storage(ctx, rows, DType::BF16)
+    }
+
+    pub(super) fn with_storage(ctx: &CudaContext, rows: usize, storage: DType) -> Result<Self> {
         if rows == 0 {
             return Err(invalid("Qwen3.5 GDN checkpoints require at least one row"));
         }
@@ -1221,7 +1258,11 @@ impl GdnStateCheckpoints {
             conv: zeros(
                 ctx,
                 vec![rows, ops::QWEN35_GDN_QKV_WIDTH, ops::QWEN35_GDN_CONV_WIDTH],
-                DType::F32,
+                if storage == DType::F16 {
+                    DType::F16
+                } else {
+                    DType::F32
+                },
             )?,
             recurrent: zeros(
                 ctx,
@@ -1251,7 +1292,7 @@ impl GdnStateCheckpoints {
             row,
             ops::QWEN35_GDN_QKV_WIDTH * ops::QWEN35_GDN_CONV_WIDTH,
             vec![ops::QWEN35_GDN_QKV_WIDTH, ops::QWEN35_GDN_CONV_WIDTH],
-            DType::F32,
+            self.conv.dtype(),
         )?;
         let recurrent = tensor_row_view(
             &self.recurrent,
@@ -1282,7 +1323,7 @@ impl GdnStateCheckpoints {
             row,
             ops::QWEN35_GDN_QKV_WIDTH * ops::QWEN35_GDN_CONV_WIDTH,
             vec![ops::QWEN35_GDN_QKV_WIDTH, ops::QWEN35_GDN_CONV_WIDTH],
-            DType::F32,
+            self.conv.dtype(),
         )?;
         let recurrent = tensor_row_view(
             &self.recurrent,
@@ -1309,12 +1350,23 @@ impl GdnStateCheckpoints {
 
 impl GdnState {
     pub fn new(ctx: &CudaContext) -> Result<Self> {
+        Self::with_storage(ctx, DType::BF16)
+    }
+
+    pub fn with_storage(ctx: &CudaContext, storage: DType) -> Result<Self> {
+        if !matches!(storage, DType::F16 | DType::BF16) {
+            return Err(invalid("GDN storage must be F16 or BF16"));
+        }
         Ok(Self {
             verify_source: None,
             conv: zeros(
                 ctx,
                 vec![ops::QWEN35_GDN_QKV_WIDTH, ops::QWEN35_GDN_CONV_WIDTH],
-                DType::F32,
+                if storage == DType::F16 {
+                    DType::F16
+                } else {
+                    DType::F32
+                },
             )?,
             recurrent: zeros(
                 ctx,
@@ -1373,9 +1425,18 @@ impl GdnState {
         ] {
             let left = transfers::to_cpu(left)?;
             let right = transfers::to_cpu(right)?;
-            for (index, (left, right)) in left.as_f32()?.iter().zip(right.as_f32()?).enumerate() {
-                if left.to_bits() != right.to_bits() {
-                    return Ok(Some((label, index, left.to_bits(), right.to_bits())));
+            let bits = |t: &Tensor| -> Result<Vec<u32>> {
+                match t.dtype() {
+                    DType::F16 => Ok(t.as_f16()?.iter().map(|v| u32::from(v.to_bits())).collect()),
+                    DType::F32 => Ok(t.as_f32()?.iter().map(|v| v.to_bits()).collect()),
+                    _ => Err(invalid("unexpected GDN state storage")),
+                }
+            };
+            let a = bits(&left)?;
+            let b = bits(&right)?;
+            for (index, (&a, &b)) in a.iter().zip(&b).enumerate() {
+                if a != b {
+                    return Ok(Some((label, index, a, b)));
                 }
             }
         }
@@ -1416,6 +1477,15 @@ pub struct GdnScratch {
 
 impl GdnScratch {
     pub fn new(ctx: &CudaContext, tokens: usize, hidden: usize) -> Result<Self> {
+        Self::with_storage(ctx, tokens, hidden, DType::BF16)
+    }
+
+    pub fn with_storage(
+        ctx: &CudaContext,
+        tokens: usize,
+        hidden: usize,
+        storage: DType,
+    ) -> Result<Self> {
         if tokens == 0 || hidden == 0 {
             return Err(invalid("Qwen3.5 GDN profile dimensions must be non-zero"));
         }
@@ -1436,16 +1506,16 @@ impl GdnScratch {
                 vec![tokens, ops::QWEN35_GDN_VALUE_WIDTH],
                 DType::F8E4M3,
             )?,
-            projected_qkv: zeros(ctx, vec![tokens, ops::QWEN35_GDN_QKV_WIDTH], DType::BF16)?,
-            z: zeros(ctx, vec![tokens, ops::QWEN35_GDN_VALUE_WIDTH], DType::BF16)?,
-            a: zeros(ctx, vec![tokens, ops::QWEN35_GDN_VALUE_HEADS], DType::BF16)?,
-            b: zeros(ctx, vec![tokens, ops::QWEN35_GDN_VALUE_HEADS], DType::BF16)?,
-            convolved_qkv: zeros(ctx, vec![tokens, ops::QWEN35_GDN_QKV_WIDTH], DType::BF16)?,
+            projected_qkv: zeros(ctx, vec![tokens, ops::QWEN35_GDN_QKV_WIDTH], storage)?,
+            z: zeros(ctx, vec![tokens, ops::QWEN35_GDN_VALUE_WIDTH], storage)?,
+            a: zeros(ctx, vec![tokens, ops::QWEN35_GDN_VALUE_HEADS], storage)?,
+            b: zeros(ctx, vec![tokens, ops::QWEN35_GDN_VALUE_HEADS], storage)?,
+            convolved_qkv: zeros(ctx, vec![tokens, ops::QWEN35_GDN_QKV_WIDTH], storage)?,
             decay: zeros(ctx, vec![tokens, ops::QWEN35_GDN_VALUE_HEADS], DType::F32)?,
             beta: zeros(ctx, vec![tokens, ops::QWEN35_GDN_VALUE_HEADS], DType::F32)?,
-            core_output: zeros(ctx, vec![tokens, ops::QWEN35_GDN_VALUE_WIDTH], DType::BF16)?,
-            gated_output: zeros(ctx, vec![tokens, ops::QWEN35_GDN_VALUE_WIDTH], DType::BF16)?,
-            output: zeros(ctx, vec![tokens, hidden], DType::BF16)?,
+            core_output: zeros(ctx, vec![tokens, ops::QWEN35_GDN_VALUE_WIDTH], storage)?,
+            gated_output: zeros(ctx, vec![tokens, ops::QWEN35_GDN_VALUE_WIDTH], storage)?,
+            output: zeros(ctx, vec![tokens, hidden], storage)?,
             q16: cake
                 .then(|| zeros(ctx, key_dims.clone(), DType::F16))
                 .transpose()?,
@@ -1499,6 +1569,7 @@ impl GdnScratch {
         normalized_hidden: &Tensor,
         checkpoints: Option<&GdnStateCheckpoints>,
     ) -> Result<()> {
+        let storage = self.output.dtype();
         self.validate(ctx, weights, state, normalized_hidden)?;
         if checkpoints.is_some_and(|checkpoints| checkpoints.rows != self.tokens) {
             return Err(invalid(
@@ -1509,7 +1580,7 @@ impl GdnScratch {
         let z = view(
             &self.z,
             vec![self.tokens, ops::QWEN35_GDN_VALUE_WIDTH],
-            DType::BF16,
+            storage,
         )?;
         let args = ops::Qwen35GdnPrefillArgs {
             projected_qkv: &self.projected_qkv,
@@ -1661,30 +1732,31 @@ impl GdnScratch {
         weights: &DeviceGdnWeights,
         state: &GdnState,
     ) -> Result<()> {
+        let storage = self.output.dtype();
         let projected_qkv = view(
             &self.projected_qkv,
             vec![ops::QWEN35_GDN_QKV_WIDTH],
-            DType::BF16,
+            storage,
         )?;
-        let z = view(&self.z, vec![ops::QWEN35_GDN_VALUE_WIDTH], DType::BF16)?;
-        let a = view(&self.a, vec![ops::QWEN35_GDN_VALUE_HEADS], DType::BF16)?;
-        let b = view(&self.b, vec![ops::QWEN35_GDN_VALUE_HEADS], DType::BF16)?;
+        let z = view(&self.z, vec![ops::QWEN35_GDN_VALUE_WIDTH], storage)?;
+        let a = view(&self.a, vec![ops::QWEN35_GDN_VALUE_HEADS], storage)?;
+        let b = view(&self.b, vec![ops::QWEN35_GDN_VALUE_HEADS], storage)?;
         let convolved_qkv = view(
             &self.convolved_qkv,
             vec![ops::QWEN35_GDN_QKV_WIDTH],
-            DType::BF16,
+            storage,
         )?;
         let decay = view(&self.decay, vec![ops::QWEN35_GDN_VALUE_HEADS], DType::F32)?;
         let beta = view(&self.beta, vec![ops::QWEN35_GDN_VALUE_HEADS], DType::F32)?;
         let core_output = view(
             &self.core_output,
             vec![ops::QWEN35_GDN_VALUE_WIDTH],
-            DType::BF16,
+            storage,
         )?;
         let gated_output = view(
             &self.gated_output,
             vec![ops::QWEN35_GDN_VALUE_WIDTH],
-            DType::BF16,
+            storage,
         )?;
         ops::qwen35_gdn_decode(
             ctx,
@@ -1729,10 +1801,11 @@ impl GdnScratch {
     }
 
     fn output_projection(&mut self, ctx: &CudaContext, weights: &DeviceGdnWeights) -> Result<()> {
+        let storage = self.output.dtype();
         let gated_output = view(
             &self.gated_output,
             vec![self.tokens, ops::QWEN35_GDN_VALUE_WIDTH],
-            DType::BF16,
+            storage,
         )?;
         project_static_fp8(
             ctx,
@@ -1751,10 +1824,11 @@ impl GdnScratch {
         state: &GdnState,
         input: &Tensor,
     ) -> Result<()> {
+        let storage = self.output.dtype();
         validate_tensor(
             input,
             ctx,
-            DType::BF16,
+            storage,
             &[self.tokens, self.hidden],
             "GDN normalized hidden",
         )?;
@@ -1817,31 +1891,39 @@ impl GdnScratch {
         for (tensor, dtype, shape, label) in [
             (
                 &weights.conv1d,
-                DType::BF16,
+                storage,
                 &[ops::QWEN35_GDN_QKV_WIDTH, 1, ops::QWEN35_GDN_CONV_WIDTH][..],
                 "GDN conv",
             ),
             (
                 &weights.a_log,
-                DType::BF16,
+                if storage == DType::F16 {
+                    DType::F32
+                } else {
+                    storage
+                },
                 &[ops::QWEN35_GDN_VALUE_HEADS][..],
                 "GDN A_log",
             ),
             (
                 &weights.dt_bias,
-                DType::BF16,
+                storage,
                 &[ops::QWEN35_GDN_VALUE_HEADS][..],
                 "GDN dt_bias",
             ),
             (
                 &weights.norm,
-                DType::BF16,
+                storage,
                 &[ops::QWEN35_GDN_HEAD_DIM][..],
                 "GDN gated norm",
             ),
             (
                 &state.conv,
-                DType::F32,
+                if storage == DType::F16 {
+                    DType::F16
+                } else {
+                    DType::F32
+                },
                 &[ops::QWEN35_GDN_QKV_WIDTH, ops::QWEN35_GDN_CONV_WIDTH][..],
                 "GDN convolution state",
             ),
@@ -1888,7 +1970,7 @@ fn validate_linear(
     validate_tensor(
         tensor,
         ctx,
-        DType::BF16,
+        tensor.dtype(),
         &[input_features, output_features],
         label,
     )
@@ -2095,6 +2177,38 @@ impl GdnState {
 impl GdnStateCheckpoints {
     pub(in crate::qwen35moe) fn gpu_test_tensors(&self) -> (&Tensor, &Tensor) {
         (&self.conv, &self.recurrent)
+    }
+}
+
+#[cfg(test)]
+mod fp16_state_tests {
+    use super::*;
+    #[test]
+    #[ignore = "exclusive CUDA device; FP16 state/checkpoint Graph protocol"]
+    fn fp16_gdn_state_checkpoint_graph_protocol() -> Result<()> {
+        let ctx = CudaContext::new_with_autotune(0, false).map_err(Error::Cuda)?;
+        let state = GdnState::with_storage(&ctx, DType::F16)?;
+        let snapshot = GdnState::with_storage(&ctx, DType::F16)?;
+        let checkpoints = GdnStateCheckpoints::with_storage(&ctx, 3, DType::F16)?;
+        assert_eq!(state.conv.dtype(), DType::F16);
+        assert_eq!(state.recurrent.dtype(), DType::F32);
+        assert_eq!(state.conv.size_in_bytes(), 8192 * 4 * 2);
+        let conv = Tensor::from_f16(vec![8192, 4], &vec![half::f16::from_f32(0.375); 8192 * 4])?;
+        let recurrent = Tensor::from_f32(vec![32, 128, 128], &vec![0.125; 32 * 128 * 128])?;
+        transfers::copy_cpu_to_cuda_on_stream(&ctx, conv, &state.conv)?;
+        transfers::copy_cpu_to_cuda_on_stream(&ctx, recurrent, &state.recurrent)?;
+        snapshot.copy_from(&ctx, &state)?;
+        let graph = apxinf_cuda_new::capture(&ctx, || checkpoints.copy_row_from(&ctx, 1, &state))?;
+        graph.replay()?;
+        ctx.synchronize().map_err(Error::Cuda)?;
+        state.reset(&ctx)?;
+        checkpoints.copy_row_to(&ctx, 1, &state)?;
+        ctx.synchronize().map_err(Error::Cuda)?;
+        assert!(state.first_mismatch(&snapshot)?.is_none());
+        let wrong = GdnState::new(&ctx)?;
+        assert!(state.copy_from(&ctx, &wrong).is_err());
+        assert!(state.first_mismatch(&snapshot)?.is_none());
+        Ok(())
     }
 }
 

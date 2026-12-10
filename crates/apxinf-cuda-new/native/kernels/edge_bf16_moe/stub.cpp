@@ -23,3 +23,14 @@ extern "C" apxinf_status_t apxinf_moe_edge_bf16_decode(
     const apxinf_moe_edge_bf16_decode_bindings_t*) {
   return apxinf::framework::abi_boundary([] { unsupported(); });
 }
+
+extern "C" apxinf_status_t apxinf_moe_edge_bf16_decode_workspace_size_storage_f16(
+    const apxinf_moe_edge_bf16_decode_spec_t*, size_t*) {
+  return apxinf::framework::abi_boundary([] { unsupported(); });
+}
+
+extern "C" apxinf_status_t apxinf_moe_edge_bf16_decode_storage_f16(
+    apxinf_runtime_t, const apxinf_moe_edge_bf16_decode_spec_t*,
+    const apxinf_moe_edge_bf16_decode_bindings_t*) {
+  return apxinf::framework::abi_boundary([] { unsupported(); });
+}

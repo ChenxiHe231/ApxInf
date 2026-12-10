@@ -38,7 +38,10 @@ pub use architecture::{
 #[cfg(feature = "qwen35-cuda")]
 pub use attention_backend::{Qwen35AttentionCache, Qwen35Fp8AttentionBackend};
 pub use config::{load_trt_fp8_kv_cache_scales, Qwen35MoeConfig, Qwen35MoeTextConfig};
-pub use execution::{Qwen35ExecutionOptions, Qwen35KvCacheDType, Qwen35MoeActivation};
+pub use execution::{
+    Qwen35ActivationStorage, Qwen35DraftKvCacheDType, Qwen35ExecutionOptions, Qwen35KvCacheDType,
+    Qwen35MoeActivation,
+};
 #[cfg(feature = "qwen35-cuda")]
 pub use llm::{Qwen35Moe, DEFAULT_KV_CAPACITY};
 #[cfg(feature = "qwen35-cuda")]
@@ -56,11 +59,11 @@ pub use weights::{
     expected_text_and_mtp_weights, is_visual_weight, CheckpointDType, WeightRole, WeightSpec,
 };
 
+#[cfg(any(feature = "qwen35-cuda", test))]
+mod image_reuse;
 #[cfg(feature = "qwen35-cuda")]
 mod vision;
 mod vision_config;
 pub mod vision_input;
-#[cfg(any(feature = "qwen35-cuda", test))]
-mod image_reuse;
 #[cfg(feature = "qwen35-cuda")]
 mod vision_weights;

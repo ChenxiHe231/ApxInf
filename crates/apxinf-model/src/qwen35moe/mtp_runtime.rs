@@ -2,8 +2,9 @@
 //!
 //! This is deliberately not the Qwen3.8 dense-MLP proposer. The checkpoint's
 //! one MTP layer is BF16 and contains the same 256-expert/top-8 routed MoE as
-//! the target architecture. Its persistent K/V cache follows TensorRT Edge's
-//! static unit-scale E4M3 contract and the same 128-token paging as the target.
+//! the target architecture. Its default K/V cache follows TensorRT Edge's
+//! static unit-scale E4M3 contract; an explicit BF16 mode preserves K/V in
+//! BF16. Both use the target's 128-token paging.
 
 use super::vision_input::ImagePositions;
 use std::cell::Cell;
@@ -20,6 +21,7 @@ use super::device_weights::{
     DeviceDenseMoe, DeviceDenseRoutedExperts, DeviceEdgeBf16Experts, DeviceMtpWeights,
     Qwen35DeviceWeights,
 };
+use super::execution::Qwen35DraftKvCacheDType;
 use super::mtp_schedule::{
     MtpCommit, Qwen35MtpSchedule, RoundOutcome, TokenId, QWEN35_MTP_DRAFT_STEPS,
 };
@@ -41,10 +43,7 @@ const MTP_KV_SCALE: f32 = 1.0;
 
 // Keep legacy reads lazy: non-qualified constructors retain their existing
 // read point, while a qualified static profile cannot be disabled by ENV0.
-fn profile_or_legacy(
-    qualified: bool,
-    read_legacy: impl FnOnce() -> Option<String>,
-) -> bool {
+fn profile_or_legacy(qualified: bool, read_legacy: impl FnOnce() -> Option<String>) -> bool {
     qualified || read_legacy().as_deref() == Some("1")
 }
 
@@ -71,17 +70,31 @@ struct MtpHeadBinding(usize, usize, usize, usize);
 
 impl MtpHeadBinding {
     fn new(ctx: &CudaContext, weights: &Qwen35DeviceWeights) -> Result<Self> {
-        let head = weights.lm_head.a16.as_ref()
+        let head = weights
+            .lm_head
+            .a16
+            .as_ref()
             .ok_or_else(|| invalid("MTP shortlist needs the checkpoint-native W4A16 head"))?;
         Self::for_head(ctx, head)
     }
 
-    fn for_head(ctx: &CudaContext, head: &super::device_weights::DeviceNvfp4A16Linear) -> Result<Self> {
+    fn for_head(
+        ctx: &CudaContext,
+        head: &super::device_weights::DeviceNvfp4A16Linear,
+    ) -> Result<Self> {
         let address = |tensor: &Tensor| -> Result<usize> {
-            tensor.storage().as_gpu().map(|storage| storage.ptr())
+            tensor
+                .storage()
+                .as_gpu()
+                .map(|storage| storage.ptr())
                 .ok_or_else(|| invalid("MTP shortlist head weight has no CUDA storage"))
         };
-        Ok(Self(ctx.device_id(), address(&head.qweight)?, address(&head.block_scales)?, address(&head.global_scale)?))
+        Ok(Self(
+            ctx.device_id(),
+            address(&head.qweight)?,
+            address(&head.block_scales)?,
+            address(&head.global_scale)?,
+        ))
     }
 }
 
@@ -107,56 +120,121 @@ struct MtpShortlistHead {
 impl MtpShortlistHead {
     fn slice(tensor: &Tensor, start: usize, rows: usize) -> Result<Tensor> {
         let [_, row_width] = tensor.shape().dims() else {
-            return Err(invalid("MTP shortlist weights must be canonical rank-2 tensors"));
+            return Err(invalid(
+                "MTP shortlist weights must be canonical rank-2 tensors",
+            ));
         };
         let row_width = *row_width;
         let row_bytes = row_width * tensor.dtype().size_in_bytes();
-        CudaBuffer::from_tensor(tensor).map_err(Error::Cuda)?
-            .view(start * row_bytes, rows * row_bytes).map_err(Error::Cuda)?
+        CudaBuffer::from_tensor(tensor)
+            .map_err(Error::Cuda)?
+            .view(start * row_bytes, rows * row_bytes)
+            .map_err(Error::Cuda)?
             .as_tensor(Shape::new(vec![rows, row_width]), tensor.dtype())
             .map_err(Error::Cuda)
     }
 
     fn new(ctx: &CudaContext, weights: &Qwen35DeviceWeights) -> Result<Self> {
-        let head = weights.lm_head.a16.as_ref()
+        let storage = weights.embedding.dtype();
+        let head = weights
+            .lm_head
+            .a16
+            .as_ref()
             .ok_or_else(|| invalid("MTP shortlist needs the checkpoint-native W4A16 head"))?;
-        Self::for_head(ctx, head)
+        Self::for_head_with_storage(ctx, head, storage)
     }
 
-    fn for_head(ctx: &CudaContext, head: &super::device_weights::DeviceNvfp4A16Linear) -> Result<Self> {
+    fn for_head(
+        ctx: &CudaContext,
+        head: &super::device_weights::DeviceNvfp4A16Linear,
+    ) -> Result<Self> {
+        Self::for_head_with_storage(ctx, head, DType::BF16)
+    }
+    fn for_head_with_storage(
+        ctx: &CudaContext,
+        head: &super::device_weights::DeviceNvfp4A16Linear,
+        storage: DType,
+    ) -> Result<Self> {
         let binding = MtpHeadBinding::for_head(ctx, head)?;
         if head.qweight.shape().dims() != [VOCAB, HIDDEN / 2]
-            || head.block_scales.shape().dims() != [VOCAB, HIDDEN / 16] {
-            return Err(invalid("MTP shortlist head does not match fixed checkpoint geometry"));
+            || head.block_scales.shape().dims() != [VOCAB, HIDDEN / 16]
+        {
+            return Err(invalid(
+                "MTP shortlist head does not match fixed checkpoint geometry",
+            ));
         }
-        let logits = zeros(ctx, vec![1, MTP_SHORTLIST_PREFIX + MTP_SHORTLIST_TAIL + MTP_HOT_TILE_ROWS], DType::BF16)?;
+        let logits = zeros(
+            ctx,
+            vec![
+                1,
+                MTP_SHORTLIST_PREFIX + MTP_SHORTLIST_TAIL + MTP_HOT_TILE_ROWS,
+            ],
+            storage,
+        )?;
         let prefix_output = rows_view(&logits, 0, 1, MTP_SHORTLIST_PREFIX)?;
-        let tail_output = reshape(&vector_view(&logits, MTP_SHORTLIST_PREFIX, MTP_SHORTLIST_TAIL)?,
-            vec![1, MTP_SHORTLIST_TAIL], DType::BF16)?;
-        let hot_output = reshape(&vector_view(&logits, MTP_SHORTLIST_PREFIX + MTP_SHORTLIST_TAIL,
-            MTP_HOT_TILE_ROWS)?, vec![1, MTP_HOT_TILE_ROWS], DType::BF16)?;
+        let tail_output = reshape(
+            &vector_view(&logits, MTP_SHORTLIST_PREFIX, MTP_SHORTLIST_TAIL)?,
+            vec![1, MTP_SHORTLIST_TAIL],
+            storage,
+        )?;
+        let hot_output = reshape(
+            &vector_view(
+                &logits,
+                MTP_SHORTLIST_PREFIX + MTP_SHORTLIST_TAIL,
+                MTP_HOT_TILE_ROWS,
+            )?,
+            vec![1, MTP_HOT_TILE_ROWS],
+            storage,
+        )?;
         let map: Vec<i32> = (0..MTP_SHORTLIST_PREFIX)
             .chain(VOCAB - MTP_SHORTLIST_TAIL..VOCAB)
-            .chain(0..MTP_HOT_TILE_ROWS).map(|x| x as i32).collect();
+            .chain(0..MTP_HOT_TILE_ROWS)
+            .map(|x| x as i32)
+            .collect();
         let remap = transfers::to_cuda_on_stream(ctx, Tensor::from_i32(vec![map.len()], &map)?)?;
-        let remap_hot = vector_view(&remap, MTP_SHORTLIST_PREFIX + MTP_SHORTLIST_TAIL,
-            MTP_HOT_TILE_ROWS)?;
+        let remap_hot = vector_view(
+            &remap,
+            MTP_SHORTLIST_PREFIX + MTP_SHORTLIST_TAIL,
+            MTP_HOT_TILE_ROWS,
+        )?;
         Ok(Self {
             binding,
-            prepared_prefix: head.prepared.as_ref().map(|p| p.slice_rows(0, MTP_SHORTLIST_PREFIX)).transpose()?,
+            prepared_prefix: head
+                .prepared
+                .as_ref()
+                .map(|p| p.slice_rows(0, MTP_SHORTLIST_PREFIX))
+                .transpose()?,
             qprefix: Self::slice(&head.qweight, 0, MTP_SHORTLIST_PREFIX)?,
             sprefix: Self::slice(&head.block_scales, 0, MTP_SHORTLIST_PREFIX)?,
-            qtail: Self::slice(&head.qweight, VOCAB - MTP_SHORTLIST_TAIL, MTP_SHORTLIST_TAIL)?,
-            stail: Self::slice(&head.block_scales, VOCAB - MTP_SHORTLIST_TAIL, MTP_SHORTLIST_TAIL)?,
+            qtail: Self::slice(
+                &head.qweight,
+                VOCAB - MTP_SHORTLIST_TAIL,
+                MTP_SHORTLIST_TAIL,
+            )?,
+            stail: Self::slice(
+                &head.block_scales,
+                VOCAB - MTP_SHORTLIST_TAIL,
+                MTP_SHORTLIST_TAIL,
+            )?,
             qhot: zeros(ctx, vec![MTP_HOT_TILE_ROWS, HIDDEN / 2], DType::E2M1Pair)?,
             shot: zeros(ctx, vec![MTP_HOT_TILE_ROWS, HIDDEN / 16], DType::F8E4M3)?,
-            global_scale: head.global_scale.clone(), logits, prefix_output, tail_output,
-            hot_output, remap, remap_hot, staged_hot_tile: Cell::new(None),
+            global_scale: head.global_scale.clone(),
+            logits,
+            prefix_output,
+            tail_output,
+            hot_output,
+            remap,
+            remap_hot,
+            staged_hot_tile: Cell::new(None),
         })
     }
 
-    fn stage_hot_tile(&self, ctx: &CudaContext, weights: &Qwen35DeviceWeights,
-        tile: usize) -> Result<()> {
+    fn stage_hot_tile(
+        &self,
+        ctx: &CudaContext,
+        weights: &Qwen35DeviceWeights,
+        tile: usize,
+    ) -> Result<()> {
         if tile >= VOCAB / MTP_HOT_TILE_ROWS {
             return Err(invalid("MTP hot tile exceeds vocabulary"));
         }
@@ -166,43 +244,81 @@ impl MtpShortlistHead {
         if MtpHeadBinding::new(ctx, weights)? != self.binding {
             return Err(invalid("MTP hot tile head binding changed"));
         }
-        let head = weights.lm_head.a16.as_ref().expect("validated head binding");
+        let head = weights
+            .lm_head
+            .a16
+            .as_ref()
+            .expect("validated head binding");
         let start = tile * MTP_HOT_TILE_ROWS;
         let qsource = Self::slice(&head.qweight, start, MTP_HOT_TILE_ROWS)?;
         let ssource = Self::slice(&head.block_scales, start, MTP_HOT_TILE_ROWS)?;
         transfers::copy_cuda_to_cuda(ctx, &qsource, &self.qhot)?;
         transfers::copy_cuda_to_cuda(ctx, &ssource, &self.shot)?;
-        let map: Vec<i32> = (start..start + MTP_HOT_TILE_ROWS).map(|x| x as i32).collect();
+        let map: Vec<i32> = (start..start + MTP_HOT_TILE_ROWS)
+            .map(|x| x as i32)
+            .collect();
         // The owned upload waits for preceding stream copies before publishing
         // the tile identity. Graph replay only reads fixed CUDA addresses.
-        transfers::copy_cpu_to_cuda_on_stream(ctx,
-            Tensor::from_i32(vec![MTP_HOT_TILE_ROWS], &map)?, &self.remap_hot)?;
+        transfers::copy_cpu_to_cuda_on_stream(
+            ctx,
+            Tensor::from_i32(vec![MTP_HOT_TILE_ROWS], &map)?,
+            &self.remap_hot,
+        )?;
         self.staged_hot_tile.set(Some(tile));
         Ok(())
     }
 
     fn project(&self, ctx: &CudaContext, hidden: &Tensor, next: &Tensor) -> Result<()> {
         if let Some(prepared) = &self.prepared_prefix {
-            ops::gemm(ctx, ops::GemmArgs::prepared_weight_only(
-                hidden, prepared, &self.global_scale, &mut self.prefix_output.clone()))?;
+            ops::gemm(
+                ctx,
+                ops::GemmArgs::prepared_weight_only(
+                    hidden,
+                    prepared,
+                    &self.global_scale,
+                    &mut self.prefix_output.clone(),
+                ),
+            )?;
         } else {
-            ops::gemm(ctx, ops::GemmArgs::weight_only_block_quantized(
-                hidden, &self.qprefix, &self.sprefix, &self.global_scale,
-                &mut self.prefix_output.clone()))?;
+            ops::gemm(
+                ctx,
+                ops::GemmArgs::weight_only_block_quantized(
+                    hidden,
+                    &self.qprefix,
+                    &self.sprefix,
+                    &self.global_scale,
+                    &mut self.prefix_output.clone(),
+                ),
+            )?;
         }
-        ops::gemm(ctx, ops::GemmArgs::weight_only_block_quantized(
-            hidden, &self.qtail, &self.stail, &self.global_scale,
-            &mut self.tail_output.clone()))?;
-        ops::gemm(ctx, ops::GemmArgs::weight_only_block_quantized(
-            hidden, &self.qhot, &self.shot, &self.global_scale,
-            &mut self.hot_output.clone()))?;
+        ops::gemm(
+            ctx,
+            ops::GemmArgs::weight_only_block_quantized(
+                hidden,
+                &self.qtail,
+                &self.stail,
+                &self.global_scale,
+                &mut self.tail_output.clone(),
+            ),
+        )?;
+        ops::gemm(
+            ctx,
+            ops::GemmArgs::weight_only_block_quantized(
+                hidden,
+                &self.qhot,
+                &self.shot,
+                &self.global_scale,
+                &mut self.hot_output.clone(),
+            ),
+        )?;
         // This existing remapped argmax has its documented legacy tie rule;
         // the main verifier retains the canonical lowest-index full argmax.
-        ops::argmax(ctx, ops::ArgmaxArgs::new(&self.logits, next).with_remap(&self.remap))
+        ops::argmax(
+            ctx,
+            ops::ArgmaxArgs::new(&self.logits, next).with_remap(&self.remap),
+        )
     }
 }
-
-
 
 /// Logical/physical MTP position contract.
 ///
@@ -262,21 +378,22 @@ impl MtpPositionContract {
             || self.cache_rows.checked_add(1) != Some(self.logical_position)
         {
             return Err(invalid(
-                "Qwen3.5 MTP logical position must equal FP8 KV rows plus one",
+                "Qwen3.5 MTP logical position must equal KV rows plus one",
             ));
         }
         if self.cache_rows > capacity {
-            return Err(invalid("Qwen3.5 MTP FP8 KV cache exceeds capacity"));
+            return Err(invalid("Qwen3.5 MTP KV cache exceeds capacity"));
         }
         Ok(())
     }
 }
 
-/// One transactional static-FP8 MTP KV bank.
+/// One transactional MTP KV bank with a load-time storage precision.
 #[derive(Debug)]
 pub struct Qwen35MtpState {
     key: Tensor,
     value: Tensor,
+    kv_dtype: Qwen35DraftKvCacheDType,
     capacity: usize,
     position: Option<MtpPositionContract>,
     image_positions: Option<Rc<ImagePositions>>,
@@ -358,7 +475,9 @@ struct PendingDraft {
 /// argmax runs on device and only the compact I32 proposal IDs cross to
 /// the host once the sequential chain has finished.
 pub struct Qwen35MtpRuntime {
+    storage: DType,
     geometry: AttentionGeometry,
+    draft_kv_cache: Qwen35DraftKvCacheDType,
     rms_norm_eps: f32,
     rope_theta: f32,
     kv_only_materialization: bool,
@@ -373,6 +492,11 @@ pub struct Qwen35MtpRuntime {
 }
 
 impl Qwen35MtpRuntime {
+    pub(super) fn with_storage(mut self, storage: DType) -> Self {
+        self.storage = storage;
+        self
+    }
+
     pub fn new(config: &Qwen35MoeConfig) -> Result<Self> {
         Self::with_execution(config, false)
     }
@@ -380,6 +504,18 @@ impl Qwen35MtpRuntime {
     pub(super) fn with_execution(
         config: &Qwen35MoeConfig,
         thor_dynamic_fp8_decode: bool,
+    ) -> Result<Self> {
+        Self::with_execution_and_draft_kv(
+            config,
+            thor_dynamic_fp8_decode,
+            Qwen35DraftKvCacheDType::Fp8,
+        )
+    }
+
+    pub(super) fn with_execution_and_draft_kv(
+        config: &Qwen35MoeConfig,
+        thor_dynamic_fp8_decode: bool,
+        draft_kv_cache: Qwen35DraftKvCacheDType,
     ) -> Result<Self> {
         config.validate()?;
         let text = &config.text_config;
@@ -399,7 +535,9 @@ impl Qwen35MtpRuntime {
             ));
         }
         Ok(Self {
+            storage: DType::BF16,
             geometry,
+            draft_kv_cache,
             rms_norm_eps: text.rms_norm_eps,
             rope_theta: text.rope_parameters.rope_theta,
             kv_only_materialization: profile_or_legacy(thor_dynamic_fp8_decode, || {
@@ -426,14 +564,19 @@ impl Qwen35MtpRuntime {
         target_hidden: &Tensor,
         image: Option<(&Tensor, Rc<ImagePositions>)>,
     ) -> Result<PreparedMtpPrefill> {
+        if self.draft_kv_cache.is_half() && image.is_some() {
+            return Err(invalid(
+                "BF16 MTP draft KV currently supports text prompts only",
+            ));
+        }
         self.validate_weights(ctx, weights)?;
-        validate_state_storage(ctx, shadow, self.geometry)?;
+        validate_state_storage(ctx, shadow, self.geometry, self.draft_kv_cache)?;
         let position = MtpPositionContract::after_prompt(prompt_tokens.len())?;
         position.validate(shadow.capacity)?;
         validate_tensor(
             target_hidden,
             ctx,
-            DType::BF16,
+            self.storage,
             &[prompt_tokens.len(), HIDDEN],
             "target prompt hidden",
         )?;
@@ -442,7 +585,7 @@ impl Qwen35MtpRuntime {
             validate_tensor(
                 embeddings,
                 ctx,
-                DType::BF16,
+                self.storage,
                 &[prompt_tokens.len(), HIDDEN],
                 "image MTP embeddings",
             )?;
@@ -522,8 +665,8 @@ impl Qwen35MtpRuntime {
         }
         ctx.synchronize().map_err(Error::Cuda)?;
         shadow.position = Some(position);
-        shadow.shortlist_allowed = shadow.image_positions.is_none()
-            && weights.lm_head.a16.is_some();
+        shadow.shortlist_allowed =
+            shadow.image_positions.is_none() && weights.lm_head.a16.is_some();
         self.pending_draft = None;
         Ok(PreparedMtpPrefill {
             generation: shadow.generation,
@@ -542,28 +685,33 @@ impl Qwen35MtpRuntime {
         target_hidden: &Tensor,
         image: Option<(&Tensor, Rc<ImagePositions>)>,
     ) -> Result<PreparedMtpPrefill> {
+        if self.draft_kv_cache.is_half() && image.is_some() {
+            return Err(invalid(
+                "BF16 MTP draft KV currently supports text prompts only",
+            ));
+        }
         if committed.image_positions.is_some() && image.is_none() {
             return Err(invalid(
                 "image MTP append requires the original media input",
             ));
         }
         self.validate_weights(ctx, weights)?;
-        validate_state_storage(ctx, committed, self.geometry)?;
-        validate_state_storage(ctx, shadow, self.geometry)?;
+        validate_state_storage(ctx, committed, self.geometry, self.draft_kv_cache)?;
+        validate_state_storage(ctx, shadow, self.geometry, self.draft_kv_cache)?;
         if chunk_tokens.is_empty() {
             return Err(invalid("Qwen3.5 MTP append prefill requires tokens"));
         }
         validate_tensor(
             previous_target_hidden,
             ctx,
-            DType::BF16,
+            self.storage,
             &[1, HIDDEN],
             "previous target hidden",
         )?;
         validate_tensor(
             target_hidden,
             ctx,
-            DType::BF16,
+            self.storage,
             &[chunk_tokens.len(), HIDDEN],
             "target append hidden",
         )?;
@@ -578,7 +726,7 @@ impl Qwen35MtpRuntime {
             validate_tensor(
                 embeddings,
                 ctx,
-                DType::BF16,
+                self.storage,
                 &[chunk_tokens.len(), HIDDEN],
                 "image append embeddings",
             )?;
@@ -672,8 +820,8 @@ impl Qwen35MtpRuntime {
         }
         ctx.synchronize().map_err(Error::Cuda)?;
         shadow.position = Some(position);
-        shadow.shortlist_allowed = shadow.image_positions.is_none()
-            && weights.lm_head.a16.is_some();
+        shadow.shortlist_allowed =
+            shadow.image_positions.is_none() && weights.lm_head.a16.is_some();
         self.pending_draft = None;
         Ok(PreparedMtpPrefill {
             generation: shadow.generation,
@@ -687,7 +835,11 @@ impl Qwen35MtpRuntime {
         weights: &Qwen35DeviceWeights,
     ) -> Result<()> {
         let binding = MtpHeadBinding::new(ctx, weights)?;
-        if self.prepared_shortlist_head.as_ref().is_none_or(|head| head.binding != binding) {
+        if self
+            .prepared_shortlist_head
+            .as_ref()
+            .is_none_or(|head| head.binding != binding)
+        {
             // Allocate only the existing logits/remap and non-copying views,
             // before normal Decode; do not prepare or traverse model state.
             let head = Rc::new(MtpShortlistHead::new(ctx, weights)?);
@@ -702,11 +854,13 @@ impl Qwen35MtpRuntime {
         cache_capacity: usize,
     ) -> Result<&mut MtpScratch> {
         if self.scratch.is_none() {
-            self.scratch = Some(MtpScratch::new(
+            self.scratch = Some(MtpScratch::with_storage(
                 ctx,
                 self.geometry,
                 cache_capacity,
                 self.auto_split_kv,
+                self.draft_kv_cache,
+                self.storage,
             )?);
         } else if self
             .scratch
@@ -722,10 +876,11 @@ impl Qwen35MtpRuntime {
 
     fn ensure_prefill_scratch(&mut self, ctx: &CudaContext) -> Result<&mut MtpPrefillScratch> {
         if self.prefill_scratch.is_none() {
-            self.prefill_scratch = Some(MtpPrefillScratch::new(
+            self.prefill_scratch = Some(MtpPrefillScratch::with_storage(
                 ctx,
                 self.geometry,
                 MTP_PREFILL_CHUNK,
+                self.storage,
             )?);
         }
         Ok(self
@@ -741,8 +896,8 @@ impl Qwen35MtpRuntime {
         destination: &mut Qwen35MtpState,
         first_row: usize,
     ) -> Result<()> {
-        validate_state_storage(ctx, source, self.geometry)?;
-        validate_state_storage(ctx, destination, self.geometry)?;
+        validate_state_storage(ctx, source, self.geometry, self.draft_kv_cache)?;
+        validate_state_storage(ctx, destination, self.geometry, self.draft_kv_cache)?;
         let rows = source.position.map_or(0, |position| position.cache_rows);
         if rows > destination.capacity || first_row > rows {
             return Err(invalid(
@@ -786,7 +941,7 @@ impl Qwen35MtpRuntime {
         validate_tensor(
             &weights.embedding,
             ctx,
-            DType::BF16,
+            self.storage,
             &[VOCAB, HIDDEN],
             "embedding",
         )?;
@@ -821,7 +976,7 @@ impl MtpBackend for Qwen35MtpRuntime {
                     self.geometry.kv_heads,
                     self.geometry.head_dim,
                 ],
-                QWEN35_MTP_KV_DTYPE,
+                self.draft_kv_cache.tensor_dtype(),
             )?,
             value: zeros(
                 ctx,
@@ -831,8 +986,9 @@ impl MtpBackend for Qwen35MtpRuntime {
                     self.geometry.kv_heads,
                     self.geometry.head_dim,
                 ],
-                QWEN35_MTP_KV_DTYPE,
+                self.draft_kv_cache.tensor_dtype(),
             )?,
+            kv_dtype: self.draft_kv_cache,
             capacity,
             position: None,
             image_positions: None,
@@ -844,7 +1000,7 @@ impl MtpBackend for Qwen35MtpRuntime {
     }
 
     fn reset_state(&mut self, ctx: &CudaContext, state: &mut Self::State) -> Result<()> {
-        validate_state_storage(ctx, state, self.geometry)?;
+        validate_state_storage(ctx, state, self.geometry, self.draft_kv_cache)?;
         let generation = state
             .generation
             .checked_add(1)
@@ -947,7 +1103,7 @@ impl MtpBackend for Qwen35MtpRuntime {
         validate_tensor(
             target_hidden,
             ctx,
-            DType::BF16,
+            self.storage,
             &[1, HIDDEN],
             "target hidden",
         )?;
@@ -966,7 +1122,7 @@ impl MtpBackend for Qwen35MtpRuntime {
             .checked_add(draft_steps)
             .ok_or_else(|| invalid("Qwen3.5 MTP draft capacity overflow"))?;
         if required_rows > committed.capacity || required_rows > shadow.capacity {
-            return Err(invalid("Qwen3.5 MTP draft exceeds FP8 KV capacity"));
+            return Err(invalid("Qwen3.5 MTP draft exceeds KV capacity"));
         }
         let first_row = synced_prefix.map_or(0, |prefix| {
             prefix.reusable_rows(
@@ -995,7 +1151,9 @@ impl MtpBackend for Qwen35MtpRuntime {
             // draft Graph. Tile zero duplicates prefix IDs until an outside
             // pending token has supplied a hot tile; the Graph node set never
             // changes between cold prepare and later replay.
-            prepared_shortlist_head.as_ref().expect("prepared shortlist")
+            prepared_shortlist_head
+                .as_ref()
+                .expect("prepared shortlist")
                 .stage_hot_tile(ctx, weights, shadow.hot_tile.unwrap_or(0))?;
         }
 
@@ -1003,14 +1161,19 @@ impl MtpBackend for Qwen35MtpRuntime {
         let eps = self.rms_norm_eps;
         let theta = self.rope_theta;
         let head_binding = MtpHeadBinding::new(ctx, weights)?;
+        let draft_kv_cache = self.draft_kv_cache;
         let scratch = self.ensure_scratch(ctx, committed.capacity)?;
-        if scratch.draft_head_binding.is_some_and(|old| old != head_binding) {
+        if scratch
+            .draft_head_binding
+            .is_some_and(|old| old != head_binding)
+        {
             // A different allocation needs new GEMM bindings. Retire every old
             // head profile so its executions cannot keep stale weights alive.
             scratch.draft_sessions = (0..MTP_DRAFT_PROFILES)
                 .map(|_| ExecutionSession::with_capacity(MTP_DRAFT_WORKSPACE, ctx.device_id()))
                 .collect::<Result<Vec<_>>>()?;
             scratch.draft_sessions_prepared.fill(false);
+            scratch.bf16_draft_sessions.clear();
         }
         scratch.draft_head_binding = Some(head_binding);
         scratch.shortlist_head = prepared_shortlist_head;
@@ -1040,11 +1203,42 @@ impl MtpBackend for Qwen35MtpRuntime {
         // uses fixed scratch addresses for all three sequential steps, so one
         // persistent execution session can retain those resources and leave
         // the chain asynchronous until the compact proposal readback below.
-        // Full vocabulary and shortlist issue different GEMM tapes. Preserve
-        // one prepared session for each head mode at each draft depth.
+        // Full vocabulary/shortlist and transactional cache banks need distinct tapes.
         let session_index = (draft_steps - 1) * 2 + usize::from(shortlist_active);
-        let draft_session = scratch.draft_sessions[session_index].clone();
-        if scratch.draft_sessions_prepared[session_index] {
+        let (draft_session, session_prepared, bf16_bank_index) = if draft_kv_cache.is_half() {
+            let binding = bf16_draft_bank_binding(shadow)?;
+            let bank_index = match scratch
+                .bf16_draft_sessions
+                .iter()
+                .position(|bank| bank.matches(binding))
+            {
+                Some(index) => index,
+                None => {
+                    if scratch.bf16_draft_sessions.len() >= 2 {
+                        return Err(invalid(
+                            "BF16 draft session saw more than two transactional KV banks",
+                        ));
+                    }
+                    scratch
+                        .bf16_draft_sessions
+                        .push(Bf16DraftSessionBank::new(ctx, shadow)?);
+                    scratch.bf16_draft_sessions.len() - 1
+                }
+            };
+            let bank = &scratch.bf16_draft_sessions[bank_index];
+            (
+                bank.sessions[session_index].clone(),
+                bank.prepared[session_index],
+                Some(bank_index),
+            )
+        } else {
+            (
+                scratch.draft_sessions[session_index].clone(),
+                scratch.draft_sessions_prepared[session_index],
+                None,
+            )
+        };
+        if session_prepared {
             draft_session.run(|| {
                 run_draft_chain(
                     ctx,
@@ -1076,7 +1270,11 @@ impl MtpBackend for Qwen35MtpRuntime {
                     draft_steps,
                 )
             })?;
-            scratch.draft_sessions_prepared[session_index] = true;
+            if let Some(bank_index) = bf16_bank_index {
+                scratch.bf16_draft_sessions[bank_index].prepared[session_index] = true;
+            } else {
+                scratch.draft_sessions_prepared[session_index] = true;
+            }
         }
         let draft = MtpDraft::new(
             vector_view(&scratch.proposals, 0, draft_steps)?,
@@ -1100,7 +1298,7 @@ impl MtpBackend for Qwen35MtpRuntime {
         contract: MtpCommit,
     ) -> Result<Self::PreparedCommit> {
         self.validate_weights(ctx, weights)?;
-        validate_state_storage(ctx, shadow, self.geometry)?;
+        validate_state_storage(ctx, shadow, self.geometry, self.draft_kv_cache)?;
         let pending = self
             .pending_draft
             .ok_or_else(|| invalid("Qwen3.5 MTP commit has no prepared draft"))?;
@@ -1456,8 +1654,13 @@ impl<B: FullAttentionBackend, M: MtpBackend> Qwen35MtpCoordinator<B, M> {
             return Err(invalid("complete prompt restart requires restored state"));
         }
         let schedule = Qwen35MtpSchedule::new(
-            position, position, policy.max_new_tokens, 1, policy.eos_token_ids.clone(),
-        ).map_err(schedule_error)?;
+            position,
+            position,
+            policy.max_new_tokens,
+            1,
+            policy.eos_token_ids.clone(),
+        )
+        .map_err(schedule_error)?;
         self.schedule = Some(schedule);
         self.policy = Some(policy);
         self.pending = Some(first_token);
@@ -1778,27 +1981,36 @@ struct MtpPrefillScratch {
 
 impl MtpPrefillScratch {
     fn new(ctx: &CudaContext, _geometry: AttentionGeometry, max_tokens: usize) -> Result<Self> {
+        Self::with_storage(ctx, _geometry, max_tokens, DType::BF16)
+    }
+
+    fn with_storage(
+        ctx: &CudaContext,
+        _geometry: AttentionGeometry,
+        max_tokens: usize,
+        storage: DType,
+    ) -> Result<Self> {
         if max_tokens == 0 {
             return Err(invalid("Qwen3.5 MTP prefill chunk must be non-zero"));
         }
         Ok(Self {
             max_tokens,
-            base_hidden: zeros(ctx, vec![max_tokens, HIDDEN], DType::BF16)?,
-            embedding: zeros(ctx, vec![max_tokens, HIDDEN], DType::BF16)?,
-            norm_embedding: zeros(ctx, vec![max_tokens, HIDDEN], DType::BF16)?,
-            norm_hidden: zeros(ctx, vec![max_tokens, HIDDEN], DType::BF16)?,
-            joined: zeros(ctx, vec![max_tokens, 2 * HIDDEN], DType::BF16)?,
-            hidden: zeros(ctx, vec![max_tokens, HIDDEN], DType::BF16)?,
-            normalized: zeros(ctx, vec![max_tokens, HIDDEN], DType::BF16)?,
+            base_hidden: zeros(ctx, vec![max_tokens, HIDDEN], storage)?,
+            embedding: zeros(ctx, vec![max_tokens, HIDDEN], storage)?,
+            norm_embedding: zeros(ctx, vec![max_tokens, HIDDEN], storage)?,
+            norm_hidden: zeros(ctx, vec![max_tokens, HIDDEN], storage)?,
+            joined: zeros(ctx, vec![max_tokens, 2 * HIDDEN], storage)?,
+            hidden: zeros(ctx, vec![max_tokens, HIDDEN], storage)?,
+            normalized: zeros(ctx, vec![max_tokens, HIDDEN], storage)?,
             projected_key: zeros(
                 ctx,
                 vec![max_tokens, ops::QWEN35_ATTENTION_KV_WIDTH],
-                DType::BF16,
+                storage,
             )?,
             projected_value: zeros(
                 ctx,
                 vec![max_tokens, ops::QWEN35_ATTENTION_KV_WIDTH],
-                DType::BF16,
+                storage,
             )?,
         })
     }
@@ -1806,6 +2018,10 @@ impl MtpPrefillScratch {
 
 #[allow(clippy::too_many_arguments)]
 impl<B: FullAttentionBackend> Qwen35MtpCoordinator<B, Qwen35MtpRuntime> {
+    pub(super) fn draft_kv_cache(&self) -> Qwen35DraftKvCacheDType {
+        self.mtp.draft_kv_cache
+    }
+
     pub(super) fn append_image_prefill_greedy(
         &mut self,
         ctx: &CudaContext,
@@ -1816,6 +2032,11 @@ impl<B: FullAttentionBackend> Qwen35MtpCoordinator<B, Qwen35MtpRuntime> {
         positions: Rc<ImagePositions>,
         options: &GenerationOptions,
     ) -> Result<MtpPrefillOutcome> {
+        if self.mtp.draft_kv_cache.is_half() {
+            return Err(invalid(
+                "BF16 MTP draft KV currently supports text prompts only",
+            ));
+        }
         let policy = MtpGreedyPolicy::from_generation_options(options)?;
         let previous = self
             .target_hidden
@@ -1853,6 +2074,11 @@ impl<B: FullAttentionBackend> Qwen35MtpCoordinator<B, Qwen35MtpRuntime> {
         positions: Rc<ImagePositions>,
         options: &GenerationOptions,
     ) -> Result<MtpPrefillOutcome> {
+        if self.mtp.draft_kv_cache.is_half() {
+            return Err(invalid(
+                "BF16 MTP draft KV currently supports text prompts only",
+            ));
+        }
         let policy = MtpGreedyPolicy::from_generation_options(options)?;
         let target = self
             .target
@@ -1883,6 +2109,7 @@ fn prefill_kv_chunk(
     cache_row: usize,
     embedding_override: Option<&Tensor>,
 ) -> Result<()> {
+    let storage = weights.embedding.dtype();
     let rows = tokens.shape().dims().first().copied().unwrap_or(0);
     if rows == 0 || rows > scratch.max_tokens {
         return Err(invalid(
@@ -1898,7 +2125,7 @@ fn prefill_kv_chunk(
     validate_tensor(
         base_hidden,
         ctx,
-        DType::BF16,
+        storage,
         &[rows, HIDDEN],
         "MTP prefill base hidden",
     )?;
@@ -1929,7 +2156,7 @@ fn prefill_kv_chunk(
         validate_tensor(
             source,
             ctx,
-            DType::BF16,
+            storage,
             &[rows, HIDDEN],
             "MTP shifted image embeddings",
         )?;
@@ -1977,13 +2204,13 @@ fn prefill_kv_chunk(
     let key_heads = reshape(
         &key_flat,
         vec![rows * geometry.kv_heads, geometry.head_dim],
-        DType::BF16,
+        storage,
     )?;
     ops::head_rms_norm(ctx, &key_heads, &attention.k_norm, eps)?;
     let key_heads = reshape(
         &key_flat,
         vec![rows, geometry.kv_heads, geometry.head_dim],
-        DType::BF16,
+        storage,
     )?;
     if multimodal {
         let mut key = key_heads.clone();
@@ -2018,15 +2245,28 @@ fn prefill_kv_chunk(
     let key_slot = reshape(
         &key_slot,
         vec![rows, geometry.kv_heads * geometry.head_dim],
-        QWEN35_MTP_KV_DTYPE,
+        state.kv_dtype.tensor_dtype(),
     )?;
     let value_slot = reshape(
         &value_slot,
         vec![rows, geometry.kv_heads * geometry.head_dim],
-        QWEN35_MTP_KV_DTYPE,
+        state.kv_dtype.tensor_dtype(),
     )?;
-    ops::quantize_activation_per_tensor(ctx, &key_flat, &key_slot, MTP_KV_SCALE)?;
-    ops::quantize_activation_per_tensor(ctx, &value_flat, &value_slot, MTP_KV_SCALE)
+    match state.kv_dtype {
+        Qwen35DraftKvCacheDType::Fp8 => {
+            ops::quantize_activation_per_tensor(ctx, &key_flat, &key_slot, MTP_KV_SCALE)?;
+            ops::quantize_activation_per_tensor(ctx, &value_flat, &value_slot, MTP_KV_SCALE)
+        }
+        Qwen35DraftKvCacheDType::Bf16 | Qwen35DraftKvCacheDType::Fp16 => {
+            if state.kv_dtype == Qwen35DraftKvCacheDType::Fp16 {
+                super::forward::copy_half_storage(ctx, &key_flat, &key_slot)?;
+                super::forward::copy_half_storage(ctx, &value_flat, &value_slot)
+            } else {
+                transfers::copy_cuda_to_cuda(ctx, &key_flat, &key_slot)?;
+                transfers::copy_cuda_to_cuda(ctx, &value_flat, &value_slot)
+            }
+        }
+    }
 }
 
 // GEMM keys include stream, fixed A/output addresses, weight addresses and
@@ -2091,6 +2331,48 @@ struct MtpMaterializeSession {
     prepared: bool,
 }
 
+fn bf16_draft_bank_binding(state: &Qwen35MtpState) -> Result<(usize, usize)> {
+    if !state.kv_dtype.is_half() {
+        return Err(invalid("BF16 draft session requires a BF16 KV bank"));
+    }
+    let pointer = |tensor: &Tensor, label: &str| {
+        tensor
+            .storage()
+            .as_gpu()
+            .map(|storage| storage.ptr())
+            .ok_or_else(|| invalid(format!("BF16 draft {label} bank is not CUDA storage")))
+    };
+    Ok((pointer(&state.key, "key")?, pointer(&state.value, "value")?))
+}
+
+/// Prepared draft tapes are keyed by the physical transactional bank. The
+/// committed/shadow roles swap after publication, but each bank's K/V device
+/// addresses stay fixed and therefore remain valid execution-cache keys.
+struct Bf16DraftSessionBank {
+    key: usize,
+    value: usize,
+    sessions: Vec<ExecutionSession>,
+    prepared: [bool; MTP_DRAFT_PROFILES],
+}
+
+impl Bf16DraftSessionBank {
+    fn new(ctx: &CudaContext, state: &Qwen35MtpState) -> Result<Self> {
+        let (key, value) = bf16_draft_bank_binding(state)?;
+        Ok(Self {
+            key,
+            value,
+            sessions: (0..MTP_DRAFT_PROFILES)
+                .map(|_| ExecutionSession::with_capacity(MTP_DRAFT_WORKSPACE, ctx.device_id()))
+                .collect::<Result<Vec<_>>>()?,
+            prepared: [false; MTP_DRAFT_PROFILES],
+        })
+    }
+
+    fn matches(&self, binding: (usize, usize)) -> bool {
+        (self.key, self.value) == binding
+    }
+}
+
 struct MtpScratch {
     cache_capacity: usize,
     token: Tensor,
@@ -2106,12 +2388,17 @@ struct MtpScratch {
     projected_key: Tensor,
     projected_value: Tensor,
     query: Tensor,
+    query_fp16: Option<Tensor>,
     query_gate: Tensor,
     attention_out: Tensor,
+    attention_out_fp16: Option<Tensor>,
     attention_scores: Tensor,
     attention_partial_output: Tensor,
     attention_partial_stats: Tensor,
     draft_attention_workspace: Option<Tensor>,
+    /// One fixed-address decode length per draft depth. A shared word would
+    /// be overwritten while earlier attention kernels are still in flight.
+    bf16_draft_decode_meta: Option<Vec<ops::KvCacheDecodeMeta>>,
     projected: Tensor,
     moe_out: Tensor,
     final_hidden: Tensor,
@@ -2135,6 +2422,10 @@ struct MtpScratch {
     draft_sessions: Vec<ExecutionSession>,
     draft_sessions_prepared: [bool; MTP_DRAFT_PROFILES],
     draft_head_binding: Option<MtpHeadBinding>,
+    /// Two entries in normal operation, one for each transactional BF16 bank.
+    /// Kept separate from the FP8 tape so neither default behavior nor its
+    /// prepared operator sequence changes when BF16 draft support is unused.
+    bf16_draft_sessions: Vec<Bf16DraftSessionBank>,
     materialize_session: Option<MtpMaterializeSession>,
 }
 
@@ -2144,17 +2435,47 @@ impl MtpScratch {
         geometry: AttentionGeometry,
         cache_capacity: usize,
         auto_split_kv: bool,
+        draft_kv_cache: Qwen35DraftKvCacheDType,
+    ) -> Result<Self> {
+        Self::with_storage(
+            ctx,
+            geometry,
+            cache_capacity,
+            auto_split_kv,
+            draft_kv_cache,
+            DType::BF16,
+        )
+    }
+
+    fn with_storage(
+        ctx: &CudaContext,
+        geometry: AttentionGeometry,
+        cache_capacity: usize,
+        auto_split_kv: bool,
+        draft_kv_cache: Qwen35DraftKvCacheDType,
+        storage: DType,
     ) -> Result<Self> {
         if cache_capacity == 0 || cache_capacity % ops::QWEN35_KV_CACHE_BLOCK_TOKENS != 0 {
             return Err(invalid("Qwen3.5 MTP scratch capacity is not page aligned"));
         }
-        let draft_attention_workspace = if split_profile_or_legacy(
-            auto_split_kv,
-            ctx.caps().sm,
-            || std::env::var("APXINF_QWEN35_MTP_SPLIT_KV").ok(),
-        ) {
+        let draft_attention_workspace = if draft_kv_cache == Qwen35DraftKvCacheDType::Fp8
+            && split_profile_or_legacy(auto_split_kv, ctx.caps().sm, || {
+                std::env::var("APXINF_QWEN35_MTP_SPLIT_KV").ok()
+            }) {
             let elements = ops::qwen35_draft_attention_workspace_elements(cache_capacity)?;
             Some(zeros(ctx, vec![elements], DType::F32)?)
+        } else {
+            None
+        };
+        let bf16_draft_decode_meta = if draft_kv_cache.is_half() {
+            // Draft steps use 0..depth; full accept plus bonus materializes
+            // one more row at index depth. Keep its metadata allocation
+            // separate from all in-flight prepared draft steps.
+            Some(
+                (0..(QWEN35_MTP_DRAFT_STEPS + 1))
+                    .map(|_| ops::KvCacheDecodeMeta::new(ctx.device_id(), cache_capacity))
+                    .collect::<Result<Vec<_>>>()?,
+            )
         } else {
             None
         };
@@ -2162,30 +2483,51 @@ impl MtpScratch {
             cache_capacity,
             token: zeros(ctx, vec![1], DType::I32)?,
             position: zeros(ctx, vec![3, 1], DType::I32)?,
-            embedding: zeros(ctx, vec![1, HIDDEN], DType::BF16)?,
-            norm_embedding: zeros(ctx, vec![1, HIDDEN], DType::BF16)?,
-            norm_hidden: zeros(ctx, vec![1, HIDDEN], DType::BF16)?,
-            joined: zeros(ctx, vec![1, 2 * HIDDEN], DType::BF16)?,
-            hidden: zeros(ctx, vec![1, HIDDEN], DType::BF16)?,
-            normalized: zeros(ctx, vec![1, HIDDEN], DType::BF16)?,
-            q_fused: zeros(ctx, vec![1, geometry.query_projection_width], DType::BF16)?,
-            projected_key: zeros(ctx, vec![1, geometry.kv_projection_width], DType::BF16)?,
-            projected_value: zeros(ctx, vec![1, geometry.kv_projection_width], DType::BF16)?,
+            embedding: zeros(ctx, vec![1, HIDDEN], storage)?,
+            norm_embedding: zeros(ctx, vec![1, HIDDEN], storage)?,
+            norm_hidden: zeros(ctx, vec![1, HIDDEN], storage)?,
+            joined: zeros(ctx, vec![1, 2 * HIDDEN], storage)?,
+            hidden: zeros(ctx, vec![1, HIDDEN], storage)?,
+            normalized: zeros(ctx, vec![1, HIDDEN], storage)?,
+            q_fused: zeros(ctx, vec![1, geometry.query_projection_width], storage)?,
+            projected_key: zeros(ctx, vec![1, geometry.kv_projection_width], storage)?,
+            projected_value: zeros(ctx, vec![1, geometry.kv_projection_width], storage)?,
             query: zeros(
                 ctx,
                 vec![1, geometry.query_heads, geometry.head_dim],
-                DType::BF16,
+                storage,
             )?,
+            query_fp16: if draft_kv_cache == Qwen35DraftKvCacheDType::Fp16 && storage != DType::F16
+            {
+                Some(zeros(
+                    ctx,
+                    vec![1, geometry.query_heads, geometry.head_dim],
+                    DType::F16,
+                )?)
+            } else {
+                None
+            },
             query_gate: zeros(
                 ctx,
                 vec![1, geometry.query_heads, geometry.head_dim],
-                DType::BF16,
+                storage,
             )?,
             attention_out: zeros(
                 ctx,
                 vec![1, geometry.query_heads * geometry.head_dim],
-                DType::BF16,
+                storage,
             )?,
+            attention_out_fp16: if draft_kv_cache == Qwen35DraftKvCacheDType::Fp16
+                && storage != DType::F16
+            {
+                Some(zeros(
+                    ctx,
+                    vec![1, geometry.query_heads * geometry.head_dim],
+                    DType::F16,
+                )?)
+            } else {
+                None
+            },
             attention_scores: zeros(
                 ctx,
                 vec![1, geometry.query_heads, cache_capacity],
@@ -2214,23 +2556,24 @@ impl MtpScratch {
                 DType::F32,
             )?,
             draft_attention_workspace,
-            projected: zeros(ctx, vec![1, HIDDEN], DType::BF16)?,
-            moe_out: zeros(ctx, vec![1, HIDDEN], DType::BF16)?,
-            final_hidden: zeros(ctx, vec![1, HIDDEN], DType::BF16)?,
+            bf16_draft_decode_meta,
+            projected: zeros(ctx, vec![1, HIDDEN], storage)?,
+            moe_out: zeros(ctx, vec![1, HIDDEN], storage)?,
+            final_hidden: zeros(ctx, vec![1, HIDDEN], storage)?,
             shortlist_head: None,
             shortlist_active: false,
-            logits: zeros(ctx, vec![1, VOCAB], DType::BF16)?,
+            logits: zeros(ctx, vec![1, VOCAB], storage)?,
             next_token: zeros(ctx, vec![1], DType::I32)?,
             proposals: zeros(ctx, vec![QWEN35_MTP_DRAFT_STEPS], DType::I32)?,
             verification_inputs: zeros(ctx, vec![QWEN35_MTP_DRAFT_STEPS + 1], DType::I32)?,
-            router_logits: zeros(ctx, vec![1, EXPERTS], DType::BF16)?,
+            router_logits: zeros(ctx, vec![1, EXPERTS], storage)?,
             expert_ids: zeros(ctx, vec![TOP_K], DType::I32)?,
             expert_weights: zeros(ctx, vec![TOP_K], DType::F32)?,
-            route_intermediate: zeros(ctx, vec![TOP_K, INTERMEDIATE], DType::BF16)?,
-            route_output: zeros(ctx, vec![TOP_K, HIDDEN], DType::BF16)?,
-            shared_intermediate: zeros(ctx, vec![1, INTERMEDIATE], DType::BF16)?,
-            shared_output: zeros(ctx, vec![1, HIDDEN], DType::BF16)?,
-            shared_gate_logit: zeros(ctx, vec![1], DType::BF16)?,
+            route_intermediate: zeros(ctx, vec![TOP_K, INTERMEDIATE], storage)?,
+            route_output: zeros(ctx, vec![TOP_K, HIDDEN], storage)?,
+            shared_intermediate: zeros(ctx, vec![1, INTERMEDIATE], storage)?,
+            shared_output: zeros(ctx, vec![1, HIDDEN], storage)?,
+            shared_gate_logit: zeros(ctx, vec![1], storage)?,
             edge_workspace: ops::small_routed_moe_available()
                 .then(|| {
                     let bytes = ops::small_routed_moe_workspace_size(
@@ -2246,6 +2589,7 @@ impl MtpScratch {
                 .collect::<Result<Vec<_>>>()?,
             draft_sessions_prepared: [false; MTP_DRAFT_PROFILES],
             draft_head_binding: None,
+            bf16_draft_sessions: Vec::new(),
             materialize_session: None,
         })
     }
@@ -2267,7 +2611,8 @@ fn materialize_final_proposal(
     draft_step: usize,
     kv_only: bool,
 ) -> Result<()> {
-    let enabled = std::env::var("APXINF_QWEN35_MTP_MATERIALIZE_SESSION").as_deref() == Ok("1");
+    let enabled = state.kv_dtype == Qwen35DraftKvCacheDType::Fp8
+        && std::env::var("APXINF_QWEN35_MTP_MATERIALIZE_SESSION").as_deref() == Ok("1");
     let session = if enabled {
         let binding = MtpMaterializeBinding::new(ctx, weights, kv_only)?;
         if scratch
@@ -2314,26 +2659,39 @@ fn materialize_final_proposal(
         // Use the same M=1 FC and K/V projections as the normal draft step.
         project_mtp_input(ctx, weights, scratch, eps, base_hidden, token)?;
         project_mtp_kv(ctx, &weights.mtp, scratch)?;
-        ops::qwen35_static_kv_append(
-            ctx,
-            1,
-            ops::Qwen35StaticFp8KvAppendArgs {
-                projected_key: &scratch.projected_key,
-                projected_value: &scratch.projected_value,
-                key_norm: &weights.mtp.layer.attention.k_norm,
-                positions: position,
-                cache: ops::Qwen35Fp8KvCache {
-                    key: &state.key,
-                    value: &state.value,
+        match state.kv_dtype {
+            Qwen35DraftKvCacheDType::Fp8 => ops::qwen35_static_kv_append(
+                ctx,
+                1,
+                ops::Qwen35StaticFp8KvAppendArgs {
+                    projected_key: &scratch.projected_key,
+                    projected_value: &scratch.projected_value,
+                    key_norm: &weights.mtp.layer.attention.k_norm,
+                    positions: position,
+                    cache: ops::Qwen35Fp8KvCache {
+                        key: &state.key,
+                        value: &state.value,
+                    },
+                    cache_offset: cache_row,
+                    scales: ops::Qwen35KvCacheScales {
+                        key: MTP_KV_SCALE,
+                        value: MTP_KV_SCALE,
+                    },
+                    rope_theta,
                 },
-                cache_offset: cache_row,
-                scales: ops::Qwen35KvCacheScales {
-                    key: MTP_KV_SCALE,
-                    value: MTP_KV_SCALE,
-                },
+            ),
+            Qwen35DraftKvCacheDType::Bf16 | Qwen35DraftKvCacheDType::Fp16 => append_bf16_draft_kv(
+                ctx,
+                state,
+                scratch,
+                &weights.mtp.layer.attention.k_norm,
+                position,
+                cache_row,
+                geometry,
+                eps,
                 rope_theta,
-            },
-        )
+            ),
+        }
     };
     let result = match session.as_ref() {
         Some((execution, true)) => execution.run(forward),
@@ -2347,7 +2705,7 @@ fn materialize_final_proposal(
             .expect("initialized materialization session")
             .prepared = result.is_ok();
     }
-    if (enabled || kv_only) && result.is_err() {
+    if (enabled || kv_only || state.kv_dtype.is_half()) && result.is_err() {
         // A failed submission may have left writes to the shadow in flight.
         // Drain them before returning without publishing the transaction.
         ctx.synchronize().map_err(Error::Cuda)?;
@@ -2466,6 +2824,184 @@ fn project_mtp_kv(ctx: &CudaContext, mtp: &DeviceMtpWeights, scratch: &MtpScratc
     )
 }
 
+/// Reference BF16 draft append. The projected key is private scratch and may
+/// be normalized and rotated in place; the persistent bank receives a copy.
+#[allow(clippy::too_many_arguments)]
+fn append_bf16_draft_kv(
+    ctx: &CudaContext,
+    state: &Qwen35MtpState,
+    scratch: &MtpScratch,
+    key_norm: &Tensor,
+    position: &Tensor,
+    cache_row: usize,
+    geometry: AttentionGeometry,
+    eps: f32,
+    rope_theta: f32,
+) -> Result<()> {
+    let storage = scratch.hidden.dtype();
+    if !state.kv_dtype.is_half() || cache_row >= state.capacity {
+        return Err(invalid(
+            "BF16 MTP draft append has an invalid cache binding",
+        ));
+    }
+    let key = reshape(
+        &scratch.projected_key,
+        vec![geometry.kv_heads, geometry.head_dim],
+        storage,
+    )?;
+    ops::head_rms_norm(ctx, &key, key_norm, eps)?;
+    let mut key = reshape(
+        &scratch.projected_key,
+        vec![1, geometry.kv_heads, geometry.head_dim],
+        storage,
+    )?;
+    let positions = reshape(position, vec![1, 3], DType::I32)?;
+    ops::multimodal_rope(
+        ctx,
+        ops::MultimodalRopeArgs {
+            data: &mut key,
+            positions: &positions,
+            rotary_dim: geometry.rotary_dim,
+            sections: [11, 11, 10],
+            theta: rope_theta,
+        },
+    )?;
+    for (source, cache) in [
+        (&scratch.projected_key, &state.key),
+        (&scratch.projected_value, &state.value),
+    ] {
+        let row = cache_rows_view(cache, cache_row, 1, geometry.kv_heads, geometry.head_dim)?;
+        let row = reshape(
+            &row,
+            vec![1, geometry.kv_projection_width],
+            state.kv_dtype.tensor_dtype(),
+        )?;
+        if state.kv_dtype == Qwen35DraftKvCacheDType::Fp16 {
+            super::forward::copy_half_storage(ctx, source, &row)?;
+        } else {
+            transfers::copy_cuda_to_cuda(ctx, source, &row)?;
+        }
+    }
+    Ok(())
+}
+
+/// Capacity-shaped BF16 draft attention. Runtime length lives in one stable
+/// metadata allocation per draft depth, so the prepared execution can be
+/// retained by the bank-keyed draft session across changing positions.
+#[allow(clippy::too_many_arguments)]
+fn bf16_draft_attention(
+    ctx: &CudaContext,
+    state: &Qwen35MtpState,
+    scratch: &MtpScratch,
+    query_norm: &Tensor,
+    key_norm: &Tensor,
+    position: &Tensor,
+    cache_row: usize,
+    draft_step: usize,
+    geometry: AttentionGeometry,
+    eps: f32,
+    rope_theta: f32,
+) -> Result<()> {
+    let storage = scratch.hidden.dtype();
+    let fused = reshape(
+        &scratch.q_fused,
+        vec![1, geometry.query_heads, 2 * geometry.head_dim],
+        storage,
+    )?;
+    ops::split_query_and_gate(ctx, &fused, &scratch.query, &scratch.query_gate)?;
+    let query = reshape(
+        &scratch.query,
+        vec![geometry.query_heads, geometry.head_dim],
+        storage,
+    )?;
+    ops::head_rms_norm(ctx, &query, query_norm, eps)?;
+    let mut query = scratch.query.clone();
+    let positions = reshape(position, vec![1, 3], DType::I32)?;
+    ops::multimodal_rope(
+        ctx,
+        ops::MultimodalRopeArgs {
+            data: &mut query,
+            positions: &positions,
+            rotary_dim: geometry.rotary_dim,
+            sections: [11, 11, 10],
+            theta: rope_theta,
+        },
+    )?;
+    append_bf16_draft_kv(
+        ctx, state, scratch, key_norm, position, cache_row, geometry, eps, rope_theta,
+    )?;
+    let fp16 =
+        state.kv_dtype == Qwen35DraftKvCacheDType::Fp16 && scratch.query.dtype() != DType::F16;
+    if fp16 {
+        ops::cast(
+            ctx,
+            &scratch.query,
+            scratch
+                .query_fp16
+                .as_ref()
+                .expect("FP16 draft query scratch"),
+        )?;
+    }
+    let valid = cache_row + 1;
+    let decode_meta = scratch
+        .bf16_draft_decode_meta
+        .as_ref()
+        .and_then(|per_step| per_step.get(draft_step))
+        .ok_or_else(|| invalid("BF16 MTP draft decode metadata is missing"))?;
+    let key = reshape(
+        &state.key,
+        vec![1, state.capacity, geometry.kv_heads, geometry.head_dim],
+        state.kv_dtype.tensor_dtype(),
+    )?;
+    let value = reshape(
+        &state.value,
+        vec![1, state.capacity, geometry.kv_heads, geometry.head_dim],
+        state.kv_dtype.tensor_dtype(),
+    )?;
+    let query = reshape(
+        if fp16 {
+            scratch.query_fp16.as_ref().unwrap()
+        } else {
+            &scratch.query
+        },
+        vec![1, 1, geometry.query_heads, geometry.head_dim],
+        state.kv_dtype.tensor_dtype(),
+    )?;
+    let mut output = reshape(
+        if fp16 {
+            scratch.attention_out_fp16.as_ref().unwrap()
+        } else {
+            &scratch.attention_out
+        },
+        vec![1, 1, geometry.query_heads, geometry.head_dim],
+        state.kv_dtype.tensor_dtype(),
+    )?;
+    let mut args = ops::KvCacheAttentionArgs::new(&query, &key, &value, &mut output)
+        .with_decode_meta(decode_meta);
+    args.valid_key_tokens = valid;
+    args.query_start = cache_row;
+    args.scale = 1.0 / (geometry.head_dim as f32).sqrt();
+    ops::kv_cache_attention(ctx, args)?;
+    if fp16 {
+        ops::cast(
+            ctx,
+            scratch.attention_out_fp16.as_ref().unwrap(),
+            &scratch.attention_out,
+        )?;
+    }
+    let output = reshape(
+        &scratch.attention_out,
+        vec![geometry.query_heads, geometry.head_dim],
+        storage,
+    )?;
+    let gate = reshape(
+        &scratch.query_gate,
+        vec![geometry.query_heads, geometry.head_dim],
+        storage,
+    )?;
+    ops::apply_output_gate(ctx, ops::OutputGateArgs::new(&output, &gate))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn forward_one(
     ctx: &CudaContext,
@@ -2482,6 +3018,7 @@ fn forward_one(
     draft_step: usize,
     produce_logits: bool,
 ) -> Result<()> {
+    let storage = weights.embedding.dtype();
     if cache_row >= state.capacity {
         return Err(invalid("Qwen3.5 MTP cache row exceeds capacity"));
     }
@@ -2494,41 +3031,58 @@ fn forward_one(
         ops::GemmArgs::new(&scratch.normalized, &attention.q_proj.weight, &mut q_fused),
     )?;
     project_mtp_kv(ctx, mtp, scratch)?;
-    let attention_out = reshape(
-        &scratch.attention_out,
-        vec![1, geometry.query_heads, geometry.head_dim],
-        DType::BF16,
-    )?;
-    let attention_args = ops::Qwen35Fp8AttentionArgs {
-        projected_query_gate: &scratch.q_fused,
-        projected_key: &scratch.projected_key,
-        projected_value: &scratch.projected_value,
-        query_norm: &attention.q_norm,
-        key_norm: &attention.k_norm,
-        positions: position,
-        cache: ops::Qwen35Fp8KvCache {
-            key: &state.key,
-            value: &state.value,
-        },
-        scratch: ops::Qwen35AttentionScratch {
-            query: &scratch.query,
-            gate: &scratch.query_gate,
-            output: &attention_out,
-            scores: &scratch.attention_scores,
-            partial_output: &scratch.attention_partial_output,
-            partial_stats: &scratch.attention_partial_stats,
-        },
-        cache_offset: cache_row,
-        scales: ops::Qwen35KvCacheScales {
-            key: MTP_KV_SCALE,
-            value: MTP_KV_SCALE,
-        },
-        rope_theta,
-    };
-    if let Some(workspace) = &scratch.draft_attention_workspace {
-        ops::qwen35_attention_draft_cache(ctx, attention_args, workspace)?;
-    } else {
-        ops::qwen35_attention_static_cache(ctx, 1, attention_args)?;
+    match state.kv_dtype {
+        Qwen35DraftKvCacheDType::Fp8 => {
+            let attention_out = reshape(
+                &scratch.attention_out,
+                vec![1, geometry.query_heads, geometry.head_dim],
+                storage,
+            )?;
+            let attention_args = ops::Qwen35Fp8AttentionArgs {
+                projected_query_gate: &scratch.q_fused,
+                projected_key: &scratch.projected_key,
+                projected_value: &scratch.projected_value,
+                query_norm: &attention.q_norm,
+                key_norm: &attention.k_norm,
+                positions: position,
+                cache: ops::Qwen35Fp8KvCache {
+                    key: &state.key,
+                    value: &state.value,
+                },
+                scratch: ops::Qwen35AttentionScratch {
+                    query: &scratch.query,
+                    gate: &scratch.query_gate,
+                    output: &attention_out,
+                    scores: &scratch.attention_scores,
+                    partial_output: &scratch.attention_partial_output,
+                    partial_stats: &scratch.attention_partial_stats,
+                },
+                cache_offset: cache_row,
+                scales: ops::Qwen35KvCacheScales {
+                    key: MTP_KV_SCALE,
+                    value: MTP_KV_SCALE,
+                },
+                rope_theta,
+            };
+            if let Some(workspace) = &scratch.draft_attention_workspace {
+                ops::qwen35_attention_draft_cache(ctx, attention_args, workspace)?;
+            } else {
+                ops::qwen35_attention_static_cache(ctx, 1, attention_args)?;
+            }
+        }
+        Qwen35DraftKvCacheDType::Bf16 | Qwen35DraftKvCacheDType::Fp16 => bf16_draft_attention(
+            ctx,
+            state,
+            scratch,
+            &attention.q_norm,
+            &attention.k_norm,
+            position,
+            cache_row,
+            draft_step,
+            geometry,
+            eps,
+            rope_theta,
+        )?,
     }
     let mut projected = scratch.projected.clone();
     ops::gemm(
@@ -2596,7 +3150,10 @@ fn forward_one(
     ops::add_into(ctx, &scratch.moe_out, &scratch.hidden)?;
     ops::mlp::rms_norm(ctx, &scratch.hidden, &mtp.norm, &scratch.final_hidden, eps)?;
     if produce_logits && scratch.shortlist_active {
-        scratch.shortlist_head.as_ref().expect("prepared shortlist")
+        scratch
+            .shortlist_head
+            .as_ref()
+            .expect("prepared shortlist")
             .project(ctx, &scratch.final_hidden, &scratch.next_token)?;
     } else if produce_logits {
         let mut logits = scratch.logits.clone();
@@ -2616,6 +3173,7 @@ fn run_edge_bf16_mtp_moe(
     scratch: &mut MtpScratch,
     output: &mut Tensor,
 ) -> Result<()> {
+    let storage = scratch.hidden.dtype();
     let workspace = scratch
         .edge_workspace
         .as_ref()
@@ -2672,10 +3230,10 @@ fn run_edge_bf16_mtp_moe(
     let shared_fused = reshape(
         &scratch.route_intermediate,
         vec![TOP_K * INTERMEDIATE],
-        DType::BF16,
+        storage,
     )?;
     let shared_fused = vector_view(&shared_fused, 0, 2 * INTERMEDIATE)?;
-    let shared_fused = reshape(&shared_fused, vec![1, 2 * INTERMEDIATE], DType::BF16)?;
+    let shared_fused = reshape(&shared_fused, vec![1, 2 * INTERMEDIATE], storage)?;
     ops::swiglu_round_product(ctx, &shared_fused, &mut scratch.shared_intermediate)?;
     let mut shared_output = scratch.shared_output.clone();
     ops::gemm(
@@ -2686,7 +3244,7 @@ fn run_edge_bf16_mtp_moe(
             &mut shared_output,
         ),
     )?;
-    let mut shared_gate_logit = reshape(&scratch.shared_gate_logit, vec![1, 1], DType::BF16)?;
+    let mut shared_gate_logit = reshape(&scratch.shared_gate_logit, vec![1, 1], storage)?;
     ops::gemm(
         ctx,
         ops::GemmArgs::new(
@@ -2727,17 +3285,18 @@ fn validate_mtp_weights(
     mtp: &DeviceMtpWeights,
     geometry: AttentionGeometry,
 ) -> Result<()> {
+    let storage = mtp.norm.dtype();
     validate_tensor(
         &mtp.pre_fc_norm_embedding,
         ctx,
-        DType::BF16,
+        storage,
         &[HIDDEN],
         "MTP embedding norm",
     )?;
     validate_tensor(
         &mtp.pre_fc_norm_hidden,
         ctx,
-        DType::BF16,
+        storage,
         &[HIDDEN],
         "MTP hidden norm",
     )?;
@@ -2750,18 +3309,18 @@ fn validate_mtp_weights(
         HIDDEN,
         "MTP fc",
     )?;
-    validate_tensor(&mtp.norm, ctx, DType::BF16, &[HIDDEN], "MTP final norm")?;
+    validate_tensor(&mtp.norm, ctx, storage, &[HIDDEN], "MTP final norm")?;
     validate_tensor(
         &mtp.layer.input_layernorm,
         ctx,
-        DType::BF16,
+        storage,
         &[HIDDEN],
         "MTP input norm",
     )?;
     validate_tensor(
         &mtp.layer.post_attention_layernorm,
         ctx,
-        DType::BF16,
+        storage,
         &[HIDDEN],
         "MTP post-attention norm",
     )?;
@@ -2810,14 +3369,14 @@ fn validate_mtp_weights(
     validate_tensor(
         &attention.q_norm,
         ctx,
-        DType::BF16,
+        storage,
         &[geometry.head_dim],
         "MTP q_norm",
     )?;
     validate_tensor(
         &attention.k_norm,
         ctx,
-        DType::BF16,
+        storage,
         &[geometry.head_dim],
         "MTP k_norm",
     )?;
@@ -2836,21 +3395,21 @@ fn validate_mtp_weights(
             validate_tensor(
                 &gate.weight,
                 ctx,
-                DType::BF16,
+                storage,
                 &[EXPERTS, HIDDEN, INTERMEDIATE],
                 "MTP expert gate",
             )?;
             validate_tensor(
                 &up.weight,
                 ctx,
-                DType::BF16,
+                storage,
                 &[EXPERTS, HIDDEN, INTERMEDIATE],
                 "MTP expert up",
             )?;
             validate_tensor(
                 &down.weight,
                 ctx,
-                DType::BF16,
+                storage,
                 &[EXPERTS, INTERMEDIATE, HIDDEN],
                 "MTP expert down",
             )?;
@@ -2863,14 +3422,14 @@ fn validate_mtp_weights(
             validate_tensor(
                 &edge.fc1_weight,
                 ctx,
-                DType::BF16,
+                storage,
                 &[EXPERTS, 2 * INTERMEDIATE, HIDDEN],
                 "MTP Edge BF16 FC1",
             )?;
             validate_tensor(
                 &edge.fc2_weight,
                 ctx,
-                DType::BF16,
+                storage,
                 &[EXPERTS, HIDDEN, INTERMEDIATE],
                 "MTP Edge BF16 FC2",
             )?;
@@ -2924,13 +3483,14 @@ fn validate_dense(
     expected_output: usize,
     label: &str,
 ) -> Result<()> {
+    let storage = tensor.dtype();
     if input_features != expected_input || output_features != expected_output {
         return Err(invalid(format!("Qwen3.5 {label} metadata mismatch")));
     }
     validate_tensor(
         tensor,
         ctx,
-        DType::BF16,
+        storage,
         &[expected_input, expected_output],
         label,
     )
@@ -2940,11 +3500,13 @@ fn validate_state_storage(
     ctx: &CudaContext,
     state: &Qwen35MtpState,
     geometry: AttentionGeometry,
+    expected_dtype: Qwen35DraftKvCacheDType,
 ) -> Result<()> {
+    if state.kv_dtype != expected_dtype {
+        return Err(invalid("Qwen3.5 MTP cache dtype does not match runtime"));
+    }
     if state.capacity == 0 || state.capacity % ops::QWEN35_KV_CACHE_BLOCK_TOKENS != 0 {
-        return Err(invalid(
-            "Qwen3.5 MTP FP8 cache capacity is not page aligned",
-        ));
+        return Err(invalid("Qwen3.5 MTP cache capacity is not page aligned"));
     }
     let shape = [
         state.capacity / ops::QWEN35_KV_CACHE_BLOCK_TOKENS,
@@ -2955,14 +3517,14 @@ fn validate_state_storage(
     validate_tensor(
         &state.key,
         ctx,
-        QWEN35_MTP_KV_DTYPE,
+        expected_dtype.tensor_dtype(),
         &shape,
         "MTP key cache",
     )?;
     validate_tensor(
         &state.value,
         ctx,
-        QWEN35_MTP_KV_DTYPE,
+        expected_dtype.tensor_dtype(),
         &shape,
         "MTP value cache",
     )?;
@@ -3136,20 +3698,31 @@ mod tests {
             reads.set(reads.get() + 1);
             Some("0".into())
         }));
-        assert_eq!(reads.get(), 0, "qualified policy must not consult legacy ENV");
+        assert_eq!(
+            reads.get(),
+            0,
+            "qualified policy must not consult legacy ENV"
+        );
     }
 
     #[test]
     fn unqualified_mtp_policy_reads_legacy_value_once_without_env_mutation() {
         for (value, expected) in [
-            (None, false), (Some("0"), false), (Some("1"), true),
-            (Some(""), false), (Some("true"), false), (Some("invalid"), false),
+            (None, false),
+            (Some("0"), false),
+            (Some("1"), true),
+            (Some(""), false),
+            (Some("true"), false),
+            (Some("invalid"), false),
         ] {
             let reads = std::cell::Cell::new(0);
-            assert_eq!(profile_or_legacy(false, || {
-                reads.set(reads.get() + 1);
-                value.map(str::to_owned)
-            }), expected);
+            assert_eq!(
+                profile_or_legacy(false, || {
+                    reads.set(reads.get() + 1);
+                    value.map(str::to_owned)
+                }),
+                expected
+            );
             assert_eq!(reads.get(), 1);
         }
     }
@@ -3158,14 +3731,20 @@ mod tests {
     fn mtp_split_profile_retains_sm_guard_and_deferred_legacy_read() {
         for sm in [80u32, 89, 100, 101, 110, 120] {
             let supported = matches!(sm, 101 | 110);
-            assert_eq!(split_profile_or_legacy(true, sm, || {
-                panic!("qualified split policy must not consult legacy ENV")
-            }), supported);
+            assert_eq!(
+                split_profile_or_legacy(true, sm, || {
+                    panic!("qualified split policy must not consult legacy ENV")
+                }),
+                supported
+            );
             let reads = std::cell::Cell::new(0);
-            assert_eq!(split_profile_or_legacy(false, sm, || {
-                reads.set(reads.get() + 1);
-                Some("1".into())
-            }), supported);
+            assert_eq!(
+                split_profile_or_legacy(false, sm, || {
+                    reads.set(reads.get() + 1);
+                    Some("1".into())
+                }),
+                supported
+            );
             assert_eq!(reads.get(), 1, "legacy read still precedes the SM guard");
             assert!(!split_profile_or_legacy(false, sm, || Some("0".into())));
         }
@@ -3288,7 +3867,8 @@ pub(super) mod gpu_raw_protocol {
     use crate::qwen35moe::device_weights::load_qwen35_device_weights_from_path_with_options;
     use crate::qwen35moe::mtp_schedule::ShadowCommitRange;
     use crate::qwen35moe::{
-        Qwen35ExecutionOptions, Qwen35Fp8AttentionBackend, Qwen35KvCacheDType, Qwen35MoeActivation,
+        Qwen35DraftKvCacheDType, Qwen35ExecutionOptions, Qwen35Fp8AttentionBackend,
+        Qwen35KvCacheDType, Qwen35MoeActivation,
     };
     use std::path::PathBuf;
 
@@ -3313,22 +3893,54 @@ pub(super) mod gpu_raw_protocol {
         pub(in crate::qwen35moe) prompt: Vec<u32>,
         pub(in crate::qwen35moe) capacity: usize,
         graphs: bool,
+        draft_kv_cache: Qwen35DraftKvCacheDType,
     }
 
     impl Fixture {
         fn load() -> std::result::Result<Self, Box<dyn std::error::Error>> {
             Self::load_with_autotune(false)
         }
+        fn load_with_draft_kv(
+            draft_kv_cache: Qwen35DraftKvCacheDType,
+        ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
+            // Correctness gates must use the same frozen, fallback-free recipe
+            // policy as the subsequent performance screen.
+            Self::load_with_autotune_and_draft_kv(false, draft_kv_cache, true)
+        }
         // Only the separately named ignored recipe-preparation entry calls true.
         // Strict GPU gates always enter through load(), regardless of environment.
         fn load_with_autotune(
             allow_online_tune: bool,
         ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
+            Self::load_with_autotune_and_draft_kv(
+                allow_online_tune,
+                Qwen35DraftKvCacheDType::Fp8,
+                !allow_online_tune,
+            )
+        }
+        fn load_with_autotune_and_draft_kv(
+            allow_online_tune: bool,
+            draft_kv_cache: Qwen35DraftKvCacheDType,
+            strict_recipes: bool,
+        ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
+            Self::load_with_storage(
+                allow_online_tune,
+                draft_kv_cache,
+                strict_recipes,
+                crate::qwen35moe::Qwen35ActivationStorage::Bf16,
+            )
+        }
+        fn load_with_storage(
+            allow_online_tune: bool,
+            draft_kv_cache: Qwen35DraftKvCacheDType,
+            strict_recipes: bool,
+            activation_storage: crate::qwen35moe::Qwen35ActivationStorage,
+        ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
             let protocol_graphs_env = std::env::var_os("APXINF_QWEN35_PROTOCOL_GRAPHS");
             let graphs = parse_protocol_graphs(protocol_graphs_env.as_deref())?;
             std::env::set_var(
                 "APXINF_REQUIRE_RECIPES",
-                if allow_online_tune { "0" } else { "1" },
+                if strict_recipes { "1" } else { "0" },
             );
             std::env::set_var("APXINF_QWEN35_CUDA_GRAPHS", if graphs { "1" } else { "0" });
             std::env::set_var("APXINF_QWEN35_VERIFY_GRAPHS", "0");
@@ -3349,8 +3961,14 @@ pub(super) mod gpu_raw_protocol {
             let ctx = CudaContext::new_with_options(0, allow_online_tune, Some(&tuning))?;
             let config = Qwen35MoeConfig::from_json_file(&checkpoint.join("config.json"))?;
             let policy = Qwen35ExecutionOptions {
+                activation_storage,
                 moe_activation: Qwen35MoeActivation::Nvfp4,
-                kv_cache: Qwen35KvCacheDType::Bf16,
+                kv_cache: if draft_kv_cache == Qwen35DraftKvCacheDType::Fp16 {
+                    Qwen35KvCacheDType::Fp16
+                } else {
+                    Qwen35KvCacheDType::Bf16
+                },
+                draft_kv_cache,
             };
             let weights = load_qwen35_device_weights_from_path_with_options(
                 &ctx,
@@ -3358,7 +3976,8 @@ pub(super) mod gpu_raw_protocol {
                 &checkpoint,
                 policy,
             )?;
-            let decoder = Qwen35Decoder::new(&config)?;
+            let decoder =
+                Qwen35Decoder::new(&config)?.with_storage(activation_storage.tensor_dtype());
             // Short fixed scope. Existing1024-token and long-context gates are separate.
             let prompt = vec![
                 151644, 8948, 198, 9707, 16357, 220, 19687, 25, 198, 151645, 198, 151644, 77091,
@@ -3372,6 +3991,7 @@ pub(super) mod gpu_raw_protocol {
                 prompt,
                 capacity: 64,
                 graphs,
+                draft_kv_cache,
             })
         }
         pub(in crate::qwen35moe) fn target(
@@ -3379,9 +3999,14 @@ pub(super) mod gpu_raw_protocol {
         ) -> Result<Qwen35Session<Qwen35Fp8AttentionBackend>> {
             let backend = Qwen35Fp8AttentionBackend::with_kv_cache(
                 &self.config,
-                Qwen35KvCacheDType::Bf16,
+                if self.draft_kv_cache == Qwen35DraftKvCacheDType::Fp16 {
+                    Qwen35KvCacheDType::Fp16
+                } else {
+                    Qwen35KvCacheDType::Bf16
+                },
                 None,
-            )?;
+            )?
+            .with_storage(self.weights.embedding.dtype());
             Qwen35Session::new(
                 &self.ctx,
                 &self.decoder,
@@ -3392,6 +4017,7 @@ pub(super) mod gpu_raw_protocol {
         }
     }
 
+    #[track_caller]
     pub(in crate::qwen35moe) fn raw(tensor: &Tensor) -> Result<Vec<u8>> {
         let cpu = transfers::to_cpu(tensor)?;
         if cpu.dtype() == DType::F32 {
@@ -3399,6 +4025,21 @@ pub(super) mod gpu_raw_protocol {
         }
         if cpu.dtype() == DType::BF16 {
             assert!(cpu.as_bf16()?.iter().all(|x| x.to_f32().is_finite()));
+        }
+        if cpu.dtype() == DType::F16 {
+            if let Some((index, value)) = cpu
+                .as_f16()?
+                .iter()
+                .enumerate()
+                .find(|(_, x)| !x.is_finite())
+            {
+                panic!(
+                    "nonfinite FP16 observation shape={:?} index={index} bits={:#06x} caller={}",
+                    cpu.shape().dims(),
+                    value.to_bits(),
+                    std::panic::Location::caller()
+                );
+            }
         }
         let bytes = cpu.storage().as_cpu().unwrap();
         if cpu.dtype() == DType::F8E4M3 {
@@ -3507,8 +4148,8 @@ pub(super) mod gpu_raw_protocol {
         )?;
         same("copy source readonly", source, &source_before)?;
         assert_eq!(destination.position, source.position);
-        assert_eq!(destination.shortlist_allowed,source.shortlist_allowed);
-        assert_eq!(destination.hot_tile,source.hot_tile);
+        assert_eq!(destination.shortlist_allowed, source.shortlist_allowed);
+        assert_eq!(destination.hot_tile, source.hot_tile);
         assert_eq!(destination.generation, source.generation + 1);
         assert!(runtime.pending_draft.is_none());
         Ok(())
@@ -3520,9 +4161,12 @@ pub(super) mod gpu_raw_protocol {
             target.prepare_target_prefill(&f.ctx, &f.decoder, &f.weights, &f.prompt)?;
         let hidden_rows = prepared_target.output().hidden_states.clone();
         let last_hidden = prepared_target.output().last_hidden_state()?;
-        let pending = pending_override.unwrap_or(prepared_target.output().greedy_token_ids(&f.ctx)?[0]);
+        let pending =
+            pending_override.unwrap_or(prepared_target.output().greedy_token_ids(&f.ctx)?[0]);
         target.publish_target_prefill(prepared_target)?;
-        let mut runtime = Qwen35MtpRuntime::new(&f.config)?;
+        let mut runtime =
+            Qwen35MtpRuntime::with_execution_and_draft_kv(&f.config, false, f.draft_kv_cache)?
+                .with_storage(f.weights.embedding.dtype());
         let mut committed = runtime.allocate_state(&f.ctx, f.capacity)?;
         let mut shadow = runtime.allocate_state(&f.ctx, f.capacity)?;
         let mut snapshot = runtime.allocate_state(&f.ctx, f.capacity + 128)?;
@@ -3542,7 +4186,7 @@ pub(super) mod gpu_raw_protocol {
                     runtime.geometry.head_dim
                 ]
             );
-            assert_eq!(state.key.dtype(), DType::F8E4M3);
+            assert_eq!(state.key.dtype(), f.draft_kv_cache.tensor_dtype());
             assert_eq!(state.value.shape(), state.key.shape());
         }
         runtime.reset_state(&f.ctx, &mut committed)?;
@@ -3604,7 +4248,13 @@ pub(super) mod gpu_raw_protocol {
         same("prefill publication exact swap", &committed, &staged)?;
         check_copy(f, &mut runtime, &committed, &mut snapshot)?;
         let frozen = image(&snapshot)?;
-        let frozen_meta = (snapshot.position, snapshot.generation, snapshot.shortlist_allowed, snapshot.hot_tile);
+        let frozen_meta = (
+            snapshot.position,
+            snapshot.generation,
+            snapshot.shortlist_allowed,
+            snapshot.hot_tile,
+        );
+        let mut bf16_prepared_hits = 0usize;
         for depth in 1..=3usize {
             for keep in 1..=depth + 1 {
                 check_copy(f, &mut runtime, &snapshot, &mut committed)?;
@@ -3628,6 +4278,19 @@ pub(super) mod gpu_raw_protocol {
                 let old = image(&committed)?;
                 let old_meta = (committed.position, committed.generation);
                 let old_ids = ids(&committed);
+                let bf16_binding = (f.draft_kv_cache == Qwen35DraftKvCacheDType::Bf16)
+                    .then(|| bf16_draft_bank_binding(&shadow))
+                    .transpose()?;
+                let draft_profile = (depth - 1) * 2
+                    + usize::from(shadow.shortlist_allowed && mtp_shortlist_contains(pending));
+                let bf16_was_prepared = bf16_binding.is_some_and(|binding| {
+                    runtime.scratch.as_ref().is_some_and(|scratch| {
+                        scratch
+                            .bf16_draft_sessions
+                            .iter()
+                            .any(|bank| bank.matches(binding) && bank.prepared[draft_profile])
+                    })
+                });
                 let _draft = runtime.draft(
                     &f.ctx,
                     &f.weights,
@@ -3639,6 +4302,19 @@ pub(super) mod gpu_raw_protocol {
                     depth,
                 )?;
                 f.ctx.synchronize().map_err(Error::Cuda)?;
+                if let Some(binding) = bf16_binding {
+                    let scratch = runtime.scratch.as_ref().expect("draft scratch");
+                    assert!(scratch.bf16_draft_sessions.len() <= 2);
+                    let bank = scratch
+                        .bf16_draft_sessions
+                        .iter()
+                        .find(|bank| bank.matches(binding))
+                        .expect("prepared session bound to the shadow physical bank");
+                    assert!(bank.prepared[draft_profile]);
+                    if bf16_was_prepared {
+                        bf16_prepared_hits += 1;
+                    }
+                }
                 if pending_override.is_some() {
                     assert!(runtime.scratch.as_ref().unwrap().shortlist_active);
                     assert!(committed.shortlist_allowed && shadow.shortlist_allowed);
@@ -3683,6 +4359,19 @@ pub(super) mod gpu_raw_protocol {
                     materialize_final_proposal: full,
                 };
                 let prepared = runtime.prepare_commit(&f.ctx, &f.weights, &mut shadow, contract)?;
+                if f.draft_kv_cache == Qwen35DraftKvCacheDType::Bf16
+                    && depth == QWEN35_MTP_DRAFT_STEPS
+                    && full
+                {
+                    let metadata = runtime
+                        .scratch
+                        .as_ref()
+                        .expect("draft scratch")
+                        .bf16_draft_decode_meta
+                        .as_ref()
+                        .expect("BF16 decode metadata");
+                    assert_eq!(metadata.len(), QWEN35_MTP_DRAFT_STEPS + 1);
+                }
                 let after_prepare = image(&shadow)?;
                 // Full commit may materialize exactly one final physical row;
                 // partial commit only changes metadata, never clears its tail.
@@ -3729,7 +4418,15 @@ pub(super) mod gpu_raw_protocol {
                 assert_eq!(committed.position, Some(expected_position));
                 assert_eq!(committed.generation, generation);
                 same("MTP snapshot deepfreeze", &snapshot, &frozen)?;
-                assert_eq!((snapshot.position, snapshot.generation, snapshot.shortlist_allowed, snapshot.hot_tile), frozen_meta);
+                assert_eq!(
+                    (
+                        snapshot.position,
+                        snapshot.generation,
+                        snapshot.shortlist_allowed,
+                        snapshot.hot_tile
+                    ),
+                    frozen_meta
+                );
                 if runtime.draft_kv_suffix_sync && depth == 3 && full {
                     let prefix = runtime.synced_draft_prefix.expect("published draft prefix");
                     let new_rows = expected_position.cache_rows;
@@ -3866,6 +4563,26 @@ pub(super) mod gpu_raw_protocol {
         same("append publication bytes", &committed, &after)?;
         same("snapshot still deepfrozen", &snapshot, &frozen)?;
         check_copy(f, &mut runtime, &snapshot, &mut committed)?;
+        if f.draft_kv_cache == Qwen35DraftKvCacheDType::Bf16 {
+            let scratch = runtime.scratch.as_ref().expect("BF16 draft scratch");
+            assert_eq!(scratch.bf16_draft_sessions.len(), 2);
+            for bank in &scratch.bf16_draft_sessions {
+                assert!(bank
+                    .prepared
+                    .chunks_exact(2)
+                    .all(|profiles| profiles.iter().any(|&ready| ready)));
+            }
+            assert!(bf16_prepared_hits >= 3);
+            println!(
+                "{}",
+                serde_json::json!({
+                    "schema":"apxinf.qwen35.bf16_draft_session_reuse.v1",
+                    "physical_banks":2,"prepared_depths_per_bank":3,
+                    "prepared_hits":bf16_prepared_hits,"strict_recipes":true,
+                    "fallback_allowed":false
+                })
+            );
+        }
         Ok(())
     }
 
@@ -3883,7 +4600,25 @@ pub(super) mod gpu_raw_protocol {
             "copy_protocol_only":true,"independent_gdn_math_oracle":false,"performance_accepted":false})
         );
         super::super::session::gpu_raw_protocol::target_gate(&f)?;
-        draft_gate(&f,None)?;
+        draft_gate(&f, None)?;
+        Ok(())
+    }
+    #[test]
+    #[ignore = "BF16 draft real-checkpoint raw KV/bank/snapshot/append gate; requires exclusive GPU and frozen recipes"]
+    fn real_checkpoint_bf16_draft_raw_bank_protocol(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let f = Fixture::load_with_draft_kv(Qwen35DraftKvCacheDType::Bf16)?;
+        println!(
+            "{}",
+            serde_json::json!({"schema":"apxinf.qwen35.bf16_draft_raw_bank.v1",
+            "target_kv":"bf16","draft_kv":"bf16","prompt_tokens":f.prompt.len(),
+            "block_tokens":128,"depths":[1,2,3],"partial_and_full_commits":true,
+            "raw_kv_copy_and_tail_canaries":true,"snapshot_restore":true,
+            "append_prefill":true,"graphs":f.graphs,"autotune":false,
+            "strict_recipe_required":true,"fallback_allowed":false,
+            "performance_accepted":false})
+        );
+        draft_gate(&f, None)?;
         Ok(())
     }
     #[test]
@@ -3896,8 +4631,10 @@ pub(super) mod gpu_raw_protocol {
     }
     fn select_prefill_lifecycle_decoder(f: &mut Fixture) -> Result<()> {
         let execution = Qwen35ExecutionOptions {
+            activation_storage: crate::qwen35moe::Qwen35ActivationStorage::Bf16,
             moe_activation: Qwen35MoeActivation::Nvfp4,
             kv_cache: Qwen35KvCacheDType::Fp8Dynamic,
+            draft_kv_cache: Default::default(),
         };
         let thor_profile = execution.uses_thor_dynamic_fp8_decode(f.ctx.device_id(), f.capacity);
         f.decoder = Qwen35Decoder::with_execution(&f.config, thor_profile)?;
@@ -3925,12 +4662,15 @@ pub(super) mod gpu_raw_protocol {
         let mut f = Fixture::load_with_autotune(true)?;
         select_prefill_lifecycle_decoder(&mut f)?;
         super::super::session::gpu_raw_protocol::prefill_session_lifecycle_gate(&f)?;
-        println!("{}", serde_json::json!({
-            "schema": "apxinf.qwen35.prefill_session_recipe_preparation.v1",
-            "preparation_only": true,
-            "correctness_accepted": false,
-            "performance_accepted": false
-        }));
+        println!(
+            "{}",
+            serde_json::json!({
+                "schema": "apxinf.qwen35.prefill_session_recipe_preparation.v1",
+                "preparation_only": true,
+                "correctness_accepted": false,
+                "performance_accepted": false
+            })
+        );
         Ok(())
     }
 
@@ -3944,16 +4684,21 @@ pub(super) mod gpu_raw_protocol {
         // Exact frozen context-benchmark input algorithm; one continuous stream
         // across prefix and append, not repetition of the short fixture prompt.
         let mut state = 0x35A3_BF04_4096_0001u64;
-        let tokens: Vec<u32> = (0..total_rows).map(|_| {
-            state = state.wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            ((state >> 17) as usize % (248_320 - 1_000)) as u32
-        }).collect();
-        let digest = |ids: &[u32]| ids.iter().fold(0xcbf29ce484222325u64, |h, id| {
-            id.to_le_bytes().into_iter().fold(h, |h, byte| {
-                (h ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+        let tokens: Vec<u32> = (0..total_rows)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                ((state >> 17) as usize % (248_320 - 1_000)) as u32
             })
-        });
+            .collect();
+        let digest = |ids: &[u32]| {
+            ids.iter().fold(0xcbf29ce484222325u64, |h, id| {
+                id.to_le_bytes().into_iter().fold(h, |h, byte| {
+                    (h ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+                })
+            })
+        };
         let mut f = if preparation_only {
             Fixture::load_with_autotune(true)?
         } else {
@@ -3964,33 +4709,42 @@ pub(super) mod gpu_raw_protocol {
         // four subsequent target decodes fit without raising operator limits.
         f.capacity = total_rows + 4;
         let execution = Qwen35ExecutionOptions {
+            activation_storage: crate::qwen35moe::Qwen35ActivationStorage::Bf16,
             moe_activation: Qwen35MoeActivation::Nvfp4,
             kv_cache: Qwen35KvCacheDType::Fp8Dynamic,
+            draft_kv_cache: Default::default(),
         };
         let thor_profile = execution.uses_thor_dynamic_fp8_decode(f.ctx.device_id(), f.capacity);
         f.decoder = Qwen35Decoder::with_execution(&f.config, thor_profile)?;
         let (prefix, append) = f.prompt.split_at(prefix_rows);
-        println!("{}", serde_json::json!({
-            "schema": "apxinf.qwen35.prefill_session_long_gate_config.v1",
-            "prefix_rows": prefix_rows, "append_rows": append_rows,
-            "capacity": f.capacity, "target_kv": "fp8_dynamic",
-            "thor_dynamic_fp8_decode_profile": thor_profile,
-            "input_seed_hex": "35a3bf0440960001",
-            "input_digest_fnv1a64": format!("{:016x}", digest(&f.prompt)),
-            "prefix_digest_fnv1a64": format!("{:016x}", digest(prefix)),
-            "chunk_digest_fnv1a64": format!("{:016x}", digest(append)),
-            "preparation_only": preparation_only,
-            "performance_accepted": false
-        }));
-        super::super::session::gpu_raw_protocol::prefill_session_lifecycle_gate_case(
-            &f, prefix, append, false)?;
-        if preparation_only {
-            println!("{}", serde_json::json!({
-                "schema": "apxinf.qwen35.prefill_session_recipe_preparation.v1",
+        println!(
+            "{}",
+            serde_json::json!({
+                "schema": "apxinf.qwen35.prefill_session_long_gate_config.v1",
                 "prefix_rows": prefix_rows, "append_rows": append_rows,
-                "preparation_only": true,
-                "correctness_accepted": false, "performance_accepted": false
-            }));
+                "capacity": f.capacity, "target_kv": "fp8_dynamic",
+                "thor_dynamic_fp8_decode_profile": thor_profile,
+                "input_seed_hex": "35a3bf0440960001",
+                "input_digest_fnv1a64": format!("{:016x}", digest(&f.prompt)),
+                "prefix_digest_fnv1a64": format!("{:016x}", digest(prefix)),
+                "chunk_digest_fnv1a64": format!("{:016x}", digest(append)),
+                "preparation_only": preparation_only,
+                "performance_accepted": false
+            })
+        );
+        super::super::session::gpu_raw_protocol::prefill_session_lifecycle_gate_case(
+            &f, prefix, append, false,
+        )?;
+        if preparation_only {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "schema": "apxinf.qwen35.prefill_session_recipe_preparation.v1",
+                    "prefix_rows": prefix_rows, "append_rows": append_rows,
+                    "preparation_only": true,
+                    "correctness_accepted": false, "performance_accepted": false
+                })
+            );
         }
         Ok(())
     }
@@ -4043,60 +4797,110 @@ pub(super) mod gpu_raw_protocol {
         Ok(())
     }
     fn shortlist_head_and_context_gate(f: &Fixture) -> Result<f64> {
-        let decoder=Qwen35Decoder::with_execution(&f.config,true)?;
-        let backend=Qwen35Fp8AttentionBackend::with_kv_cache(
-            &f.config,Qwen35KvCacheDType::Fp8Dynamic,None)?;
-        let target=Qwen35Session::new(&f.ctx,&decoder,&f.weights,backend,64)?;
-        let mut coordinator=Qwen35MtpCoordinator::new(&f.ctx,target,Qwen35MtpRuntime::new(&f.config)?)?;
-        let options=GenerationOptions::greedy(32,None);
-        coordinator.prefill_greedy(&f.ctx,&decoder,&f.weights,&f.prompt,&options)?;
+        let decoder = Qwen35Decoder::with_execution(&f.config, true)?;
+        let backend = Qwen35Fp8AttentionBackend::with_kv_cache(
+            &f.config,
+            Qwen35KvCacheDType::Fp8Dynamic,
+            None,
+        )?;
+        let target = Qwen35Session::new(&f.ctx, &decoder, &f.weights, backend, 64)?;
+        let mut coordinator =
+            Qwen35MtpCoordinator::new(&f.ctx, target, Qwen35MtpRuntime::new(&f.config)?)?;
+        let options = GenerationOptions::greedy(32, None);
+        coordinator.prefill_greedy(&f.ctx, &decoder, &f.weights, &f.prompt, &options)?;
         assert!(coordinator.committed_mtp.shortlist_allowed);
-        let prepared_head=coordinator.mtp.prepared_shortlist_head.as_ref().unwrap().clone();
-        assert!(coordinator.mtp.scratch.is_none(),"head preparation must not allocate full decode scratch");
+        let prepared_head = coordinator
+            .mtp
+            .prepared_shortlist_head
+            .as_ref()
+            .unwrap()
+            .clone();
+        assert!(
+            coordinator.mtp.scratch.is_none(),
+            "head preparation must not allocate full decode scratch"
+        );
         // A known in-range pending token makes this a protocol test rather
         // than an assumption about the model's chosen text continuation.
-        coordinator.pending=Some(42);
-        coordinator.run_greedy_round(&f.ctx,&decoder,&f.weights,3)?;
+        coordinator.pending = Some(42);
+        coordinator.run_greedy_round(&f.ctx, &decoder, &f.weights, 3)?;
         assert!(coordinator.mtp.scratch.as_ref().unwrap().shortlist_active);
-        assert!(Rc::ptr_eq(&prepared_head,
-            coordinator.mtp.scratch.as_ref().unwrap().shortlist_head.as_ref().unwrap()));
-        let weights=f.weights.lm_head.a16.as_ref().unwrap();
-        let before=(raw(&weights.qweight)?,raw(&weights.block_scales)?,raw(&weights.global_scale)?);
-        let minimum={
-            let scratch=coordinator.mtp.scratch.as_ref().unwrap();
-            let shortlist=scratch.shortlist_head.as_ref().unwrap();
-            let host=transfers::to_cpu(&scratch.final_hidden)?;
-            let values=host.as_bf16()?.to_vec();
-            let input=transfers::to_cuda_on_stream(&f.ctx,Tensor::from_bf16(vec![1,HIDDEN],&values)?)?;
-            let mut full=zeros(&f.ctx,vec![1,VOCAB],DType::BF16)?;
-            let next_storage=transfers::to_cuda_on_stream(&f.ctx,Tensor::from_i32(vec![3],&[0x5a5a5a5a;3])?)?;
-            let next=element_view(&next_storage,1)?;
-            let head_session=ExecutionSession::with_capacity(16,f.ctx.device_id())?;
-            head_session.prepare(||shortlist.project(&f.ctx,&input,&next))?;
+        assert!(Rc::ptr_eq(
+            &prepared_head,
+            coordinator
+                .mtp
+                .scratch
+                .as_ref()
+                .unwrap()
+                .shortlist_head
+                .as_ref()
+                .unwrap()
+        ));
+        let weights = f.weights.lm_head.a16.as_ref().unwrap();
+        let before = (
+            raw(&weights.qweight)?,
+            raw(&weights.block_scales)?,
+            raw(&weights.global_scale)?,
+        );
+        let minimum = {
+            let scratch = coordinator.mtp.scratch.as_ref().unwrap();
+            let shortlist = scratch.shortlist_head.as_ref().unwrap();
+            let host = transfers::to_cpu(&scratch.final_hidden)?;
+            let values = host.as_bf16()?.to_vec();
+            let input =
+                transfers::to_cuda_on_stream(&f.ctx, Tensor::from_bf16(vec![1, HIDDEN], &values)?)?;
+            let mut full = zeros(&f.ctx, vec![1, VOCAB], DType::BF16)?;
+            let next_storage =
+                transfers::to_cuda_on_stream(&f.ctx, Tensor::from_i32(vec![3], &[0x5a5a5a5a; 3])?)?;
+            let next = element_view(&next_storage, 1)?;
+            let head_session = ExecutionSession::with_capacity(16, f.ctx.device_id())?;
+            head_session.prepare(|| shortlist.project(&f.ctx, &input, &next))?;
             f.ctx.synchronize().map_err(Error::Cuda)?;
-            let graph=apxinf_cuda_new::capture(&f.ctx,||head_session.run(||shortlist.project(&f.ctx,&input,&next)))?;
+            let graph = apxinf_cuda_new::capture(&f.ctx, || {
+                head_session.run(|| shortlist.project(&f.ctx, &input, &next))
+            })?;
             drop(head_session);
-            let mut minimum=1f64;
-            for data in [values.clone(),values.iter().rev().copied().collect()] {
-                transfers::copy_cpu_to_cuda_on_stream(&f.ctx,Tensor::from_bf16(vec![1,HIDDEN],&data)?,&input)?;
+            let mut minimum = 1f64;
+            for data in [values.clone(), values.iter().rev().copied().collect()] {
+                transfers::copy_cpu_to_cuda_on_stream(
+                    &f.ctx,
+                    Tensor::from_bf16(vec![1, HIDDEN], &data)?,
+                    &input,
+                )?;
                 graph.replay()?;
-                super::super::forward::project_lm_head(&f.ctx,&f.weights.lm_head,&input,&mut full)?;
+                super::super::forward::project_lm_head(
+                    &f.ctx,
+                    &f.weights.lm_head,
+                    &input,
+                    &mut full,
+                )?;
                 f.ctx.synchronize().map_err(Error::Cuda)?;
-                let a=transfers::to_cpu(&full)?;let b=transfers::to_cpu(&shortlist.logits)?;
-                let map=transfers::to_cpu(&shortlist.remap)?;
-                let(mut dot,mut aa,mut bb)=(0f64,0f64,0f64);
-                let mut maximum=f32::NEG_INFINITY;
-                for(local,&id)in map.as_i32()?.iter().enumerate(){
-                    let(a,b)=(a.as_bf16()?[id as usize].to_f32(),b.as_bf16()?[local].to_f32());
-                    assert!(a.is_finite()&&b.is_finite());maximum=maximum.max(b);
-                    let(a,b)=(f64::from(a),f64::from(b));dot+=a*b;aa+=a*a;bb+=b*b;
+                let a = transfers::to_cpu(&full)?;
+                let b = transfers::to_cpu(&shortlist.logits)?;
+                let map = transfers::to_cpu(&shortlist.remap)?;
+                let (mut dot, mut aa, mut bb) = (0f64, 0f64, 0f64);
+                let mut maximum = f32::NEG_INFINITY;
+                for (local, &id) in map.as_i32()?.iter().enumerate() {
+                    let (a, b) = (
+                        a.as_bf16()?[id as usize].to_f32(),
+                        b.as_bf16()?[local].to_f32(),
+                    );
+                    assert!(a.is_finite() && b.is_finite());
+                    maximum = maximum.max(b);
+                    let (a, b) = (f64::from(a), f64::from(b));
+                    dot += a * b;
+                    aa += a * a;
+                    bb += b * b;
                 }
-                let cosine=dot/(aa*bb).sqrt();assert!(cosine>=0.9999);minimum=minimum.min(cosine);
-                let id=transfers::to_cpu(&next)?.as_i32()?[0] as u32;
-                assert!(mtp_shortlist_contains(id));assert_eq!(a.as_bf16()?[id as usize].to_f32(),maximum);
-                assert_eq!(transfers::to_cpu(&input)?.as_bf16()?,&data);
-                let guard=transfers::to_cpu(&next_storage)?;
-                assert_eq!(guard.as_i32()?[0],0x5a5a5a5a);assert_eq!(guard.as_i32()?[2],0x5a5a5a5a);
+                let cosine = dot / (aa * bb).sqrt();
+                assert!(cosine >= 0.9999);
+                minimum = minimum.min(cosine);
+                let id = transfers::to_cpu(&next)?.as_i32()?[0] as u32;
+                assert!(mtp_shortlist_contains(id));
+                assert_eq!(a.as_bf16()?[id as usize].to_f32(), maximum);
+                assert_eq!(transfers::to_cpu(&input)?.as_bf16()?, &data);
+                let guard = transfers::to_cpu(&next_storage)?;
+                assert_eq!(guard.as_i32()?[0], 0x5a5a5a5a);
+                assert_eq!(guard.as_i32()?[2], 0x5a5a5a5a);
             }
             // Change the fixed hot buffers after Graph capture and verify
             // that the replay reads the new tile without changing its nodes.
@@ -4112,152 +4916,282 @@ pub(super) mod gpu_raw_protocol {
             for local in 0..MTP_HOT_TILE_ROWS {
                 let id = tile * MTP_HOT_TILE_ROWS + local;
                 assert_eq!(map.as_i32()?[hot_start + local], id as i32);
-                assert_eq!(hot_bits.as_bf16()?[hot_start + local].to_bits(),
-                    full_bits.as_bf16()?[id].to_bits());
+                assert_eq!(
+                    hot_bits.as_bf16()?[hot_start + local].to_bits(),
+                    full_bits.as_bf16()?[id].to_bits()
+                );
             }
             // Replay the same captured nodes with both a changed tile and
             // changed hidden row. The staged weight copies must be bit-exact.
-            transfers::copy_cpu_to_cuda_on_stream(&f.ctx,
-                Tensor::from_bf16(vec![1,HIDDEN],&values)?,&input)?;
+            transfers::copy_cpu_to_cuda_on_stream(
+                &f.ctx,
+                Tensor::from_bf16(vec![1, HIDDEN], &values)?,
+                &input,
+            )?;
             graph.replay()?;
-            super::super::forward::project_lm_head(&f.ctx,&f.weights.lm_head,&input,&mut full)?;
+            super::super::forward::project_lm_head(&f.ctx, &f.weights.lm_head, &input, &mut full)?;
             f.ctx.synchronize().map_err(Error::Cuda)?;
-            let full_changed=transfers::to_cpu(&full)?;
-            let hot_changed=transfers::to_cpu(&shortlist.logits)?;
+            let full_changed = transfers::to_cpu(&full)?;
+            let hot_changed = transfers::to_cpu(&shortlist.logits)?;
             for local in 0..MTP_HOT_TILE_ROWS {
-                let id=tile*MTP_HOT_TILE_ROWS+local;
-                assert_eq!(hot_changed.as_bf16()?[hot_start+local].to_bits(),
-                    full_changed.as_bf16()?[id].to_bits());
+                let id = tile * MTP_HOT_TILE_ROWS + local;
+                assert_eq!(
+                    hot_changed.as_bf16()?[hot_start + local].to_bits(),
+                    full_changed.as_bf16()?[id].to_bits()
+                );
             }
-            let source_q=MtpShortlistHead::slice(&weights.qweight,
-                tile*MTP_HOT_TILE_ROWS,MTP_HOT_TILE_ROWS)?;
-            let source_s=MtpShortlistHead::slice(&weights.block_scales,
-                tile*MTP_HOT_TILE_ROWS,MTP_HOT_TILE_ROWS)?;
-            assert_eq!(raw(&shortlist.qhot)?,raw(&source_q)?);
-            assert_eq!(raw(&shortlist.shot)?,raw(&source_s)?);
+            let source_q = MtpShortlistHead::slice(
+                &weights.qweight,
+                tile * MTP_HOT_TILE_ROWS,
+                MTP_HOT_TILE_ROWS,
+            )?;
+            let source_s = MtpShortlistHead::slice(
+                &weights.block_scales,
+                tile * MTP_HOT_TILE_ROWS,
+                MTP_HOT_TILE_ROWS,
+            )?;
+            assert_eq!(raw(&shortlist.qhot)?, raw(&source_q)?);
+            assert_eq!(raw(&shortlist.shot)?, raw(&source_s)?);
             minimum
         };
-        assert_eq!(before,(raw(&weights.qweight)?,raw(&weights.block_scales)?,raw(&weights.global_scale)?));
-        let mut snapshot=coordinator.allocate_context_snapshot(&f.ctx,&decoder,&f.weights,64)?;
-        coordinator.capture_context(&f.ctx,&mut snapshot)?;
+        assert_eq!(
+            before,
+            (
+                raw(&weights.qweight)?,
+                raw(&weights.block_scales)?,
+                raw(&weights.global_scale)?
+            )
+        );
+        let mut snapshot =
+            coordinator.allocate_context_snapshot(&f.ctx, &decoder, &f.weights, 64)?;
+        coordinator.capture_context(&f.ctx, &mut snapshot)?;
         assert!(snapshot.mtp.shortlist_allowed);
         assert_eq!(snapshot.mtp.hot_tile, None);
-        coordinator.pending=Some(200000);
-        coordinator.run_greedy_round(&f.ctx,&decoder,&f.weights,3)?;
+        coordinator.pending = Some(200000);
+        coordinator.run_greedy_round(&f.ctx, &decoder, &f.weights, 3)?;
         assert!(coordinator.committed_mtp.shortlist_allowed);
-        assert_eq!(coordinator.committed_mtp.hot_tile, Some(200000 / MTP_HOT_TILE_ROWS));
+        assert_eq!(
+            coordinator.committed_mtp.hot_tile,
+            Some(200000 / MTP_HOT_TILE_ROWS)
+        );
         assert!(!coordinator.mtp.scratch.as_ref().unwrap().shortlist_active);
         assert!(snapshot.mtp.shortlist_allowed);
-        let prepared_sessions=coordinator.mtp.scratch.as_ref().unwrap().draft_sessions_prepared;
-        coordinator.pending=Some(42);
-        coordinator.run_greedy_round(&f.ctx,&decoder,&f.weights,3)?;
-        let scratch=coordinator.mtp.scratch.as_ref().unwrap();
-        assert!(scratch.shortlist_active,"an eligible pending token recovers next round");
-        assert_eq!(coordinator.committed_mtp.hot_tile, Some(200000 / MTP_HOT_TILE_ROWS));
-        assert_eq!(scratch.draft_sessions_prepared,prepared_sessions);
-        assert!(scratch.draft_sessions_prepared[4] && scratch.draft_sessions_prepared[5],
-            "depth3 retains separate full-head and shortlist GEMM profiles");
-        assert!(Rc::ptr_eq(&prepared_head,scratch.shortlist_head.as_ref().unwrap()),
-            "recovery must reuse prefill-prepared head buffers and views");
-        assert_eq!(scratch.shortlist_head.as_ref().unwrap().staged_hot_tile.get(),
-            Some(200000/MTP_HOT_TILE_ROWS));
+        let prepared_sessions = coordinator
+            .mtp
+            .scratch
+            .as_ref()
+            .unwrap()
+            .draft_sessions_prepared;
+        coordinator.pending = Some(42);
+        coordinator.run_greedy_round(&f.ctx, &decoder, &f.weights, 3)?;
+        let scratch = coordinator.mtp.scratch.as_ref().unwrap();
+        assert!(
+            scratch.shortlist_active,
+            "an eligible pending token recovers next round"
+        );
+        assert_eq!(
+            coordinator.committed_mtp.hot_tile,
+            Some(200000 / MTP_HOT_TILE_ROWS)
+        );
+        assert_eq!(scratch.draft_sessions_prepared, prepared_sessions);
+        assert!(
+            scratch.draft_sessions_prepared[4] && scratch.draft_sessions_prepared[5],
+            "depth3 retains separate full-head and shortlist GEMM profiles"
+        );
+        assert!(
+            Rc::ptr_eq(&prepared_head, scratch.shortlist_head.as_ref().unwrap()),
+            "recovery must reuse prefill-prepared head buffers and views"
+        );
+        assert_eq!(
+            scratch
+                .shortlist_head
+                .as_ref()
+                .unwrap()
+                .staged_hot_tile
+                .get(),
+            Some(200000 / MTP_HOT_TILE_ROWS)
+        );
         // Snapshot a live hot hint, mutate it, restore, append, and replay the
         // already prepared Graph. A snapshot must restore the hint with KV.
-        let mut hot_snapshot=coordinator.allocate_context_snapshot(&f.ctx,&decoder,&f.weights,64)?;
-        coordinator.capture_context(&f.ctx,&mut hot_snapshot)?;
-        assert_eq!(hot_snapshot.mtp.hot_tile,Some(200000/MTP_HOT_TILE_ROWS));
-        coordinator.pending=Some(180000);
-        coordinator.run_greedy_round(&f.ctx,&decoder,&f.weights,3)?;
-        assert_eq!(coordinator.committed_mtp.hot_tile,Some(180000/MTP_HOT_TILE_ROWS));
-        coordinator.restore_context(&f.ctx,&hot_snapshot)?;
-        assert_eq!(coordinator.committed_mtp.hot_tile,Some(200000/MTP_HOT_TILE_ROWS));
-        coordinator.append_prefill_greedy(&f.ctx,&decoder,&f.weights,&[42],&options)?;
-        assert_eq!(coordinator.committed_mtp.hot_tile,Some(200000/MTP_HOT_TILE_ROWS));
-        coordinator.pending=Some(42);
-        coordinator.run_greedy_round(&f.ctx,&decoder,&f.weights,3)?;
+        let mut hot_snapshot =
+            coordinator.allocate_context_snapshot(&f.ctx, &decoder, &f.weights, 64)?;
+        coordinator.capture_context(&f.ctx, &mut hot_snapshot)?;
+        assert_eq!(hot_snapshot.mtp.hot_tile, Some(200000 / MTP_HOT_TILE_ROWS));
+        coordinator.pending = Some(180000);
+        coordinator.run_greedy_round(&f.ctx, &decoder, &f.weights, 3)?;
+        assert_eq!(
+            coordinator.committed_mtp.hot_tile,
+            Some(180000 / MTP_HOT_TILE_ROWS)
+        );
+        coordinator.restore_context(&f.ctx, &hot_snapshot)?;
+        assert_eq!(
+            coordinator.committed_mtp.hot_tile,
+            Some(200000 / MTP_HOT_TILE_ROWS)
+        );
+        coordinator.append_prefill_greedy(&f.ctx, &decoder, &f.weights, &[42], &options)?;
+        assert_eq!(
+            coordinator.committed_mtp.hot_tile,
+            Some(200000 / MTP_HOT_TILE_ROWS)
+        );
+        coordinator.pending = Some(42);
+        coordinator.run_greedy_round(&f.ctx, &decoder, &f.weights, 3)?;
         assert!(coordinator.mtp.scratch.as_ref().unwrap().shortlist_active);
-        assert_eq!(coordinator.mtp.scratch.as_ref().unwrap().shortlist_head
-            .as_ref().unwrap().staged_hot_tile.get(),Some(200000/MTP_HOT_TILE_ROWS));
+        assert_eq!(
+            coordinator
+                .mtp
+                .scratch
+                .as_ref()
+                .unwrap()
+                .shortlist_head
+                .as_ref()
+                .unwrap()
+                .staged_hot_tile
+                .get(),
+            Some(200000 / MTP_HOT_TILE_ROWS)
+        );
         coordinator.reset(&f.ctx)?;
-        assert!(!coordinator.committed_mtp.shortlist_allowed && !coordinator.shadow_mtp.shortlist_allowed);
-        coordinator.restore_context(&f.ctx,&snapshot)?;
+        assert!(
+            !coordinator.committed_mtp.shortlist_allowed
+                && !coordinator.shadow_mtp.shortlist_allowed
+        );
+        coordinator.restore_context(&f.ctx, &snapshot)?;
         assert!(coordinator.committed_mtp.shortlist_allowed);
         assert_eq!(coordinator.committed_mtp.hot_tile, None);
-        coordinator.append_prefill_greedy(&f.ctx,&decoder,&f.weights,&[42],&options)?;
+        coordinator.append_prefill_greedy(&f.ctx, &decoder, &f.weights, &[42], &options)?;
         assert!(coordinator.committed_mtp.shortlist_allowed);
-        coordinator.append_prefill_greedy(&f.ctx,&decoder,&f.weights,&[200000],&options)?;
+        coordinator.append_prefill_greedy(&f.ctx, &decoder, &f.weights, &[200000], &options)?;
         assert!(coordinator.committed_mtp.shortlist_allowed);
         coordinator.reset(&f.ctx)?;
-        let mut outside=f.prompt.clone();outside[4]=200000;
-        coordinator.prefill_greedy(&f.ctx,&decoder,&f.weights,&outside,&options)?;
+        let mut outside = f.prompt.clone();
+        outside[4] = 200000;
+        coordinator.prefill_greedy(&f.ctx, &decoder, &f.weights, &outside, &options)?;
         assert!(coordinator.committed_mtp.shortlist_allowed);
-        coordinator.pending=Some(42);
-        coordinator.run_greedy_round(&f.ctx,&decoder,&f.weights,3)?;
+        coordinator.pending = Some(42);
+        coordinator.run_greedy_round(&f.ctx, &decoder, &f.weights, 3)?;
         assert!(coordinator.mtp.scratch.as_ref().unwrap().shortlist_active);
-        assert!(Rc::ptr_eq(&prepared_head,
-            coordinator.mtp.scratch.as_ref().unwrap().shortlist_head.as_ref().unwrap()));
+        assert!(Rc::ptr_eq(
+            &prepared_head,
+            coordinator
+                .mtp
+                .scratch
+                .as_ref()
+                .unwrap()
+                .shortlist_head
+                .as_ref()
+                .unwrap()
+        ));
         Ok(minimum)
     }
 
     fn shortlist_weight_rebind_gate(f: &mut Fixture) -> Result<()> {
-        let mut runtime=Qwen35MtpRuntime::new(&f.config)?;
-        let mut committed=runtime.allocate_state(&f.ctx,64)?;
-        let mut shadow=runtime.allocate_state(&f.ctx,64)?;
-        committed.position=Some(MtpPositionContract::after_prompt(16)?);
-        committed.shortlist_allowed=true;
-        committed.hot_tile=Some(200000/MTP_HOT_TILE_ROWS);
-        let data=vec![half::bf16::from_f32(0.5);HIDDEN];
-        let hidden=transfers::to_cuda_on_stream(&f.ctx,Tensor::from_bf16(vec![1,HIDDEN],&data)?)?;
-        runtime.draft(&f.ctx,&f.weights,&committed,&mut shadow,42,16,&hidden,3)?;
+        let mut runtime = Qwen35MtpRuntime::new(&f.config)?;
+        let mut committed = runtime.allocate_state(&f.ctx, 64)?;
+        let mut shadow = runtime.allocate_state(&f.ctx, 64)?;
+        committed.position = Some(MtpPositionContract::after_prompt(16)?);
+        committed.shortlist_allowed = true;
+        committed.hot_tile = Some(200000 / MTP_HOT_TILE_ROWS);
+        let data = vec![half::bf16::from_f32(0.5); HIDDEN];
+        let hidden =
+            transfers::to_cuda_on_stream(&f.ctx, Tensor::from_bf16(vec![1, HIDDEN], &data)?)?;
+        runtime.draft(
+            &f.ctx,
+            &f.weights,
+            &committed,
+            &mut shadow,
+            42,
+            16,
+            &hidden,
+            3,
+        )?;
         f.ctx.synchronize().map_err(Error::Cuda)?;
-        let old_binding=runtime.scratch.as_ref().unwrap().shortlist_head.as_ref().unwrap().binding;
-        let original=f.weights.lm_head.a16.as_ref().unwrap().global_scale.clone();
-        let replacement=zeros(&f.ctx,vec![1],DType::F32)?;
-        transfers::copy_cuda_to_cuda(&f.ctx,&original,&replacement)?;
+        let old_binding = runtime
+            .scratch
+            .as_ref()
+            .unwrap()
+            .shortlist_head
+            .as_ref()
+            .unwrap()
+            .binding;
+        let original = f.weights.lm_head.a16.as_ref().unwrap().global_scale.clone();
+        let replacement = zeros(&f.ctx, vec![1], DType::F32)?;
+        transfers::copy_cuda_to_cuda(&f.ctx, &original, &replacement)?;
         f.ctx.synchronize().map_err(Error::Cuda)?;
-        assert_eq!(raw(&original)?,raw(&replacement)?);
-        f.weights.lm_head.a16.as_mut().unwrap().global_scale=replacement;
-        runtime.draft(&f.ctx,&f.weights,&committed,&mut shadow,42,16,&hidden,3)?;
+        assert_eq!(raw(&original)?, raw(&replacement)?);
+        f.weights.lm_head.a16.as_mut().unwrap().global_scale = replacement;
+        runtime.draft(
+            &f.ctx,
+            &f.weights,
+            &committed,
+            &mut shadow,
+            42,
+            16,
+            &hidden,
+            3,
+        )?;
         f.ctx.synchronize().map_err(Error::Cuda)?;
-        let head=runtime.scratch.as_ref().unwrap().shortlist_head.as_ref().unwrap();
-        assert!(head.binding!=old_binding);
-        assert!(head.binding==MtpHeadBinding::new(&f.ctx,&f.weights)?);
-        let scratch=runtime.scratch.as_ref().unwrap();
-        assert!(scratch.draft_head_binding==Some(head.binding));
+        let head = runtime
+            .scratch
+            .as_ref()
+            .unwrap()
+            .shortlist_head
+            .as_ref()
+            .unwrap();
+        assert!(head.binding != old_binding);
+        assert!(head.binding == MtpHeadBinding::new(&f.ctx, &f.weights)?);
+        let scratch = runtime.scratch.as_ref().unwrap();
+        assert!(scratch.draft_head_binding == Some(head.binding));
         assert!(scratch.draft_sessions_prepared[5]);
-        assert!(scratch.draft_sessions_prepared[..5].iter().all(|prepared| !prepared));
-        assert_eq!(head.staged_hot_tile.get(),Some(200000/MTP_HOT_TILE_ROWS));
-        let source=f.weights.lm_head.a16.as_ref().unwrap();
-        let source_q=MtpShortlistHead::slice(&source.qweight,
-            (200000/MTP_HOT_TILE_ROWS)*MTP_HOT_TILE_ROWS,MTP_HOT_TILE_ROWS)?;
-        let source_s=MtpShortlistHead::slice(&source.block_scales,
-            (200000/MTP_HOT_TILE_ROWS)*MTP_HOT_TILE_ROWS,MTP_HOT_TILE_ROWS)?;
-        assert_eq!(raw(&head.qhot)?,raw(&source_q)?);
-        assert_eq!(raw(&head.shot)?,raw(&source_s)?);
-        f.weights.lm_head.a16.as_mut().unwrap().global_scale=original;
+        assert!(scratch.draft_sessions_prepared[..5]
+            .iter()
+            .all(|prepared| !prepared));
+        assert_eq!(head.staged_hot_tile.get(), Some(200000 / MTP_HOT_TILE_ROWS));
+        let source = f.weights.lm_head.a16.as_ref().unwrap();
+        let source_q = MtpShortlistHead::slice(
+            &source.qweight,
+            (200000 / MTP_HOT_TILE_ROWS) * MTP_HOT_TILE_ROWS,
+            MTP_HOT_TILE_ROWS,
+        )?;
+        let source_s = MtpShortlistHead::slice(
+            &source.block_scales,
+            (200000 / MTP_HOT_TILE_ROWS) * MTP_HOT_TILE_ROWS,
+            MTP_HOT_TILE_ROWS,
+        )?;
+        assert_eq!(raw(&head.qhot)?, raw(&source_q)?);
+        assert_eq!(raw(&head.shot)?, raw(&source_s)?);
+        f.weights.lm_head.a16.as_mut().unwrap().global_scale = original;
         Ok(())
     }
 
     #[test]
-    #[ignore="exclusive real-checkpoint shortlist head,Graph and transactional state contract"]
-    fn real_checkpoint_shortlist_head_and_state_contract()->std::result::Result<(),Box<dyn std::error::Error>> {
-        let mut f=Fixture::load()?;
+    #[ignore = "exclusive real-checkpoint shortlist head,Graph and transactional state contract"]
+    fn real_checkpoint_shortlist_head_and_state_contract(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let mut f = Fixture::load()?;
         // Fixed valid tokens; no dependency on private benchmark files or traces.
-        f.prompt=vec![248045,846,198,68111,449,21870,5640,4849,1675,883,264,3110,8151,310,26629,11];
+        f.prompt = vec![
+            248045, 846, 198, 68111, 449, 21870, 5640, 4849, 1675, 883, 264, 3110, 8151, 310,
+            26629, 11,
+        ];
         assert!(f.prompt.iter().copied().all(mtp_shortlist_contains));
-        for t in [0u32,131071,247808,248319]{assert!(mtp_shortlist_contains(t));}
-        for t in [131072u32,200000,247807,248320,u32::MAX]{assert!(!mtp_shortlist_contains(t));}
-        let cosine=shortlist_head_and_context_gate(&f)?;
-        draft_gate(&f,Some(42))?;
+        for t in [0u32, 131071, 247808, 248319] {
+            assert!(mtp_shortlist_contains(t));
+        }
+        for t in [131072u32, 200000, 247807, 248320, u32::MAX] {
+            assert!(!mtp_shortlist_contains(t));
+        }
+        let cosine = shortlist_head_and_context_gate(&f)?;
+        draft_gate(&f, Some(42))?;
         shortlist_weight_rebind_gate(&mut f)?;
-        println!("{}",serde_json::json!({"schema":"apxinf.mtp.shortlist_contract.v1",
+        println!(
+            "{}",
+            serde_json::json!({"schema":"apxinf.mtp.shortlist_contract.v1",
             "same_input_min_cosine":cosine,"head_weights_and_input_readonly":true,
             "graph_rebinding":true,"partial_commit_rows":[1,2,3,4],"failed_retry_and_snapshot_restore":true,
             "eligibility_reset_copy_append_fallback":true,"head_weight_binding_reprepared":true,
-            "main_verification_full_vocabulary":true,"performance_result":false}));
+            "main_verification_full_vocabulary":true,"performance_result":false})
+        );
         Ok(())
     }
-
 
     #[test]
     #[ignore = "real checkpoint BF16 image rowwise verifier; exclusive GPU locks and prepared strict recipes"]
@@ -4286,18 +5220,23 @@ pub(super) mod gpu_raw_protocol {
         Ok(())
     }
 
-
     #[test]
     #[ignore = "RECIPE PREPARATION ONLY: explicit shortlist contract recipes; not a correctness or performance result"]
-    fn prepare_shortlist_candidate_recipes() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn prepare_shortlist_candidate_recipes() -> std::result::Result<(), Box<dyn std::error::Error>>
+    {
         let arguments: Vec<String> = std::env::args().collect();
         let name = "qwen35moe::mtp_runtime::gpu_raw_protocol::prepare_shortlist_candidate_recipes";
-        assert!(arguments.iter().any(|x| x == "--ignored")
-            && arguments.iter().any(|x| x == "--exact")
-            && arguments.iter().any(|x| x == name)
-            && arguments.iter().any(|x| x == "--test-threads=1"));
+        assert!(
+            arguments.iter().any(|x| x == "--ignored")
+                && arguments.iter().any(|x| x == "--exact")
+                && arguments.iter().any(|x| x == name)
+                && arguments.iter().any(|x| x == "--test-threads=1")
+        );
         let mut f = Fixture::load_with_autotune(true)?;
-        f.prompt = vec![248045,846,198,68111,449,21870,5640,4849,1675,883,264,3110,8151,310,26629,11];
+        f.prompt = vec![
+            248045, 846, 198, 68111, 449, 21870, 5640, 4849, 1675, 883, 264, 3110, 8151, 310,
+            26629, 11,
+        ];
         shortlist_head_and_context_gate(&f)?;
         draft_gate(&f, Some(42))?;
         shortlist_weight_rebind_gate(&mut f)?;
@@ -4603,6 +5542,49 @@ pub(super) mod gpu_raw_protocol {
         );
         Ok(())
     }
+    #[test]
+    #[ignore = "diagnostic only: FP16 batch versus scalar target logits; isolated recipe preparation"]
+    fn fp16_batch_scalar_target_logits_diagnostic(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let mut f = Fixture::load_with_storage(
+            true,
+            Qwen35DraftKvCacheDType::Fp16,
+            false,
+            crate::qwen35moe::Qwen35ActivationStorage::Fp16,
+        )?;
+        f.capacity = 147;
+        super::super::session::gpu_raw_protocol::fp16_batch_scalar_diagnostic(&f)?;
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "exclusive SM101 full checkpoint; frozen FP16 protocol recipes"]
+    fn full_fp16_target_draft_snapshot_rollback_protocol(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let f = Fixture::load_with_storage(
+            false,
+            Qwen35DraftKvCacheDType::Fp16,
+            true,
+            crate::qwen35moe::Qwen35ActivationStorage::Fp16,
+        )?;
+        super::super::session::gpu_raw_protocol::target_gate(&f)?;
+        draft_gate(&f, None)?;
+        Ok(())
+    }
+    #[test]
+    #[ignore = "separate recipe preparation only; not a correctness or performance result"]
+    fn prepare_full_fp16_state_protocol_recipes(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let f = Fixture::load_with_storage(
+            true,
+            Qwen35DraftKvCacheDType::Fp16,
+            false,
+            crate::qwen35moe::Qwen35ActivationStorage::Fp16,
+        )?;
+        super::super::session::gpu_raw_protocol::target_gate(&f)?;
+        draft_gate(&f, None)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -4612,58 +5594,93 @@ mod head_gemm_tests {
     #[test]
     #[ignore = "requires an exclusive SM101/SM110 CUDA device"]
     fn canonical_shortlist_views_and_hot_graph() -> Result<()> {
-        let ctx = CudaContext::new_with_autotune(0,false).map_err(Error::Cuda)?;
-        assert!(matches!(ctx.caps().sm,101|110));
-        let mut q = vec![0x11;VOCAB*HIDDEN/2];
-        for (row,code) in [(42,0x22),(VOCAB-2,0x33),(200000,0x44)] {
-            q[row*HIDDEN/2..(row+1)*HIDDEN/2].fill(code);
+        let ctx = CudaContext::new_with_autotune(0, false).map_err(Error::Cuda)?;
+        assert!(matches!(ctx.caps().sm, 101 | 110));
+        let mut q = vec![0x11; VOCAB * HIDDEN / 2];
+        for (row, code) in [(42, 0x22), (VOCAB - 2, 0x33), (200000, 0x44)] {
+            q[row * HIDDEN / 2..(row + 1) * HIDDEN / 2].fill(code);
         }
         let weights = super::super::device_weights::DeviceNvfp4A16Linear {
             prepared: None,
-            qweight: transfers::to_cuda_on_stream(&ctx,Tensor::from_raw(
-                Shape::new(vec![VOCAB,HIDDEN/2]),DType::E2M1Pair,Device::Cpu,q)?)?,
-            block_scales: transfers::to_cuda_on_stream(&ctx,Tensor::from_raw(
-                Shape::new(vec![VOCAB,HIDDEN/16]),DType::F8E4M3,Device::Cpu,
-                vec![0x38;VOCAB*HIDDEN/16])?)?,
-            global_scale: transfers::to_cuda_on_stream(&ctx,Tensor::from_f32(vec![1],&[0.125])?)?,
-            input_features:HIDDEN,output_features:VOCAB,
+            qweight: transfers::to_cuda_on_stream(
+                &ctx,
+                Tensor::from_raw(
+                    Shape::new(vec![VOCAB, HIDDEN / 2]),
+                    DType::E2M1Pair,
+                    Device::Cpu,
+                    q,
+                )?,
+            )?,
+            block_scales: transfers::to_cuda_on_stream(
+                &ctx,
+                Tensor::from_raw(
+                    Shape::new(vec![VOCAB, HIDDEN / 16]),
+                    DType::F8E4M3,
+                    Device::Cpu,
+                    vec![0x38; VOCAB * HIDDEN / 16],
+                )?,
+            )?,
+            global_scale: transfers::to_cuda_on_stream(&ctx, Tensor::from_f32(vec![1], &[0.125])?)?,
+            input_features: HIDDEN,
+            output_features: VOCAB,
         };
-        let head = MtpShortlistHead::for_head(&ctx,&weights)?;
-        let hidden = transfers::to_cuda_on_stream(&ctx,Tensor::from_bf16(vec![1,HIDDEN],
-            &vec![half::bf16::ONE;HIDDEN])?)?;
-        let next = zeros(&ctx,vec![1],DType::I32)?;
-        let session = ops::ExecutionSession::with_capacity(16,ctx.device_id())?;
-        ops::prepare_with_session(&session,||head.project(&ctx,&hidden,&next))?;
-        let graph = apxinf_cuda_new::capture(&ctx,||ops::with_session(&session,||
-            head.project(&ctx,&hidden,&next)))?;
+        let head = MtpShortlistHead::for_head(&ctx, &weights)?;
+        let hidden = transfers::to_cuda_on_stream(
+            &ctx,
+            Tensor::from_bf16(vec![1, HIDDEN], &vec![half::bf16::ONE; HIDDEN])?,
+        )?;
+        let next = zeros(&ctx, vec![1], DType::I32)?;
+        let session = ops::ExecutionSession::with_capacity(16, ctx.device_id())?;
+        ops::prepare_with_session(&session, || head.project(&ctx, &hidden, &next))?;
+        let graph = apxinf_cuda_new::capture(&ctx, || {
+            ops::with_session(&session, || head.project(&ctx, &hidden, &next))
+        })?;
         drop(session);
         graph.replay()?;
         ctx.synchronize().map_err(Error::Cuda)?;
-        assert_eq!(transfers::to_cpu(&next)?.as_i32()?,&[(VOCAB-2) as i32]);
+        assert_eq!(transfers::to_cpu(&next)?.as_i32()?, &[(VOCAB - 2) as i32]);
         let initial = transfers::to_cpu(&head.logits)?;
-        let logits=initial.as_bf16()?;
-        assert_eq!(logits[42].to_f32(),256.0);
-        assert_eq!(logits[MTP_SHORTLIST_PREFIX+MTP_SHORTLIST_TAIL-2].to_f32(),384.0);
-        let hot_offset=MTP_SHORTLIST_PREFIX+MTP_SHORTLIST_TAIL;
-        assert!(logits[hot_offset..].iter().all(|x|x.to_f32()==0.0));
+        let logits = initial.as_bf16()?;
+        assert_eq!(logits[42].to_f32(), 256.0);
+        assert_eq!(
+            logits[MTP_SHORTLIST_PREFIX + MTP_SHORTLIST_TAIL - 2].to_f32(),
+            384.0
+        );
+        let hot_offset = MTP_SHORTLIST_PREFIX + MTP_SHORTLIST_TAIL;
+        assert!(logits[hot_offset..].iter().all(|x| x.to_f32() == 0.0));
         // Reuse captured bindings with two different canonical hot tiles.
-        for start in [200000/MTP_HOT_TILE_ROWS*MTP_HOT_TILE_ROWS,0] {
-            let qsource=MtpShortlistHead::slice(&weights.qweight,start,MTP_HOT_TILE_ROWS)?;
-            let ssource=MtpShortlistHead::slice(&weights.block_scales,start,MTP_HOT_TILE_ROWS)?;
-            transfers::copy_cuda_to_cuda(&ctx,&qsource,&head.qhot)?;
-            transfers::copy_cuda_to_cuda(&ctx,&ssource,&head.shot)?;
-            let map:Vec<i32>=(start..start+MTP_HOT_TILE_ROWS).map(|x|x as i32).collect();
-            transfers::copy_cpu_to_cuda_on_stream(&ctx,
-                Tensor::from_i32(vec![MTP_HOT_TILE_ROWS],&map)?,&head.remap_hot)?;
+        for start in [200000 / MTP_HOT_TILE_ROWS * MTP_HOT_TILE_ROWS, 0] {
+            let qsource = MtpShortlistHead::slice(&weights.qweight, start, MTP_HOT_TILE_ROWS)?;
+            let ssource = MtpShortlistHead::slice(&weights.block_scales, start, MTP_HOT_TILE_ROWS)?;
+            transfers::copy_cuda_to_cuda(&ctx, &qsource, &head.qhot)?;
+            transfers::copy_cuda_to_cuda(&ctx, &ssource, &head.shot)?;
+            let map: Vec<i32> = (start..start + MTP_HOT_TILE_ROWS)
+                .map(|x| x as i32)
+                .collect();
+            transfers::copy_cpu_to_cuda_on_stream(
+                &ctx,
+                Tensor::from_i32(vec![MTP_HOT_TILE_ROWS], &map)?,
+                &head.remap_hot,
+            )?;
             graph.replay()?;
             ctx.synchronize().map_err(Error::Cuda)?;
-            let expected=if start>0 {200000} else {(VOCAB-2) as i32};
-            assert_eq!(transfers::to_cpu(&next)?.as_i32()?,&[expected]);
-            let result=transfers::to_cpu(&head.logits)?;
-            for (local,v) in result.as_bf16()?[hot_offset..].iter().enumerate() {
-                let id=start+local;
-                let expected=if id==200000 {512.0} else if id==42 {256.0} else {128.0};
-                assert_eq!(v.to_f32(),expected,"vocab row {id}");
+            let expected = if start > 0 {
+                200000
+            } else {
+                (VOCAB - 2) as i32
+            };
+            assert_eq!(transfers::to_cpu(&next)?.as_i32()?, &[expected]);
+            let result = transfers::to_cpu(&head.logits)?;
+            for (local, v) in result.as_bf16()?[hot_offset..].iter().enumerate() {
+                let id = start + local;
+                let expected = if id == 200000 {
+                    512.0
+                } else if id == 42 {
+                    256.0
+                } else {
+                    128.0
+                };
+                assert_eq!(v.to_f32(), expected, "vocab row {id}");
             }
         }
         Ok(())

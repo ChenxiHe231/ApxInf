@@ -11,6 +11,8 @@ pub enum QuantizationSemantic {
     RowwiseE4m3,
     /// Shape-preserving F16 to BF16 conversion.
     CastF16ToBf16,
+    /// Shape-preserving numerical BF16 to F16 conversion.
+    CastBf16ToF16,
     /// Shape-preserving BF16 to F32 conversion.
     CastBf16ToF32,
     /// Shape-preserving F32 to BF16 conversion.
@@ -31,6 +33,7 @@ impl QuantizationSemantic {
             Self::FixedScaleE4m3 => 0,
             Self::RowwiseE4m3 => 1,
             Self::CastF16ToBf16 => 2,
+            Self::CastBf16ToF16 => 9,
             Self::CastBf16ToF32 => 5,
             Self::CastF32ToBf16 => 6,
             Self::FixedScaleE4m3ToBf16 => 8,
@@ -147,6 +150,7 @@ pub(crate) fn normalize(ctx: &CudaContext, args: QuantizationArgs<'_>) -> Result
         QuantizationSemantic::FixedScaleE4m3
         | QuantizationSemantic::FixedScaleE4m3ToBf16
         | QuantizationSemantic::CastF16ToBf16
+        | QuantizationSemantic::CastBf16ToF16
         | QuantizationSemantic::CastBf16ToF32
         | QuantizationSemantic::CastF32ToBf16 => {
             if args.input.shape() != args.out.shape() {
@@ -183,6 +187,7 @@ pub(crate) fn normalize(ctx: &CudaContext, args: QuantizationArgs<'_>) -> Result
             (DType::BF16, DType::F8E4M3)
         }
         QuantizationSemantic::CastF16ToBf16 => (DType::F16, DType::BF16),
+        QuantizationSemantic::CastBf16ToF16 => (DType::BF16, DType::F16),
         QuantizationSemantic::CastBf16ToF32 => (DType::BF16, DType::F32),
         QuantizationSemantic::CastF32ToBf16 => (DType::F32, DType::BF16),
         QuantizationSemantic::SliceColumnsBf16 => {

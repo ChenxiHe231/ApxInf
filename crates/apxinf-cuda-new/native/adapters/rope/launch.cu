@@ -219,7 +219,7 @@ void validate_spec(const apxinf_rope_spec_t& spec) {
                   "invalid axial RoPE Spec");
   }
   if (spec.semantic == APXINF_ROPE_SEMANTIC_PARTIAL_MROPE &&
-      (spec.dtype != APXINF_DTYPE_BF16 || spec.has_bias != 0 ||
+      ((spec.dtype != APXINF_DTYPE_BF16 && spec.dtype != APXINF_DTYPE_F16) || spec.has_bias != 0 ||
        spec.q_heads > 65535 ||
        spec.rotary_dim != 64 || spec.rotary_dim > spec.head_dim ||
        spec.section_t != 11 || spec.section_h != 11 ||
@@ -440,19 +440,24 @@ cudaError_t launch_split(const apxinf_rope_spec_t& spec,
   return cudaGetLastError();
 }
 
-cudaError_t launch_partial_mrope(const apxinf_rope_spec_t& spec,
+template<class T>
+cudaError_t launch_partial_mrope_typed(const apxinf_rope_spec_t& spec,
                                  const apxinf_rope_bindings_t& bindings) {
   const int half = static_cast<int>(spec.rotary_dim / 2);
   const int threads = half >= 128 ? 128 : ((half + 31) / 32) * 32;
   kernels::partial_multimodal_rope<<<
       dim3(static_cast<unsigned>(spec.tokens), spec.q_heads), threads, 0,
       static_cast<cudaStream_t>(bindings.stream)>>>(
-      static_cast<__nv_bfloat16*>(bindings.q),
+      static_cast<T*>(bindings.q),
       bindings.position, static_cast<int>(spec.tokens),
       static_cast<int>(spec.q_heads), static_cast<int>(spec.head_dim),
       static_cast<int>(spec.rotary_dim), static_cast<int>(spec.section_h),
       static_cast<int>(spec.section_w), bindings.theta);
   return cudaGetLastError();
+}
+
+cudaError_t launch_partial_mrope(const apxinf_rope_spec_t& s,const apxinf_rope_bindings_t& b) {
+ return s.dtype==APXINF_DTYPE_F16 ? launch_partial_mrope_typed<__half>(s,b) : launch_partial_mrope_typed<__nv_bfloat16>(s,b);
 }
 
 cudaError_t launch_vision(apxinf_runtime_t runtime,

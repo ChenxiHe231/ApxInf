@@ -23,16 +23,21 @@ pub fn rms_norm(
     output: &Tensor,
     epsilon: f32,
 ) -> Result<()> {
+    let storage = storage_dtype(input)?;
     let dims = input.shape().dims().to_vec();
     if dims.len() != 2 {
         return Err(invalid("RMSNorm requires a rank-2 tensor"));
     }
     let (rows, width) = (dims[0], dims[1]);
-    let input_buffer = tensor_storage(ctx, input, DType::BF16, &dims)?;
-    let weight_buffer = tensor_storage(ctx, weight, DType::BF16, &[width])?;
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &dims)?;
+    let input_buffer = tensor_storage(ctx, input, storage, &dims)?;
+    let weight_buffer = tensor_storage(ctx, weight, storage, &[width])?;
+    let output_buffer = tensor_storage(ctx, output, storage, &dims)?;
     unsafe {
-        status::check(abi::apxinf_new_rms_norm_bf16(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_new_rms_norm_bf16_storage_f16
+        } else {
+            abi::apxinf_new_rms_norm_bf16
+        })(
             input_buffer.ptr(),
             weight_buffer.ptr(),
             output_buffer.ptr(),
@@ -53,15 +58,20 @@ pub fn add_rms_norm_prefill(
     normalized: &Tensor,
     epsilon: f32,
 ) -> Result<()> {
+    let storage = storage_dtype(addend)?;
     let dims = [4096, 2048];
-    let addend = tensor_storage(ctx, addend, DType::BF16, &dims)?;
-    let residual = tensor_storage(ctx, residual, DType::BF16, &dims)?;
-    let weight = tensor_storage(ctx, weight, DType::BF16, &[dims[1]])?;
-    let normalized = tensor_storage(ctx, normalized, DType::BF16, &dims)?;
+    let addend = tensor_storage(ctx, addend, storage, &dims)?;
+    let residual = tensor_storage(ctx, residual, storage, &dims)?;
+    let weight = tensor_storage(ctx, weight, storage, &[dims[1]])?;
+    let normalized = tensor_storage(ctx, normalized, storage, &dims)?;
     let stream = ctx.stream().handle();
     crate::workspace::validate_capture_target(ctx.device_id(), stream as usize)?;
     unsafe {
-        status::check(abi::apxinf_new_add_rms_norm_bf16(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_new_add_rms_norm_bf16_storage_f16
+        } else {
+            abi::apxinf_new_add_rms_norm_bf16
+        })(
             addend.ptr(),
             residual.ptr(),
             weight.ptr(),
@@ -86,6 +96,7 @@ pub fn swiglu(ctx: &CudaContext, fused: &Tensor, output: &Tensor) -> Result<()> 
 /// This preserves [`swiglu`]'s BF16 rounding order while allowing independent
 /// projections to share a scratch allocation without row interleaving.
 pub fn swiglu_split(ctx: &CudaContext, gate: &Tensor, up: &Tensor, output: &Tensor) -> Result<()> {
+    let storage = storage_dtype(gate)?;
     let gate_dims = gate.shape().dims().to_vec();
     let up_dims = up.shape().dims().to_vec();
     let output_dims = output.shape().dims().to_vec();
@@ -94,11 +105,15 @@ pub fn swiglu_split(ctx: &CudaContext, gate: &Tensor, up: &Tensor, output: &Tens
             "split-input SwiGLU requires matching rank-2 tensors",
         ));
     }
-    let gate_buffer = tensor_storage(ctx, gate, DType::BF16, &gate_dims)?;
-    let up_buffer = tensor_storage(ctx, up, DType::BF16, &up_dims)?;
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &output_dims)?;
+    let gate_buffer = tensor_storage(ctx, gate, storage, &gate_dims)?;
+    let up_buffer = tensor_storage(ctx, up, storage, &up_dims)?;
+    let output_buffer = tensor_storage(ctx, output, storage, &output_dims)?;
     unsafe {
-        status::check(abi::apxinf_swiglu_split_bf16(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_swiglu_split_bf16_storage_f16
+        } else {
+            abi::apxinf_swiglu_split_bf16
+        })(
             gate_buffer.ptr(),
             up_buffer.ptr(),
             output_buffer.ptr(),
@@ -124,6 +139,7 @@ fn swiglu_impl(
     output: &Tensor,
     round_product_only: bool,
 ) -> Result<()> {
+    let storage = storage_dtype(fused)?;
     let fused_dims = fused.shape().dims().to_vec();
     let output_dims = output.shape().dims().to_vec();
     if fused_dims.len() != 2 || output_dims.len() != 2 {
@@ -134,12 +150,20 @@ fn swiglu_impl(
             "SwiGLU input must be [rows, 2*width] for an output of [rows, width]",
         ));
     }
-    let fused_buffer = tensor_storage(ctx, fused, DType::BF16, &fused_dims)?;
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &output_dims)?;
+    let fused_buffer = tensor_storage(ctx, fused, storage, &fused_dims)?;
+    let output_buffer = tensor_storage(ctx, output, storage, &output_dims)?;
     let launch = if round_product_only {
-        abi::apxinf_swiglu_bf16_round_product
+        if storage == DType::F16 {
+            abi::apxinf_swiglu_bf16_round_product_storage_f16
+        } else {
+            abi::apxinf_swiglu_bf16_round_product
+        }
     } else {
-        abi::apxinf_swiglu_bf16
+        if storage == DType::F16 {
+            abi::apxinf_swiglu_bf16_storage_f16
+        } else {
+            abi::apxinf_swiglu_bf16
+        }
     };
     unsafe {
         status::check(launch(
@@ -153,14 +177,19 @@ fn swiglu_impl(
 }
 /// `accumulator += addend`, elementwise. Residual connections.
 pub fn add_into(ctx: &CudaContext, addend: &Tensor, accumulator: &Tensor) -> Result<()> {
+    let storage = storage_dtype(addend)?;
     let dims = addend.shape().dims().to_vec();
     if dims != accumulator.shape().dims() {
         return Err(invalid("residual add requires matching shapes"));
     }
-    let addend_buffer = tensor_storage(ctx, addend, DType::BF16, &dims)?;
-    let accumulator_buffer = tensor_storage(ctx, accumulator, DType::BF16, &dims)?;
+    let addend_buffer = tensor_storage(ctx, addend, storage, &dims)?;
+    let accumulator_buffer = tensor_storage(ctx, accumulator, storage, &dims)?;
     unsafe {
-        status::check(abi::apxinf_new_add_bf16(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_new_add_bf16_storage_f16
+        } else {
+            abi::apxinf_new_add_bf16
+        })(
             addend_buffer.ptr(),
             accumulator_buffer.ptr(),
             dims.iter().product::<usize>() as i64,
@@ -179,6 +208,7 @@ pub fn dense_gemv(
     weight: &Tensor,
     output: &Tensor,
 ) -> Result<()> {
+    let storage = storage_dtype(activation)?;
     let weight_dims = weight.shape().dims().to_vec();
     if weight_dims.len() != 2 {
         return Err(invalid("BF16 GEMV weight must be [K, N]"));
@@ -192,11 +222,15 @@ pub fn dense_gemv(
     if output_dims.iter().product::<usize>() != n {
         return Err(invalid("BF16 GEMV output must hold N elements"));
     }
-    let activation_buffer = tensor_storage(ctx, activation, DType::BF16, &activation_dims)?;
-    let weight_buffer = tensor_storage(ctx, weight, DType::BF16, &weight_dims)?;
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &output_dims)?;
+    let activation_buffer = tensor_storage(ctx, activation, storage, &activation_dims)?;
+    let weight_buffer = tensor_storage(ctx, weight, storage, &weight_dims)?;
+    let output_buffer = tensor_storage(ctx, output, storage, &output_dims)?;
     unsafe {
-        status::check(abi::apxinf_bf16_gemv(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_bf16_gemv_storage_f16
+        } else {
+            abi::apxinf_bf16_gemv
+        })(
             activation_buffer.ptr(),
             weight_buffer.ptr(),
             output_buffer.ptr(),
@@ -220,6 +254,7 @@ pub fn quantize_activation_per_tensor(
     output: &Tensor,
     input_scale: f32,
 ) -> Result<()> {
+    let storage = storage_dtype(input)?;
     let dims = input.shape().dims().to_vec();
     if dims != output.shape().dims() {
         return Err(invalid("FP8 quantization requires matching shapes"));
@@ -227,10 +262,14 @@ pub fn quantize_activation_per_tensor(
     if !(input_scale > 0.0) || !input_scale.is_finite() {
         return Err(invalid("FP8 input_scale must be finite and positive"));
     }
-    let source = tensor_storage(ctx, input, DType::BF16, &dims)?;
+    let source = tensor_storage(ctx, input, storage, &dims)?;
     let destination = tensor_storage(ctx, output, DType::F8E4M3, &dims)?;
     unsafe {
-        status::check(abi::apxinf_quantize_fp8_per_tensor(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_quantize_fp8_per_tensor_storage_f16
+        } else {
+            abi::apxinf_quantize_fp8_per_tensor
+        })(
             source.ptr(),
             destination.ptr(),
             dims.iter().product::<usize>() as i64,
@@ -258,6 +297,7 @@ pub fn scaled_gemv(
     output: &Tensor,
     alpha: f32,
 ) -> Result<()> {
+    let storage = storage_dtype(output)?;
     let weight_dims = weight.shape().dims().to_vec();
     if weight_dims.len() != 2 {
         return Err(invalid("FP8 GEMV weight must be [N, K]"));
@@ -273,9 +313,13 @@ pub fn scaled_gemv(
     if output_dims.iter().product::<usize>() != n {
         return Err(invalid("FP8 GEMV output must hold N elements"));
     }
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &output_dims)?;
+    let output_buffer = tensor_storage(ctx, output, storage, &output_dims)?;
     unsafe {
-        status::check(abi::apxinf_fp8_gemv(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_fp8_gemv_storage_f16
+        } else {
+            abi::apxinf_fp8_gemv
+        })(
             weight_buffer.ptr(),
             activation_buffer.ptr(),
             output_buffer.ptr(),
@@ -302,6 +346,7 @@ pub fn block_quantized_gemv(
     output: &Tensor,
     alpha: f32,
 ) -> Result<()> {
+    let storage = storage_dtype(output)?;
     let weight_dims = weight.shape().dims().to_vec();
     if weight_dims.len() != 2 {
         return Err(invalid("NVFP4 GEMV weight must be [N, K/2]"));
@@ -335,9 +380,13 @@ pub fn block_quantized_gemv(
     if output_dims.iter().product::<usize>() != n {
         return Err(invalid("NVFP4 GEMV output must hold N elements"));
     }
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &output_dims)?;
+    let output_buffer = tensor_storage(ctx, output, storage, &output_dims)?;
     unsafe {
-        status::check(abi::apxinf_nvfp4_gemv(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_nvfp4_gemv_storage_f16
+        } else {
+            abi::apxinf_nvfp4_gemv
+        })(
             weight_buffer.ptr(),
             weight_scale_buffer.ptr(),
             activation_buffer.ptr(),
@@ -364,6 +413,7 @@ pub fn block_quantized_weight_gemv(
     global_scale: &Tensor,
     output: &Tensor,
 ) -> Result<()> {
+    let storage = storage_dtype(activation)?;
     let q_dims = qweights.shape().dims().to_vec();
     if q_dims.len() != 4 || q_dims[2..] != [128, 32] {
         return Err(invalid("NVFP4-A16 qweights must be [N/128, K/64, 128, 32]"));
@@ -392,11 +442,11 @@ pub fn block_quantized_weight_gemv(
     if output_dims != [rows, n] {
         return Err(invalid("NVFP4-A16 output must be [M,N] BF16"));
     }
-    let activation_buffer = tensor_storage(ctx, activation, DType::BF16, &activation_dims)?;
+    let activation_buffer = tensor_storage(ctx, activation, storage, &activation_dims)?;
     let qweight_buffer = tensor_storage(ctx, qweights, DType::E2M1Pair, &q_dims)?;
     let scale_buffer = tensor_storage(ctx, block_scales, DType::F8E4M3, &scale_dims)?;
     let global_buffer = tensor_storage(ctx, global_scale, DType::F32, &[1])?;
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &output_dims)?;
+    let output_buffer = tensor_storage(ctx, output, storage, &output_dims)?;
     let output_start = output_buffer.ptr() as usize;
     let output_end = output_start.saturating_add(output_buffer.len());
     for source in [
@@ -413,7 +463,11 @@ pub fn block_quantized_weight_gemv(
         }
     }
     unsafe {
-        status::check(abi::apxinf_nvfp4_a16_blackwell_gemv(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_nvfp4_a16_blackwell_gemv_storage_f16
+        } else {
+            abi::apxinf_nvfp4_a16_blackwell_gemv
+        })(
             activation_buffer.ptr(),
             qweight_buffer.ptr(),
             scale_buffer.ptr(),
@@ -424,5 +478,13 @@ pub fn block_quantized_weight_gemv(
             rows as i64,
             ctx.stream().handle(),
         ))
+    }
+}
+
+/// Validate the two supported transformer storage precisions.
+pub(crate) fn storage_dtype(tensor: &Tensor) -> Result<DType> {
+    match tensor.dtype() {
+        DType::BF16 | DType::F16 => Ok(tensor.dtype()),
+        _ => Err(invalid("transformer storage requires BF16 or F16")),
     }
 }

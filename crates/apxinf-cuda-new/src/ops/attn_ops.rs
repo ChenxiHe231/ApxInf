@@ -61,6 +61,10 @@ pub fn head_rms_norm(
     weight: &Tensor,
     epsilon: f32,
 ) -> Result<()> {
+    if data.dtype() == DType::F16 {
+        return super::mlp::rms_norm(ctx, data, weight, data, epsilon);
+    }
+
     let dims = data.shape().dims().to_vec();
     if dims.len() != 2 {
         return Err(invalid("head RMSNorm expects [rows, head_dim]"));
@@ -91,8 +95,7 @@ pub fn split_query_and_gate(
         return Err(invalid("query must be [tokens, heads, head_dim]"));
     }
     let (tokens, heads, head_dim) = (dims[0], dims[1], dims[2]);
-    let fused_buffer =
-        tensor_storage(ctx, fused, DType::BF16, &[tokens, heads, 2 * head_dim])?;
+    let fused_buffer = tensor_storage(ctx, fused, DType::BF16, &[tokens, heads, 2 * head_dim])?;
     let query_buffer = tensor_storage(ctx, query, DType::BF16, &dims)?;
     let gate_buffer = tensor_storage(ctx, gate, DType::BF16, &dims)?;
     unsafe {

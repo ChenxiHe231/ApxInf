@@ -128,13 +128,30 @@ fn prepared_remap(ctx: &CudaContext, count: usize) -> Result<Option<std::rc::Rc<
 }
 
 /// Index of the largest logit, reduced on device. Input dtype is inferred from
-/// `logits`; the current kernel supports BF16 and rejects other dtypes.
+/// `logits`; the kernel supports BF16 and FP16 storage.
 pub fn argmax(ctx: &CudaContext, args: ArgmaxArgs<'_>) -> Result<()> {
     let count = args.logits.shape().numel();
     if count == 0 || count > i32::MAX as usize {
         return Err(Error::Other(
             "argmax logit count must be in 1..=i32::MAX".into(),
         ));
+    }
+    if args.logits.dtype() == DType::F16 {
+        let logits = tensor_buffer(ctx, args.logits, DType::F16, count, "logits")?;
+        let index = tensor_buffer(ctx, args.index, DType::I32, 1, "index")?;
+        let remap = args
+            .remap
+            .map(|t| tensor_buffer(ctx, t, DType::I32, count, "remap"))
+            .transpose()?;
+        return unsafe {
+            status::check(sampling_abi::apxinf_sampling_argmax_f16(
+                logits.ptr(),
+                index.ptr(),
+                count as i64,
+                remap.as_ref().map_or(std::ptr::null(), |b| b.ptr()),
+                ctx.stream().handle(),
+            ))
+        };
     }
     let logits = tensor_buffer(ctx, args.logits, DType::BF16, count, "logits")?;
     let index = tensor_buffer(ctx, args.index, DType::I32, 1, "index")?;

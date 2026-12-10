@@ -360,8 +360,8 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
         for (layer, resident) in architecture.layers.iter().zip(&weights.layers) {
             match (&layer.mixer, &resident.mixer) {
                 (MixerKind::Gdn(_), DeviceMixerWeights::Gdn(_)) => {
-                    committed_gdn.push(GdnState::new(ctx)?);
-                    shadow_gdn.push(GdnState::new(ctx)?);
+                    committed_gdn.push(GdnState::with_storage(ctx, weights.embedding.dtype())?);
+                    shadow_gdn.push(GdnState::with_storage(ctx, weights.embedding.dtype())?);
                 }
                 (
                     MixerKind::FullAttention(geometry),
@@ -394,7 +394,11 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
         for rows in 2..=QWEN35_MTP_VERIFY_ROWS {
             let mut gdn_checkpoints = Vec::with_capacity(gdn_layers);
             for _ in 0..gdn_layers {
-                gdn_checkpoints.push(GdnStateCheckpoints::new(ctx, rows)?);
+                gdn_checkpoints.push(GdnStateCheckpoints::with_storage(
+                    ctx,
+                    rows,
+                    weights.embedding.dtype(),
+                )?);
             }
             let prediction_zeros = vec![0i32; rows];
             let prediction_zeros = Tensor::from_i32(vec![rows], &prediction_zeros)?;
@@ -550,7 +554,7 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
         for (layer, resident) in architecture.layers.iter().zip(&weights.layers) {
             match (&layer.mixer, &resident.mixer) {
                 (MixerKind::Gdn(_), DeviceMixerWeights::Gdn(_)) => {
-                    gdn.push(GdnState::new(ctx)?);
+                    gdn.push(GdnState::with_storage(ctx, weights.embedding.dtype())?);
                 }
                 (
                     MixerKind::FullAttention(geometry),
@@ -1284,7 +1288,11 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
         self.prepare_shadow_from_committed_impl(ctx, false)
     }
 
-    fn prepare_shadow_from_committed_impl(&mut self, ctx: &CudaContext, verifier: bool) -> Result<()> {
+    fn prepare_shadow_from_committed_impl(
+        &mut self,
+        ctx: &CudaContext,
+        verifier: bool,
+    ) -> Result<()> {
         if verifier {
             if let Some(copy) = &self.to_shadow_verify_copy {
                 copy.replay()?;
@@ -1324,7 +1332,10 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
             .checked_add(1)
             .ok_or_else(|| invalid("Qwen3.5 session epoch overflow"))?;
         std::mem::swap(&mut self.committed_gdn, &mut self.shadow_gdn);
-        std::mem::swap(&mut self.to_shadow_verify_copy, &mut self.to_committed_verify_copy);
+        std::mem::swap(
+            &mut self.to_shadow_verify_copy,
+            &mut self.to_committed_verify_copy,
+        );
         std::mem::swap(&mut self.committed_attention, &mut self.shadow_attention);
         std::mem::swap(
             &mut self.committed_decode_phases,
@@ -1613,6 +1624,99 @@ pub(super) mod gpu_raw_protocol {
         assert!(std::panic::catch_unwind(|| checkpoint_row(&distinct, 2, 4, 5)).is_err());
     }
 
+    /// Diagnostic only: compare equal target inputs, independent of proposer decisions.
+    pub(in crate::qwen35moe) fn fp16_batch_scalar_diagnostic(f: &Fixture) -> Result<()> {
+        fn values(t: &Tensor) -> Result<Vec<f32>> {
+            Ok(transfers::to_cpu(t)?
+                .as_f16()?
+                .iter()
+                .map(|v| v.to_f32())
+                .collect())
+        }
+        fn best(values: &[f32]) -> usize {
+            values
+                .iter()
+                .enumerate()
+                .max_by(|(ai, a), (bi, b)| a.total_cmp(b).then_with(|| bi.cmp(ai)))
+                .unwrap()
+                .0
+        }
+        let mut seed = 0x35A3_BF04_4096_0001u64;
+        let prompt: Vec<u32> = (0..128)
+            .map(|_| {
+                seed = seed
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                ((seed >> 17) as usize % (248320 - 1000)) as u32
+            })
+            .collect();
+        let mut target = f.target()?;
+        target.prefill(&f.ctx, &f.decoder, &f.weights, &prompt[..64])?;
+        let output = target.append_prefill(&f.ctx, &f.decoder, &f.weights, &prompt[64..])?;
+        let mut pending = output.greedy_token_ids(&f.ctx)?[0];
+        let mut snapshot = target.allocate_snapshot(&f.ctx, &f.decoder, &f.weights, 128)?;
+        target.capture_snapshot(&f.ctx, &mut snapshot)?;
+        target.set_decode_in_place(true);
+        let mut inputs = Vec::new();
+        let mut references = Vec::new();
+        for _ in 0..16 {
+            inputs.push(pending);
+            let output = target.decode(&f.ctx, &f.decoder, &f.weights, pending)?;
+            let logits = values(&output.logits)?;
+            assert!(logits.iter().all(|v| v.is_finite()));
+            pending = best(&logits) as u32;
+            references.push(logits);
+        }
+        target.restore_snapshot(&f.ctx, &snapshot)?;
+        target.set_decode_in_place(false);
+        for start in (0..16).step_by(4) {
+            let ids = transfers::to_cuda_on_stream(
+                &f.ctx,
+                Tensor::from_i32(
+                    vec![4],
+                    &inputs[start..start + 4]
+                        .iter()
+                        .map(|v| *v as i32)
+                        .collect::<Vec<_>>(),
+                )?,
+            )?;
+            let verified =
+                target.verify_target_chunk_device(&f.ctx, &f.decoder, &f.weights, &ids)?;
+            let actual = values(&verified.final_output.logits)?;
+            assert_eq!(actual.len(), 4 * 248320);
+            assert!(actual.iter().all(|v| v.is_finite()));
+            for row in 0..4 {
+                let reference = &references[start + row];
+                let candidate = &actual[row * 248320..(row + 1) * 248320];
+                let mut ss = 0.0f64;
+                let mut rr = 0.0f64;
+                let mut max_abs = 0.0f32;
+                for (&r, &a) in reference.iter().zip(candidate) {
+                    let d = a as f64 - r as f64;
+                    ss += d * d;
+                    rr += (r as f64) * (r as f64);
+                    max_abs = max_abs.max((a - r).abs());
+                }
+                let rbest = best(reference);
+                let abest = best(candidate);
+                let second = reference
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != rbest)
+                    .map(|(_, v)| *v)
+                    .fold(f32::NEG_INFINITY, f32::max);
+                println!(
+                    "{}",
+                    serde_json::json!({"schema":"apxinf.qwen35.fp16_batch_scalar_difference.v1","input_step":start+row,"relative_l2":(ss/rr).sqrt(),"max_abs":max_abs,"scalar_top1":rbest,"batch_top1":abest,"scalar_margin":reference[rbest]-second,"candidate_advantage":candidate[abest]-candidate[rbest],"quality_accepted":false,"performance_accepted":false})
+                );
+            }
+            let prepared =
+                target.prepare_target_commit(&f.ctx, &f.decoder, &f.weights, verified, 4)?;
+            target.publish_target_commit(prepared)?;
+        }
+        Ok(())
+    }
+
     pub(in crate::qwen35moe) fn target_gate(f: &Fixture) -> Result<()> {
         target_gate_mode(f, false)
     }
@@ -1646,7 +1750,14 @@ pub(super) mod gpu_raw_protocol {
         {
             assert_eq!(cache.capacity(), f.capacity);
             assert_eq!(cache.block_tokens(), 128);
-            assert_eq!(cache.dtype(), crate::qwen35moe::Qwen35KvCacheDType::Bf16);
+            assert_eq!(
+                cache.dtype(),
+                if f.weights.embedding.dtype() == apxinf_core::DType::F16 {
+                    crate::qwen35moe::Qwen35KvCacheDType::Fp16
+                } else {
+                    crate::qwen35moe::Qwen35KvCacheDType::Bf16
+                }
+            );
             assert_eq!(
                 cache.key().shape().dims(),
                 [
@@ -2005,7 +2116,6 @@ pub(super) mod gpu_raw_protocol {
         Ok(())
     }
 
-
     /// Test-only policy adapter. All model math/cache operations delegate to the
     /// production backend; disabling the new capability is the original eager
     /// route, not a second implementation or a production optimization switch.
@@ -2035,7 +2145,8 @@ pub(super) mod gpu_raw_protocol {
             capacity: usize,
             scales: Option<super::super::runtime_weights::KvCacheScales>,
         ) -> Result<Self::Cache> {
-            self.inner.allocate_cache(ctx, layer_index, geometry, capacity, scales)
+            self.inner
+                .allocate_cache(ctx, layer_index, geometry, capacity, scales)
         }
 
         fn reset_cache(&mut self, ctx: &CudaContext, cache: &mut Self::Cache) -> Result<()> {
@@ -2049,7 +2160,8 @@ pub(super) mod gpu_raw_protocol {
             destination: &mut Self::Cache,
             positions: std::ops::Range<usize>,
         ) -> Result<()> {
-            self.inner.copy_cache_range(ctx, source, destination, positions)
+            self.inner
+                .copy_cache_range(ctx, source, destination, positions)
         }
 
         fn run(
@@ -2104,7 +2216,9 @@ pub(super) mod gpu_raw_protocol {
             images.push(raw(cache.key())?);
             images.push(raw(cache.value())?);
             images.push(raw(cache.dynamic_key_scales().expect("dynamic K scales"))?);
-            images.push(raw(cache.dynamic_value_scales().expect("dynamic V scales"))?);
+            images.push(raw(cache
+                .dynamic_value_scales()
+                .expect("dynamic V scales"))?);
         }
         Ok(images)
     }
@@ -2116,11 +2230,23 @@ pub(super) mod gpu_raw_protocol {
         }
     }
 
-    fn prefill_same_output(label: &str, actual: &DecoderOutput, expected: &DecoderOutput) -> Result<()> {
+    fn prefill_same_output(
+        label: &str,
+        actual: &DecoderOutput,
+        expected: &DecoderOutput,
+    ) -> Result<()> {
         assert_eq!(actual.start_position, expected.start_position, "{label}");
         assert_eq!(actual.end_position, expected.end_position, "{label}");
-        exact(&format!("{label} logits"), &raw(&actual.logits)?, &raw(&expected.logits)?);
-        exact(&format!("{label} hidden"), &raw(&actual.hidden_states)?, &raw(&expected.hidden_states)?);
+        exact(
+            &format!("{label} logits"),
+            &raw(&actual.logits)?,
+            &raw(&expected.logits)?,
+        );
+        exact(
+            &format!("{label} hidden"),
+            &raw(&actual.hidden_states)?,
+            &raw(&expected.hidden_states)?,
+        );
         Ok(())
     }
 
@@ -2130,9 +2256,16 @@ pub(super) mod gpu_raw_protocol {
         expected: &PrefillGateSession,
     ) -> Result<()> {
         assert_eq!(actual.position, expected.position, "{label}");
-        prefill_same_images(label, &prefill_cache_images(&actual.committed_attention)?,
-            &prefill_cache_images(&expected.committed_attention)?);
-        same(label, &gdn(&actual.committed_gdn)?, &gdn(&expected.committed_gdn)?);
+        prefill_same_images(
+            label,
+            &prefill_cache_images(&actual.committed_attention)?,
+            &prefill_cache_images(&expected.committed_attention)?,
+        );
+        same(
+            label,
+            &gdn(&actual.committed_gdn)?,
+            &gdn(&expected.committed_gdn)?,
+        );
         Ok(())
     }
 
@@ -2143,7 +2276,8 @@ pub(super) mod gpu_raw_protocol {
         all_hidden: bool,
     ) -> Result<DecoderOutput> {
         if all_hidden {
-            let prepared = session.prepare_target_prefill(&f.ctx, &f.decoder, &f.weights, tokens)?;
+            let prepared =
+                session.prepare_target_prefill(&f.ctx, &f.decoder, &f.weights, tokens)?;
             session.publish_target_prefill(prepared)
         } else {
             session.prefill(&f.ctx, &f.decoder, &f.weights, tokens)
@@ -2157,7 +2291,8 @@ pub(super) mod gpu_raw_protocol {
         all_hidden: bool,
     ) -> Result<DecoderOutput> {
         if all_hidden {
-            let prepared = session.prepare_target_append_prefill(&f.ctx, &f.decoder, &f.weights, tokens)?;
+            let prepared =
+                session.prepare_target_append_prefill(&f.ctx, &f.decoder, &f.weights, tokens)?;
             session.publish_target_prefill(prepared)
         } else {
             session.append_prefill(&f.ctx, &f.decoder, &f.weights, tokens)
@@ -2185,7 +2320,10 @@ pub(super) mod gpu_raw_protocol {
         let mut candidate = prefill_gate_session(f, true)?;
         let reference_prefix = prefill_gate_prefix(&mut reference, f, prefix, all_hidden)?;
         let candidate_prefix = prefill_gate_prefix(&mut candidate, f, prefix, all_hidden)?;
-        assert_eq!(reference_prefix.hidden_rows, if all_hidden { prefix.len() } else { 1 });
+        assert_eq!(
+            reference_prefix.hidden_rows,
+            if all_hidden { prefix.len() } else { 1 }
+        );
         assert_eq!(candidate_prefix.hidden_rows, reference_prefix.hidden_rows);
         prefill_same_output("prefix eager/session", &candidate_prefix, &reference_prefix)?;
         prefill_same_committed("prefix state eager/session", &candidate, &reference)?;
@@ -2199,27 +2337,61 @@ pub(super) mod gpu_raw_protocol {
         candidate.attention.fail_after_attention = true;
         let error = prefill_gate_append(&mut candidate, f, append, all_hidden)
             .expect_err("backend error must escape, not be silently retried");
-        assert!(error.to_string().contains("injected prefill-session lifecycle error"));
-        assert!(ExecutionSession::can_start(), "error must restore thread-local scope");
-        assert_eq!((candidate.position, candidate.epoch), (old_position, old_epoch));
-        prefill_same_images("failed append committed KV/scales readonly",
-            &prefill_cache_images(&candidate.committed_attention)?, &old_kv);
-        same("failed append committed GDN readonly", &gdn(&candidate.committed_gdn)?, &old_gdn);
-        exact("failed append previous target hidden readonly",
-            &raw(&candidate_prefix.last_hidden_state()?)?, &old_prefix_last_hidden);
+        assert!(error
+            .to_string()
+            .contains("injected prefill-session lifecycle error"));
+        assert!(
+            ExecutionSession::can_start(),
+            "error must restore thread-local scope"
+        );
+        assert_eq!(
+            (candidate.position, candidate.epoch),
+            (old_position, old_epoch)
+        );
+        prefill_same_images(
+            "failed append committed KV/scales readonly",
+            &prefill_cache_images(&candidate.committed_attention)?,
+            &old_kv,
+        );
+        same(
+            "failed append committed GDN readonly",
+            &gdn(&candidate.committed_gdn)?,
+            &old_gdn,
+        );
+        exact(
+            "failed append previous target hidden readonly",
+            &raw(&candidate_prefix.last_hidden_state()?)?,
+            &old_prefix_last_hidden,
+        );
 
         let reference_append = prefill_gate_append(&mut reference, f, append, all_hidden)?;
         let candidate_append = prefill_gate_append(&mut candidate, f, append, all_hidden)?;
-        assert_eq!(reference_append.hidden_rows, if all_hidden { append.len() } else { 1 });
+        assert_eq!(
+            reference_append.hidden_rows,
+            if all_hidden { append.len() } else { 1 }
+        );
         assert_eq!(candidate_append.hidden_rows, reference_append.hidden_rows);
-        prefill_same_output("retry append eager/session", &candidate_append, &reference_append)?;
+        prefill_same_output(
+            "retry append eager/session",
+            &candidate_append,
+            &reference_append,
+        )?;
         prefill_same_committed("retry append state eager/session", &candidate, &reference)?;
-        exact("retry append previous target hidden readonly",
-            &raw(&candidate_prefix.last_hidden_state()?)?, &old_prefix_last_hidden);
-        prefill_same_images("successful append old physical KV/scales bank readonly",
-            &prefill_cache_images(&candidate.shadow_attention)?, &old_kv);
-        same("successful append old physical GDN bank readonly",
-            &gdn(&candidate.shadow_gdn)?, &old_gdn);
+        exact(
+            "retry append previous target hidden readonly",
+            &raw(&candidate_prefix.last_hidden_state()?)?,
+            &old_prefix_last_hidden,
+        );
+        prefill_same_images(
+            "successful append old physical KV/scales bank readonly",
+            &prefill_cache_images(&candidate.shadow_attention)?,
+            &old_kv,
+        );
+        same(
+            "successful append old physical GDN bank readonly",
+            &gdn(&candidate.shadow_gdn)?,
+            &old_gdn,
+        );
         // Release full physical CPU snapshots before the decode observations.
         drop(old_kv);
         drop(old_gdn);
@@ -2227,7 +2399,11 @@ pub(super) mod gpu_raw_protocol {
         // real greedy continuation from the appended target logits.
         let mut next = reference_append.greedy_token_ids(&f.ctx)?[0];
         for step in 0..4 {
-            let token = if check_small_scopes { f.prompt[step] } else { next };
+            let token = if check_small_scopes {
+                f.prompt[step]
+            } else {
+                next
+            };
             let expected = reference.decode(&f.ctx, &f.decoder, &f.weights, token)?;
             let actual = candidate.decode(&f.ctx, &f.decoder, &f.weights, token)?;
             prefill_same_output(&format!("next decode{step}"), &actual, &expected)?;
@@ -2245,8 +2421,11 @@ pub(super) mod gpu_raw_protocol {
                 nested.prefill(&f.ctx, &f.decoder, &f.weights, prefix)
             })?;
             f.ctx.synchronize().map_err(Error::Cuda)?;
-            assert_eq!(nested.attention.capacity_queries.get(), 0,
-                "caller session must bypass the new capability and scope");
+            assert_eq!(
+                nested.attention.capacity_queries.get(),
+                0,
+                "caller session must bypass the new capability and scope"
+            );
             prefill_same_output("outer session prefix", &nested_output, &reference_prefix)?;
             assert!(ExecutionSession::can_start());
             drop(outer);
@@ -2256,38 +2435,54 @@ pub(super) mod gpu_raw_protocol {
             // entry; the guard must leave prepared/captured callers in charge.
             let source = &reference_prefix.hidden_states;
             let capture_destination = CudaBuffer::alloc_zeros_async(
-                source.size_in_bytes(), f.ctx.device_id(), f.ctx.stream())
-                .map_err(Error::Cuda)?
-                .as_tensor(source.shape().clone(), source.dtype())
-                .map_err(Error::Cuda)?;
+                source.size_in_bytes(),
+                f.ctx.device_id(),
+                f.ctx.stream(),
+            )
+            .map_err(Error::Cuda)?
+            .as_tensor(source.shape().clone(), source.dtype())
+            .map_err(Error::Cuda)?;
             let graph = capture(&f.ctx, || {
-                assert!(!ExecutionSession::can_start(), "capture must not open a local session");
+                assert!(
+                    !ExecutionSession::can_start(),
+                    "capture must not open a local session"
+                );
                 ops::copy_tensor(&f.ctx, source, &capture_destination)
             })?;
             graph.replay()?;
             f.ctx.synchronize().map_err(Error::Cuda)?;
-            exact("capture preserved copy", &raw(&capture_destination)?, &raw(source)?);
-            assert!(ExecutionSession::can_start(), "capture must restore thread-local scope");
+            exact(
+                "capture preserved copy",
+                &raw(&capture_destination)?,
+                &raw(source)?,
+            );
+            assert!(
+                ExecutionSession::can_start(),
+                "capture must restore thread-local scope"
+            );
         }
 
-        println!("{}", serde_json::json!({
-            "schema": "apxinf.qwen35.prefill_session_lifecycle.v1",
-            "prefix_rows": prefix.len(), "append_rows": append.len(),
-            "target_kv": "fp8_dynamic", "next_decode_steps": 4,
-            "exact_logits_hidden_gdn_kv_scales": true,
-            "failed_after_real_attention_enqueue": true,
-            "failed_retry_committed_readonly": true,
-            "all_target_hidden_rows_checked": all_hidden,
-            "previous_target_hidden_readonly": true,
-            "greedy_continuation_checked": !check_small_scopes,
-            "outer_session_capability_bypassed": check_small_scopes,
-            "capture_admission_and_copy_checked": check_small_scopes,
-            "sampled_reference_min_free_bytes": reference.attention.minimum_observed_free.get(),
-            "sampled_candidate_min_free_bytes": candidate.attention.minimum_observed_free.get(),
-            "memory_samples_are_not_native_peak": true,
-            "memory_samples_are_not_paired_footprint_comparison": true,
-            "performance_accepted": false
-        }));
+        println!(
+            "{}",
+            serde_json::json!({
+                "schema": "apxinf.qwen35.prefill_session_lifecycle.v1",
+                "prefix_rows": prefix.len(), "append_rows": append.len(),
+                "target_kv": "fp8_dynamic", "next_decode_steps": 4,
+                "exact_logits_hidden_gdn_kv_scales": true,
+                "failed_after_real_attention_enqueue": true,
+                "failed_retry_committed_readonly": true,
+                "all_target_hidden_rows_checked": all_hidden,
+                "previous_target_hidden_readonly": true,
+                "greedy_continuation_checked": !check_small_scopes,
+                "outer_session_capability_bypassed": check_small_scopes,
+                "capture_admission_and_copy_checked": check_small_scopes,
+                "sampled_reference_min_free_bytes": reference.attention.minimum_observed_free.get(),
+                "sampled_candidate_min_free_bytes": candidate.attention.minimum_observed_free.get(),
+                "memory_samples_are_not_native_peak": true,
+                "memory_samples_are_not_paired_footprint_comparison": true,
+                "performance_accepted": false
+            })
+        );
         Ok(())
     }
 }

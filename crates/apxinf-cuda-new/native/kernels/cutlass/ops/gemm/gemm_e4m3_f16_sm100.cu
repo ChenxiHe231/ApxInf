@@ -339,8 +339,10 @@ int launch(
 
   StrideA stride_a = cutlass::make_cute_packed_stride(
       StrideA{}, cute::make_shape(m, k, 1));
+  // CUTLASS represents B in [N,K,L] mode order, even for RowMajor [K,N]
+  // storage. Its dynamic K stride must be N, not K; square probes hide this.
   StrideB stride_b = cutlass::make_cute_packed_stride(
-      StrideB{}, cute::make_shape(k, n, 1));
+      StrideB{}, cute::make_shape(n, k, 1));
   StrideD stride_d = cutlass::make_cute_packed_stride(
       StrideD{}, cute::make_shape(m, n, 1));
   typename Kernel::MainloopArguments mainloop{

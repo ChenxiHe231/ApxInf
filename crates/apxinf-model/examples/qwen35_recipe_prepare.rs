@@ -37,6 +37,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let checkpoint = args.get(1).filter(|a| !a.starts_with("--")).ok_or(
         "usage: qwen35_recipe_prepare CHECKPOINT --plan JSON --tuning-dir ABSOLUTE_PATH [--autotune] [--allow-range]",
     )?;
+    let precision = |name: &str, default: &str| -> Result<String, Box<dyn std::error::Error>> {
+        args.iter()
+            .position(|v| v == name)
+            .map(|i| {
+                args.get(i + 1)
+                    .cloned()
+                    .ok_or_else(|| format!("{name} needs a value").into())
+            })
+            .unwrap_or_else(|| Ok(default.to_owned()))
+    };
+    let activation_storage = precision("--qwen35-activation-storage", "bf16")?.parse()?;
+    let target_kv = precision("--qwen35-kv-cache", "fp8_dynamic")?.parse()?;
+    let draft_kv = precision("--qwen35-draft-kv-cache", "fp8")?.parse()?;
     let plan_path = benchmark::optional_path(&args, "--plan")?.ok_or("--plan is required")?;
     let tuning = benchmark::optional_path(&args, "--tuning-dir")?;
     let autotune = args.iter().any(|a| a == "--autotune");
@@ -83,8 +96,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         backend,
         plan.kv_capacity,
         Qwen35ExecutionOptions {
+            activation_storage,
             moe_activation: Qwen35MoeActivation::Nvfp4,
-            kv_cache: Qwen35KvCacheDType::Fp8Dynamic,
+            kv_cache: target_kv,
+            draft_kv_cache: draft_kv,
         },
         autotune,
         tuning.clone(),
@@ -96,7 +111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         json!({"schema":"apxinf.qwen35.recipe_prepare.config.v1",
         "performance_result":false,"autotune":autotune,"allow_range":allow_range,
         "kv_capacity":plan.kv_capacity,"tuning_dir":tuning,"cases":plan.cases.len(),
-        "precision":{"moe":"nvfp4","target_kv":"fp8_dynamic"},
+        "precision":{"activation_storage":format!("{:?}",activation_storage),"moe":"nvfp4","target_kv":target_kv.as_str(),"draft_kv":draft_kv.as_str()},
         "scope":"explicit synthetic shapes; live context-reuse paths require separate replay"})
     );
     for case in plan.cases {

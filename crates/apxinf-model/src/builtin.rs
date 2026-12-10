@@ -200,11 +200,14 @@ fn load_qwen35_moe(
         .text_kv_capacity
         .unwrap_or(crate::qwen35moe::DEFAULT_KV_CAPACITY);
     let execution = crate::qwen35moe::Qwen35ExecutionOptions {
+        activation_storage: options.qwen35_activation_storage.unwrap_or_default(),
         moe_activation: options.qwen35_moe_activation.unwrap_or_default(),
         kv_cache: options.qwen35_kv_cache.unwrap_or_default(),
+        draft_kv_cache: options.qwen35_draft_kv_cache.unwrap_or_default(),
     };
     let kv_cache_scales = match execution.kv_cache {
         crate::qwen35moe::Qwen35KvCacheDType::Bf16
+        | crate::qwen35moe::Qwen35KvCacheDType::Fp16
         | crate::qwen35moe::Qwen35KvCacheDType::Fp8Dynamic => None,
         crate::qwen35moe::Qwen35KvCacheDType::Fp8 => {
             Some(crate::qwen35moe::load_trt_fp8_kv_cache_scales(

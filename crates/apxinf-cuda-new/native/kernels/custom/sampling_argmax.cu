@@ -3,6 +3,7 @@
 #include "sampling_argmax.h"
 
 #include <cuda_bf16.h>
+#include <cuda_fp16.h>
 
 #include <climits>
 
@@ -20,15 +21,16 @@ __device__ __forceinline__ bool argmax_better(float value, int index,
   return value > best_value || (value == best_value && index < best_index);
 }
 
-__global__ void argmax_kernel(const __nv_bfloat16* __restrict__ logits,
-                              int32_t* __restrict__ index, int count) {
+template<class T>
+__global__ void argmax_kernel(const T* __restrict__ logits,
+                              int32_t* __restrict__ index, int count, const int32_t* remap) {
   __shared__ float best_value[32];
   __shared__ int best_index[32];
 
   float local_value = -INFINITY;
   int local_index = INT_MAX;
   for (int i = threadIdx.x; i < count; i += blockDim.x) {
-    const float value = __bfloat162float(logits[i]);
+    const float value = static_cast<float>(logits[i]);
     if (argmax_better(value, i, local_value, local_index)) {
       local_value = value;
       local_index = i;
@@ -61,7 +63,8 @@ __global__ void argmax_kernel(const __nv_bfloat16* __restrict__ logits,
     }
     // A row of all -inf leaves the sentinel; report index 0 rather than a
     // negative token the caller would reject.
-    *index = chosen == INT_MAX ? 0 : chosen;
+    chosen = chosen == INT_MAX ? 0 : chosen;
+    *index = remap == nullptr ? chosen : remap[chosen];
   }
 }
 
@@ -71,8 +74,13 @@ int argmax_bf16(const void* logits, int32_t* index, int count,
                 cudaStream_t stream) {
   if (count <= 0) return -1;
   argmax_kernel<<<1, 1024, 0, stream>>>(
-      static_cast<const __nv_bfloat16*>(logits), index, count);
+      static_cast<const __nv_bfloat16*>(logits), index, count, nullptr);
   return cudaGetLastError() == cudaSuccess ? 0 : -2;
 }
 
+int argmax_f16(const void* logits, int32_t* index, int count, const int32_t* remap, cudaStream_t stream) {
+  if(count <= 0) return -1;
+  argmax_kernel<<<1,1024,0,stream>>>(static_cast<const __half*>(logits),index,count,remap);
+  return cudaGetLastError() == cudaSuccess ? 0 : -2;
+}
 }  // namespace apxinf::cuda_new::sampling

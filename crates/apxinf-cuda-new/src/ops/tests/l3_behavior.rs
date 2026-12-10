@@ -1149,6 +1149,7 @@ fn quantization_rejects_packed_fp4_input() {
         (QuantizationSemantic::FixedScaleE4m3, DType::F8E4M3),
         (QuantizationSemantic::RowwiseE4m3, DType::F8E4M3),
         (QuantizationSemantic::CastF16ToBf16, DType::BF16),
+        (QuantizationSemantic::CastBf16ToF16, DType::F16),
         (QuantizationSemantic::CastBf16ToF32, DType::F32),
         (QuantizationSemantic::CastF32ToBf16, DType::BF16),
         (QuantizationSemantic::FixedScaleE4m3ToBf16, DType::BF16),
@@ -1213,6 +1214,24 @@ fn quantization_casts_bf16_to_f32_exactly() {
         .map(|chunk| f32::from_ne_bytes(chunk.try_into().unwrap()))
         .collect::<Vec<_>>();
     assert_eq!(actual, source);
+}
+
+#[test]
+fn quantization_casts_bf16_to_f16_numerically_without_mutating_input() {
+    let ctx = CudaContext::new(0).unwrap();
+    let source = [1.0, -2.5, 0.1, 0.00001];
+    let input = tensor(0, vec![1, source.len()], &source);
+    let before = raw_bytes(&input);
+    let output = zeros_tensor(0, vec![1, source.len()], DType::F16);
+    crate::ops::cast(&ctx, &input, &output).unwrap();
+    ctx.synchronize().unwrap();
+    let expected = source
+        .iter()
+        .map(|value| f16::from_f32(bf16::from_f32(*value).to_f32()).to_f32())
+        .collect::<Vec<_>>();
+    assert_eq!(f16_values(&output), expected);
+    assert_eq!(raw_bytes(&input), before);
+    assert_ne!(raw_bytes(&output), before);
 }
 
 #[test]
@@ -3008,23 +3027,58 @@ fn attention_semantics_use_distinct_native_registries() {
 
 #[test]
 fn video_precision_semantics_reject_incompatible_bindings() {
-    use crate::{ChannelL2NormArgs,F64RecurrenceState,PreparedIndexedMean,Unfold3dGeometry};
-    use crate::ops::volume::{PreparedUnfold3d,Unfold3dArgs};
-    let ctx=CudaContext::new(0).unwrap();
-    let input=tensor(0,vec![2,3],&[1.;6]);let weight=tensor(0,vec![3],&[1.;3]);
-    let mut out=tensor(0,vec![2,3],&[0.;6]);
-    assert!(crate::channel_l2_norm(&ctx,ChannelL2NormArgs{input:&input,weight:&weight,out:&mut out,eps:0.}).is_err());
-    let secondary=tensor(0,vec![3,2],&[1.;6]);
-    let mut multiply=crate::PointwiseArgs::new(crate::PointwiseSemantic::Multiply,&input,&mut out);
-    multiply.secondary=Some(&secondary);assert!(crate::pointwise(&ctx,multiply).is_err());
-    let state=F64RecurrenceState::new(&ctx,6).unwrap();
-    assert!(state.prepare_reset(&ctx,&input,&out).is_err()); // BF16 is not an FP32 boundary.
-    assert!(PreparedIndexedMean::new(&ctx,&input,&out,&[0;6]).is_err());
-    let volume=input.reshape(vec![1,1,2,3]).unwrap();
-    assert!(PreparedUnfold3d::new(&ctx,Unfold3dArgs{input:&volume,history:None,row_start:0,out:&mut out,
-        geometry:Unfold3dGeometry{kernel:[1;3],stride:[0,1,1],padding_before:[0;3],padding_after:[0;3]}}).is_err());
-    let images=crate::CudaBuffer::alloc(3,0).unwrap();
-    let mut args=crate::GatherArgs::rgb_to_patches(&images,&mut out,crate::GatherPatchGeometry{views:1,image_size:1,patch_size:1,nhwc:true});
-    args.semantic=crate::GatherSemantic::RgbToPatchesStaged;
-    assert!(crate::gather(&ctx,args).is_err());
+    use crate::ops::volume::{PreparedUnfold3d, Unfold3dArgs};
+    use crate::{ChannelL2NormArgs, F64RecurrenceState, PreparedIndexedMean, Unfold3dGeometry};
+    let ctx = CudaContext::new(0).unwrap();
+    let input = tensor(0, vec![2, 3], &[1.; 6]);
+    let weight = tensor(0, vec![3], &[1.; 3]);
+    let mut out = tensor(0, vec![2, 3], &[0.; 6]);
+    assert!(crate::channel_l2_norm(
+        &ctx,
+        ChannelL2NormArgs {
+            input: &input,
+            weight: &weight,
+            out: &mut out,
+            eps: 0.
+        }
+    )
+    .is_err());
+    let secondary = tensor(0, vec![3, 2], &[1.; 6]);
+    let mut multiply =
+        crate::PointwiseArgs::new(crate::PointwiseSemantic::Multiply, &input, &mut out);
+    multiply.secondary = Some(&secondary);
+    assert!(crate::pointwise(&ctx, multiply).is_err());
+    let state = F64RecurrenceState::new(&ctx, 6).unwrap();
+    assert!(state.prepare_reset(&ctx, &input, &out).is_err()); // BF16 is not an FP32 boundary.
+    assert!(PreparedIndexedMean::new(&ctx, &input, &out, &[0; 6]).is_err());
+    let volume = input.reshape(vec![1, 1, 2, 3]).unwrap();
+    assert!(PreparedUnfold3d::new(
+        &ctx,
+        Unfold3dArgs {
+            input: &volume,
+            history: None,
+            row_start: 0,
+            out: &mut out,
+            geometry: Unfold3dGeometry {
+                kernel: [1; 3],
+                stride: [0, 1, 1],
+                padding_before: [0; 3],
+                padding_after: [0; 3]
+            }
+        }
+    )
+    .is_err());
+    let images = crate::CudaBuffer::alloc(3, 0).unwrap();
+    let mut args = crate::GatherArgs::rgb_to_patches(
+        &images,
+        &mut out,
+        crate::GatherPatchGeometry {
+            views: 1,
+            image_size: 1,
+            patch_size: 1,
+            nhwc: true,
+        },
+    );
+    args.semantic = crate::GatherSemantic::RgbToPatchesStaged;
+    assert!(crate::gather(&ctx, args).is_err());
 }

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use apxinf_core::Backend;
 use apxinf_core::{DType, Device, Tensor};
-use apxinf_model::qwen35moe::{Qwen35KvCacheDType, Qwen35MoeActivation};
+use apxinf_model::qwen35moe::{Qwen35DraftKvCacheDType, Qwen35KvCacheDType, Qwen35MoeActivation};
 use apxinf_model::{
     AutoModel, DecisionInput, GenerationConfigSource, GenerationOptions, ImageInput, ImageRequest,
     LlmInput, LoadOptions, SamplingMode, SpeechRequest,
@@ -125,13 +125,19 @@ enum Commands {
         #[arg(long, default_value = "fp32")]
         dtype: String,
 
-        /// Qwen3.5-35B-A3B MoE activation precision: nvfp4 (W4A4) or bf16 (W4A16)
+        /// Qwen3.5/3.6 dense activation storage: bf16 (default) or fp16
+        #[arg(long)]
+        qwen35_activation_storage: Option<apxinf_model::qwen35moe::Qwen35ActivationStorage>,
         #[arg(long)]
         qwen35_moe_activation: Option<Qwen35MoeActivation>,
 
-        /// Qwen3.5-35B-A3B target KV-cache storage: fp8 or bf16
+        /// Qwen3.5-35B-A3B target KV-cache storage: bf16, fp16, or fp8
         #[arg(long)]
         qwen35_kv_cache: Option<Qwen35KvCacheDType>,
+
+        /// Qwen3.5-35B-A3B draft KV-cache storage: fp8 (default), bf16, or fp16
+        #[arg(long)]
+        qwen35_draft_kv_cache: Option<Qwen35DraftKvCacheDType>,
     },
 
     /// Run a decision model and print scored codes
@@ -298,13 +304,19 @@ enum Commands {
         #[arg(long, default_value = "auto")]
         dtype: String,
 
-        /// Qwen3.5-35B-A3B MoE activation precision: nvfp4 (W4A4) or bf16 (W4A16)
+        /// Qwen3.5/3.6 dense activation storage: bf16 (default) or fp16
+        #[arg(long)]
+        qwen35_activation_storage: Option<apxinf_model::qwen35moe::Qwen35ActivationStorage>,
         #[arg(long)]
         qwen35_moe_activation: Option<Qwen35MoeActivation>,
 
-        /// Qwen3.5-35B-A3B target KV-cache storage: fp8 or bf16
+        /// Qwen3.5-35B-A3B target KV-cache storage: bf16, fp16, or fp8
         #[arg(long)]
         qwen35_kv_cache: Option<Qwen35KvCacheDType>,
+
+        /// Qwen3.5-35B-A3B draft KV-cache storage: fp8 (default), bf16, or fp16
+        #[arg(long)]
+        qwen35_draft_kv_cache: Option<Qwen35DraftKvCacheDType>,
 
         /// Maximum queued requests behind the active batch-one request
         #[arg(long, default_value_t = 16)]
@@ -366,8 +378,10 @@ fn main() {
             system,
             device,
             dtype,
+            qwen35_activation_storage,
             qwen35_moe_activation,
             qwen35_kv_cache,
+            qwen35_draft_kv_cache,
         } => {
             let device = match parse_device(&device) {
                 Ok(device) => device,
@@ -392,8 +406,10 @@ fn main() {
                 system.as_deref(),
                 device,
                 &dtype,
+                qwen35_activation_storage,
                 qwen35_moe_activation,
                 qwen35_kv_cache,
+                qwen35_draft_kv_cache,
                 sample,
                 greedy,
                 temperature,
@@ -537,8 +553,10 @@ fn main() {
             port,
             device,
             dtype,
+            qwen35_activation_storage,
             qwen35_moe_activation,
             qwen35_kv_cache,
+            qwen35_draft_kv_cache,
             queue_capacity,
             max_input_tokens,
             max_output_tokens,
@@ -592,8 +610,10 @@ fn main() {
                 model_name,
                 model_variant,
                 text_weight_dtype,
+                qwen35_activation_storage,
                 qwen35_moe_activation,
                 qwen35_kv_cache,
+                qwen35_draft_kv_cache,
                 assets,
                 autotune,
                 tuning_path: tuning_dir,
@@ -801,16 +821,21 @@ mod device_tests {
             "bf16",
             "--qwen35-kv-cache",
             "fp8",
+            "--qwen35-draft-kv-cache",
+            "bf16",
         ])
         .unwrap();
         let Commands::Generate {
+            qwen35_activation_storage,
             qwen35_moe_activation,
             qwen35_kv_cache,
+            qwen35_draft_kv_cache,
             ..
         } = cli.command
         else {
             panic!("expected generate command");
         };
+        assert_eq!(qwen35_activation_storage, None);
         assert_eq!(
             qwen35_moe_activation,
             Some(apxinf_model::qwen35moe::Qwen35MoeActivation::Bf16)
@@ -818,6 +843,10 @@ mod device_tests {
         assert_eq!(
             qwen35_kv_cache,
             Some(apxinf_model::qwen35moe::Qwen35KvCacheDType::Fp8)
+        );
+        assert_eq!(
+            qwen35_draft_kv_cache,
+            Some(apxinf_model::qwen35moe::Qwen35DraftKvCacheDType::Bf16)
         );
     }
 
@@ -1210,8 +1239,10 @@ fn run_generate(
     system_prompt: Option<&str>,
     device: Device,
     dtype: &str,
+    qwen35_activation_storage: Option<apxinf_model::qwen35moe::Qwen35ActivationStorage>,
     qwen35_moe_activation: Option<Qwen35MoeActivation>,
     qwen35_kv_cache: Option<Qwen35KvCacheDType>,
+    qwen35_draft_kv_cache: Option<Qwen35DraftKvCacheDType>,
     sample: bool,
     greedy: bool,
     temperature: Option<f32>,
@@ -1330,8 +1361,10 @@ fn run_generate(
         model_variant: model_variant.map(str::to_owned),
         assets: asset_map,
         text_weight_dtype,
+        qwen35_activation_storage,
         qwen35_moe_activation,
         qwen35_kv_cache,
+        qwen35_draft_kv_cache,
         generation_config: GenerationConfigSource::from_cli_value(generation_config),
         generation_overrides,
         ..LoadOptions::default()

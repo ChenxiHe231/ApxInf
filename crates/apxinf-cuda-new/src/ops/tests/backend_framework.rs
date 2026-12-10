@@ -133,17 +133,25 @@ fn cublas_prepared_executions_share_handle_and_retain_graph_resources() {
     eprintln!("CUBLAS_32_EXECUTIONS_DEVICE_BYTES={bytes}");
     // Independent 4 MiB workspaces plus one library handle fit well below
     // this bound. One handle per execution costs over 2 GiB on Thor.
-    assert!(bytes < 512 * 1024 * 1024, "cuBLAS resources grew by {bytes} bytes");
-    for execution in &executions { execution.enqueue().unwrap(); }
+    assert!(
+        bytes < 512 * 1024 * 1024,
+        "cuBLAS resources grew by {bytes} bytes"
+    );
+    for execution in &executions {
+        execution.enqueue().unwrap();
+    }
     let graph = crate::capture(&ctx, || {
         executions[0].enqueue()?;
         executions[31].enqueue()
-    }).unwrap();
+    })
+    .unwrap();
     drop(executions);
     graph.replay().unwrap();
     graph.replay().unwrap();
     ctx.synchronize().unwrap();
-    for output in outputs { assert!(values(&output).iter().all(|&v| v == 1.0)); }
+    for output in outputs {
+        assert!(values(&output).iter().all(|&v| v == 1.0));
+    }
 }
 
 #[test]
@@ -1100,8 +1108,8 @@ fn gpu_e2e_fp8_recipe_range_prepares_actual_odd_m() {
     donor.quantization = GemmQuantization::Fp8UnitScale;
     donor.policy.online_tune = false;
     donor.policy.cache_dir = Some(cache.clone());
-    let donor = super::contracts::normalize(&ctx, donor, super::contracts::Semantic::Gemm, None)
-        .unwrap();
+    let donor =
+        super::contracts::normalize(&ctx, donor, super::contracts::Semantic::Gemm, None).unwrap();
     // The donor configuration is a real CUTLASS FP8 implementation, but the
     // requested M=129 has no exact recipe. It must prepare for its own shape.
     super::execution::seed_recipe(&ctx, &donor, 3, 1, 1, 0).unwrap();
@@ -1131,8 +1139,16 @@ fn gpu_e2e_fp8_recipe_range_prepares_actual_odd_m() {
     graph.replay().unwrap();
     ctx.synchronize().unwrap();
     assert!(f16_values(&output).iter().all(|&value| value == 256.0));
-    assert_eq!(read_bytes(&input), input_before, "range prepare modified input");
-    assert_eq!(read_bytes(&weight), weight_before, "range prepare modified weight");
+    assert_eq!(
+        read_bytes(&input),
+        input_before,
+        "range prepare modified input"
+    );
+    assert_eq!(
+        read_bytes(&weight),
+        weight_before,
+        "range prepare modified weight"
+    );
 }
 
 #[test]
@@ -1250,19 +1266,14 @@ fn gpu_e2e_fp8_recipe_range_handles_reported_gdn_shape() {
     let ctx = CudaContext::new_with_options(0, false, Some(directory.0.as_path())).unwrap();
     let (donor_m, k, n) = (10668, 2048, 8192);
     let weight = bytes_tensor(0, vec![k, n], DType::F8E4M3, &vec![0x38; k * n]);
-    let donor_input = bytes_tensor(
-        0,
-        vec![donor_m, k],
-        DType::F8E4M3,
-        &vec![0x38; donor_m * k],
-    );
+    let donor_input = bytes_tensor(0, vec![donor_m, k], DType::F8E4M3, &vec![0x38; donor_m * k]);
     let mut donor_output = zeros_tensor(0, vec![donor_m, n], DType::BF16);
     let mut donor = GemmArgs::new(&donor_input, &weight, &mut donor_output);
     donor.quantization = GemmQuantization::Fp8UnitScale;
     donor.policy.online_tune = false;
     donor.policy.cache_dir = Some(cache.clone());
-    let donor = super::contracts::normalize(&ctx, donor, super::contracts::Semantic::Gemm, None)
-        .unwrap();
+    let donor =
+        super::contracts::normalize(&ctx, donor, super::contracts::Semantic::Gemm, None).unwrap();
     // This is the closest M and native FP8 heuristic rank in the formal
     // Thor-U bundle. Thor-3 uses its own toolkit-specific tuning key.
     super::execution::seed_recipe(&ctx, &donor, 2, 2, 1, 0).unwrap();
@@ -1303,12 +1314,10 @@ fn gpu_e2e_bf16_range_preserves_repacked_weight_selection() {
     let layout = crate::ops::RepackedWeight::new(&b).unwrap();
     let donor_a = tensor(0, vec![128, 64], &vec![1.0; 128 * 64]);
     let mut donor_out = zeros_tensor(0, vec![128, 32], DType::BF16);
-    let mut args = GemmArgs::new(&donor_a, &b, &mut donor_out)
-        .with_repacked_weight(&layout);
+    let mut args = GemmArgs::new(&donor_a, &b, &mut donor_out).with_repacked_weight(&layout);
     args.policy.online_tune = false;
     let normalized =
-        super::contracts::normalize(&ctx, args, super::contracts::Semantic::Gemm, None)
-            .unwrap();
+        super::contracts::normalize(&ctx, args, super::contracts::Semantic::Gemm, None).unwrap();
     super::execution::seed_recipe(&ctx, &normalized, 1, 1, 1, 0).unwrap();
     drop(normalized);
     let a = tensor(0, vec![129, 64], &vec![1.0; 129 * 64]);
@@ -1443,7 +1452,9 @@ fn assert_compatible_gemm_recipe_restores(legacy_id: &str) {
     args.policy.cache_dir = Some(cache);
     let execution = prepare_test_gemm(&ctx, args).unwrap();
     assert!(
-        execution.summary().contains("source=compatible-exact-recipe"),
+        execution
+            .summary()
+            .contains("source=compatible-exact-recipe"),
         "{}",
         execution.summary()
     );
@@ -1483,7 +1494,11 @@ fn assert_compatible_attention_recipe_restores(legacy_id: &str) {
     args.policy.allow_fallback = false;
     let normalized = crate::ops::attention::contracts::normalize(&tuning, args).unwrap();
     let execution = crate::ops::attention::execution::prepare(&tuning, normalized).unwrap();
-    assert!(execution.summary().contains("source=tuned"), "{}", execution.summary());
+    assert!(
+        execution.summary().contains("source=tuned"),
+        "{}",
+        execution.summary()
+    );
     drop(execution);
     rewrite_single_recipe_build_id(&directory.0, legacy_id);
 
@@ -1498,20 +1513,22 @@ fn assert_compatible_attention_recipe_restores(legacy_id: &str) {
     let normalized = crate::ops::attention::contracts::normalize(&ctx, args).unwrap();
     let execution = crate::ops::attention::execution::prepare(&ctx, normalized).unwrap();
     assert!(
-        execution.summary().contains("source=compatible-exact-recipe"),
+        execution
+            .summary()
+            .contains("source=compatible-exact-recipe"),
         "{}",
         execution.summary()
     );
     execution.enqueue_for_test().unwrap();
     ctx.synchronize().unwrap();
-    assert!(values(&output).iter().all(|&value| (value - 0.75).abs() < 0.01));
+    assert!(values(&output)
+        .iter()
+        .all(|&value| (value - 0.75).abs() < 0.01));
 }
 
 #[test]
 fn gpu_e2e_attention_prefill_range_reprepares_for_actual_q_and_k() {
-    for (donor_q, donor_k, actual_q, actual_k) in
-        [(128, 128, 129, 129), (128, 256, 129, 258)]
-    {
+    for (donor_q, donor_k, actual_q, actual_k) in [(128, 128, 129, 129), (128, 256, 129, 258)] {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../devlocal/prefill-range/tests")
             .join(format!(
@@ -1528,18 +1545,18 @@ fn gpu_e2e_attention_prefill_range_reprepares_for_actual_q_and_k() {
         let donor_key = tensor(0, vec![1, donor_k, 2, 64], &vec![0.25; elements(donor_k)]);
         let donor_value = tensor(0, vec![1, donor_k, 2, 64], &vec![0.75; elements(donor_k)]);
         let mut donor_output = zeros_tensor(0, vec![1, donor_q, 2, 64], DType::BF16);
-        let mut args = KvCacheAttentionArgs::new(
-            &donor_query,
-            &donor_key,
-            &donor_value,
-            &mut donor_output,
-        );
+        let mut args =
+            KvCacheAttentionArgs::new(&donor_query, &donor_key, &donor_value, &mut donor_output);
         args.policy.cache_dir = Some(cache.clone());
         args.policy.allow_fallback = false;
-        let normalized = crate::ops::attention::normalize_kv_cache_attention(&tuning, args)
-            .unwrap();
+        let normalized =
+            crate::ops::attention::normalize_kv_cache_attention(&tuning, args).unwrap();
         let donor = crate::ops::attention::execution::prepare(&tuning, normalized).unwrap();
-        assert!(donor.summary().contains("source=tuned"), "{}", donor.summary());
+        assert!(
+            donor.summary().contains("source=tuned"),
+            "{}",
+            donor.summary()
+        );
         drop(donor);
         drop(tuning);
         let ctx = CudaContext::new_with_options(0, false, Some(directory.0.as_path())).unwrap();
@@ -1579,7 +1596,8 @@ fn gpu_e2e_attention_prefill_range_reprepares_for_actual_q_and_k() {
                 (query_index + 1) as f32 / (prefix + query_index + 1) as f32
             };
             assert!(
-                row.iter().all(|&value| value.is_finite() && (value - expected).abs() < 0.015),
+                row.iter()
+                    .all(|&value| value.is_finite() && (value - expected).abs() < 0.015),
                 "Q={actual_q} K={actual_k} row={query_index} expected={expected} got={}",
                 row[0]
             );
@@ -1645,8 +1663,16 @@ fn gpu_e2e_attention_strict_mode_rejects_range_recipe() {
 fn gpu_e2e_kv_suffix_causal_mask_matches_production_gqa_geometry() {
     let ctx = CudaContext::new_with_autotune(0, false).unwrap();
     let (queries, keys, query_heads, kv_heads, dim) = (128, 256, 16, 2, 256);
-    let query = tensor(0, vec![1, queries, query_heads, dim], &vec![0.0; queries * query_heads * dim]);
-    let key = tensor(0, vec![1, keys, kv_heads, dim], &vec![0.0; keys * kv_heads * dim]);
+    let query = tensor(
+        0,
+        vec![1, queries, query_heads, dim],
+        &vec![0.0; queries * query_heads * dim],
+    );
+    let key = tensor(
+        0,
+        vec![1, keys, kv_heads, dim],
+        &vec![0.0; keys * kv_heads * dim],
+    );
     let value_values: Vec<f32> = (0..keys)
         .flat_map(|token| std::iter::repeat_n(f32::from(token >= keys - queries), kv_heads * dim))
         .collect();
@@ -1662,7 +1688,8 @@ fn gpu_e2e_kv_suffix_causal_mask_matches_production_gqa_geometry() {
     for (query_index, row) in values(&output).chunks_exact(query_heads * dim).enumerate() {
         let expected = (query_index + 1) as f32 / (keys - queries + query_index + 1) as f32;
         assert!(
-            row.iter().all(|&actual| actual.is_finite() && (actual - expected).abs() < 0.015),
+            row.iter()
+                .all(|&actual| actual.is_finite() && (actual - expected).abs() < 0.015),
             "row={query_index} expected={expected} actual={}",
             row[0]
         );
@@ -1676,7 +1703,8 @@ fn gpu_e2e_kv_suffix_causal_mask_matches_production_gqa_geometry() {
 #[test]
 fn gpu_diagnostic_attention_whole_vs_suffix_shape_effect() {
     let ctx = CudaContext::new_with_autotune(0, false).unwrap();
-    let (tokens, suffix, query_heads, kv_heads, dim) = (1024usize, 512usize, 16usize, 2usize, 256usize);
+    let (tokens, suffix, query_heads, kv_heads, dim) =
+        (1024usize, 512usize, 16usize, 2usize, 256usize);
     let query_values: Vec<f32> = (0..tokens * query_heads * dim)
         .map(|index| ((index * 37 % 257) as f32 - 128.0) / 128.0)
         .collect();
@@ -1735,11 +1763,35 @@ fn gpu_diagnostic_attention_whole_vs_suffix_shape_effect() {
         signal += f64::from(a).powi(2);
     }
     let rel_l2 = (error / signal).sqrt();
-    eprintln!("ATTENTION_SHAPE_DIAGNOSTIC changed={changed}/{} max_abs={max_abs} rel_l2={rel_l2}", whole.len());
-    assert!(rel_l2 < 0.05, "whole/suffix Attention drift exceeded the diagnostic safety bound");
-    assert_eq!(values(&query), query_values.iter().map(|x| half::bf16::from_f32(*x).to_f32()).collect::<Vec<_>>());
-    assert_eq!(values(&key), key_values.iter().map(|x| half::bf16::from_f32(*x).to_f32()).collect::<Vec<_>>());
-    assert_eq!(values(&value), value_values.iter().map(|x| half::bf16::from_f32(*x).to_f32()).collect::<Vec<_>>());
+    eprintln!(
+        "ATTENTION_SHAPE_DIAGNOSTIC changed={changed}/{} max_abs={max_abs} rel_l2={rel_l2}",
+        whole.len()
+    );
+    assert!(
+        rel_l2 < 0.05,
+        "whole/suffix Attention drift exceeded the diagnostic safety bound"
+    );
+    assert_eq!(
+        values(&query),
+        query_values
+            .iter()
+            .map(|x| half::bf16::from_f32(*x).to_f32())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        values(&key),
+        key_values
+            .iter()
+            .map(|x| half::bf16::from_f32(*x).to_f32())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        values(&value),
+        value_values
+            .iter()
+            .map(|x| half::bf16::from_f32(*x).to_f32())
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -2799,7 +2851,10 @@ fn persistent_attention_zero_workspace_recipe_and_retained_graph() {
         std::fs::write(&path, format!("{key}\n3 2 1 1\n")).unwrap();
         let invalid = CudaContext::new(0).unwrap();
         assert!(super::attention_execution::prepare(
-            &invalid, normalize(&invalid, &mut out, false)).is_err());
+            &invalid,
+            normalize(&invalid, &mut out, false)
+        )
+        .is_err());
         // Exercise this exact candidate even if another candidate won tuning.
         std::fs::write(&path, format!("{key}\n3 2 1 0\n")).unwrap();
         let fresh = CudaContext::new(0).unwrap();
@@ -2808,11 +2863,9 @@ fn persistent_attention_zero_workspace_recipe_and_retained_graph() {
             super::attention_execution::prepare(&fresh, normalize(&fresh, &mut out, false))
         })
         .unwrap();
-        assert!(
-            execution
-                .summary()
-                .contains("cutlass-fmha-persistent-sm100 config=0 ")
-        );
+        assert!(execution
+            .summary()
+            .contains("cutlass-fmha-persistent-sm100 config=0 "));
         assert!(execution.summary().contains("workspace=0"));
         assert!(execution.summary().contains("source=recipe"));
         let graph = crate::capture(&fresh, || {
@@ -4022,7 +4075,6 @@ fn default_session_reuses_execution_after_many_short_traversals() {
     assert_eq!(values(&out3), vec![1.0; 9]);
 }
 
-
 #[test]
 fn shared_provider_scratch_reduces_live_memory_without_changing_gemm_results() {
     let _lock = crate::CUDA_TEST_LOCK.lock().unwrap();
@@ -4158,4 +4210,183 @@ fn fa2_splitkv_keeps_zeroed_partials_when_shared_scratch_is_poisoned() {
     assert!(values(&query).iter().all(|&v| v == 0.0));
     assert!(values(&key).iter().all(|&v| v == 0.0));
     assert!(values(&value).iter().all(|&v| v == 0.75));
+}
+
+#[test]
+#[ignore = "exclusive SM101 device; validates every native FP8/F16 candidate"]
+fn fp8_f16_nonsquare_projection_all_candidates_and_graphs() {
+    let ctx = CudaContext::new_with_autotune(0, false).unwrap();
+    assert_eq!(ctx.caps().sm, 101);
+    for (m, k, n) in [(16, 2048, 512), (16, 512, 2048)] {
+        let a_codes: Vec<u8> = (0..m * k)
+            .map(|i| [0x38, 0x40, 0x30, 0xb8][i % k % 4])
+            .collect();
+        let a = bytes_tensor(0, vec![m, k], DType::F8E4M3, &a_codes);
+        let mut weight = vec![0u8; k * n];
+        for (row_index, row) in weight.chunks_exact_mut(n).enumerate() {
+            for (column, code) in row.iter_mut().enumerate() {
+                *code = [0x38, 0x40, 0x30, 0xb8][(row_index + column) % 4];
+            }
+        }
+        let b = bytes_tensor(0, vec![k, n], DType::F8E4M3, &weight);
+        let mut out = zeros_tensor(0, vec![m, n], DType::F16);
+        let mut args = GemmArgs::new(&a, &b, &mut out);
+        args.quantization = GemmQuantization::Fp8UnitScale;
+        args.alpha = 0.125;
+        args.policy.online_tune = false;
+        args.policy.allow_fallback = false;
+        args.policy.graph_safe = true;
+        let normalized =
+            super::contracts::normalize(&ctx, args, super::contracts::Semantic::Gemm, None)
+                .unwrap();
+        let vals = [1.0, 2.0, 0.5, -1.0];
+        let expected: Vec<f32> = (0..m * n)
+            .map(|i| {
+                (0..k)
+                    .map(|j| vals[j % 4] * vals[(j + i % n) % 4] * 0.125)
+                    .sum()
+            })
+            .collect();
+        super::execution::validate_candidates(&ctx, &normalized, &expected).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "exclusive SM101 device; isolated 16K/4K FP8-to-F16 prefill projection"]
+fn fp8_f16_prefill_projection_pinned_recipe_and_graph() {
+    let autotune = std::env::var("APXINF_FP16_PROBE_AUTOTUNE").as_deref() == Ok("1");
+    let ctx = CudaContext::new_with_autotune(0, autotune).unwrap();
+    assert_eq!(ctx.caps().sm, 101);
+    // Pin one candidate in a private test bank so a failed experiment cannot
+    // silently select another implementation or alter model timing recipes.
+    let provider: u32 = std::env::var("APXINF_FP16_PROBE_PROVIDER")
+        .unwrap_or_else(|_| "3".into())
+        .parse()
+        .unwrap();
+    let implementation: u32 = std::env::var("APXINF_FP16_PROBE_IMPLEMENTATION")
+        .unwrap_or_else(|_| {
+            if provider == 2 {
+                "2".into()
+            } else {
+                "1".into()
+            }
+        })
+        .parse()
+        .unwrap();
+    let configuration: i32 = std::env::var("APXINF_FP16_PROBE_CONFIG")
+        .unwrap_or_else(|_| "0".into())
+        .parse()
+        .unwrap();
+    assert!((1..=3).contains(&provider));
+    let cache = FrameworkTestDirectory::new();
+    let cache_path = std::env::var_os("APXINF_FP16_PROBE_RECIPES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| cache.0.clone());
+    assert!(cache_path.is_absolute());
+    std::fs::create_dir_all(&cache_path).unwrap();
+    let k: usize = std::env::var("APXINF_FP16_PROBE_K")
+        .unwrap_or_else(|_| "2048".into())
+        .parse()
+        .unwrap();
+    let n: usize = std::env::var("APXINF_FP16_PROBE_N")
+        .unwrap_or_else(|_| "8192".into())
+        .parse()
+        .unwrap();
+    assert!(k % 4 == 0 && n > 0);
+    let dense = std::env::var("APXINF_FP16_PROBE_DENSE").as_deref() == Ok("1");
+    let output_bf16 = std::env::var("APXINF_FP16_PROBE_OUTPUT_BF16").as_deref() == Ok("1");
+    let storage = if output_bf16 { DType::BF16 } else { DType::F16 };
+    let dtype = if dense { storage } else { DType::F8E4M3 };
+    let codes = [0x38, 0x40, 0x30, 0xb8];
+    let vals = [1.0_f32, 2.0, 0.5, -1.0];
+    let mut weights = vec![0_u8; k * n];
+    for (row, chunk) in weights.chunks_exact_mut(n).enumerate() {
+        for (column, code) in chunk.iter_mut().enumerate() {
+            *code = codes[(row + column) % 4];
+        }
+    }
+    let convert = |bytes: &[u8]| -> Vec<u8> {
+        if !dense {
+            return bytes.to_vec();
+        }
+        bytes
+            .iter()
+            .flat_map(|code| {
+                if output_bf16 {
+                    bf16::from_f32(vals[codes.iter().position(|v| v == code).unwrap()])
+                        .to_bits()
+                        .to_le_bytes()
+                } else {
+                    f16::from_f32(vals[codes.iter().position(|v| v == code).unwrap()])
+                        .to_bits()
+                        .to_le_bytes()
+                }
+            })
+            .collect()
+    };
+    let b = bytes_tensor(0, vec![k, n], dtype, &convert(&weights));
+    let expected: [f32; 4] = std::array::from_fn(|column| {
+        (0..k)
+            .map(|j| vals[j % 4] * vals[(j + column) % 4] * if dense { 1.0 } else { 0.125 })
+            .sum()
+    });
+    let rows: Vec<usize> = std::env::var("APXINF_FP16_PROBE_ROWS")
+        .unwrap_or_else(|_| "16384,4096".into())
+        .split(',')
+        .map(|s| s.parse().unwrap())
+        .collect();
+    for m in rows {
+        let input: Vec<u8> = (0..m * k).map(|j| codes[j % 4]).collect();
+        let a = bytes_tensor(0, vec![m, k], dtype, &convert(&input));
+        let mut output = zeros_tensor(0, vec![m, n], storage);
+        let mut args = GemmArgs::new(&a, &b, &mut output);
+        args.quantization = if dense {
+            GemmQuantization::None
+        } else {
+            GemmQuantization::Fp8UnitScale
+        };
+        args.alpha = if dense { 1.0 } else { 0.125 };
+        args.policy.online_tune = autotune;
+        args.policy.allow_fallback = false;
+        args.policy.graph_safe = true;
+        args.policy.cache_dir = Some(cache_path.to_string_lossy().into_owned());
+        let spec = super::contracts::normalize(&ctx, args, super::contracts::Semantic::Gemm, None)
+            .unwrap();
+        eprintln!("prefill probe M={m} N={n} K={k} provider={provider} impl={implementation} config={configuration} prepare");
+        if !autotune {
+            super::execution::seed_recipe(&ctx, &spec, provider, implementation, 1, configuration)
+                .unwrap();
+        }
+        let execution = super::execution::prepare(&ctx, spec).unwrap();
+        eprintln!("{}", execution.summary());
+        execution.enqueue().unwrap();
+        ctx.synchronize().unwrap();
+        for (index, value) in (if output_bf16 {
+            values(&output)
+        } else {
+            f16_values(&output)
+        })
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(value, expected[index % n % 4], "eager M={m}, index={index}");
+        }
+        eprintln!("prefill probe M={m} eager passed; capturing");
+        let graph = crate::capture(&ctx, || execution.enqueue()).unwrap();
+        for _ in 0..3 {
+            graph.replay().unwrap();
+            ctx.synchronize().unwrap();
+            for (index, value) in (if output_bf16 {
+                values(&output)
+            } else {
+                f16_values(&output)
+            })
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(value, expected[index % n % 4], "graph M={m}, index={index}");
+            }
+        }
+        eprintln!("prefill probe M={m} three graph replays passed");
+    }
 }

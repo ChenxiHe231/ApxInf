@@ -73,24 +73,45 @@ fn quant_dequant_block(value: f32, global_scale: f32) -> f32 {
 
 #[test]
 fn qwen35_edge_nvfp4_synthetic_matches_quantized_constant_reference() {
+    run_synthetic(DType::BF16, None);
+}
+
+#[test]
+#[ignore = "exclusive SM101 FP16 MoE AOT precision and Graph checks"]
+fn fp16_edge_nvfp4_matches_quantized_fp32_reference_and_graphs() {
+    for tokens in [1, 4, 64] {
+        run_synthetic(DType::F16, Some(tokens));
+    }
+}
+
+fn run_synthetic(dtype: DType, tokens_override: Option<usize>) {
     let ctx = CudaContext::new(0).unwrap();
     if matches!(ctx.caps().sm, 101 | 110) {
-        assert!(fused_routed_moe_available(), "Thor must expose the validated fused NVFP4 provider");
+        assert!(
+            fused_routed_moe_available(),
+            "Thor must expose the validated fused NVFP4 provider"
+        );
     } else if !fused_routed_moe_available() {
         eprintln!("skipping Thor-only Edge NVFP4 MoE test");
         return;
     }
-    let tokens = std::env::var("APXINF_EDGE_MOE_TOKENS")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .filter(|&value| value > 0)
-        .unwrap_or(1);
+    let tokens = tokens_override.unwrap_or_else(|| {
+        std::env::var("APXINF_EDGE_MOE_TOKENS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|&value| value > 0)
+            .unwrap_or(1)
+    });
     let config = RoutedMoeConfig::new(EXPERTS, TOP_K);
 
     let input_values = vec![bf16::from_f32(1.0); tokens * HIDDEN];
     let input = upload(
         &ctx,
-        &Tensor::from_bf16(vec![tokens, HIDDEN], &input_values).unwrap(),
+        &if dtype == DType::F16 {
+            Tensor::from_f16(vec![tokens, HIDDEN], &vec![half::f16::ONE; tokens * HIDDEN]).unwrap()
+        } else {
+            Tensor::from_bf16(vec![tokens, HIDDEN], &input_values).unwrap()
+        },
     );
     let expert_ids = (0..tokens)
         .flat_map(|_| 0..TOP_K as i32)
@@ -171,13 +192,11 @@ fn qwen35_edge_nvfp4_synthetic_matches_quantized_constant_reference() {
         ctx.device_id(),
     )
     .unwrap();
-    let mut output = CudaBuffer::alloc_zeros(
-        tokens * HIDDEN * DType::BF16.size_in_bytes(),
-        ctx.device_id(),
-    )
-    .unwrap()
-    .as_tensor(Shape::new(vec![tokens, HIDDEN]), DType::BF16)
-    .unwrap();
+    let mut output =
+        CudaBuffer::alloc_zeros(tokens * HIDDEN * dtype.size_in_bytes(), ctx.device_id())
+            .unwrap()
+            .as_tensor(Shape::new(vec![tokens, HIDDEN]), dtype)
+            .unwrap();
 
     let mut run = || {
         fused_routed_moe(
@@ -216,6 +235,23 @@ fn qwen35_edge_nvfp4_synthetic_matches_quantized_constant_reference() {
         run();
     }
     ctx.synchronize().unwrap();
+    if dtype == DType::F16 {
+        let graph = apxinf_cuda_new::capture(&ctx, || {
+            run();
+            Ok(())
+        })
+        .unwrap();
+        for _ in 0..3 {
+            graph.replay().unwrap();
+            ctx.synchronize().unwrap();
+        }
+        assert!(transfers::to_cpu(&input)
+            .unwrap()
+            .as_f16()
+            .unwrap()
+            .iter()
+            .all(|v| *v == half::f16::ONE));
+    }
     drop(run);
     println!(
         "Edge SM110 NVFP4 MoE tokens={tokens}: {:?}/iteration",
@@ -224,18 +260,23 @@ fn qwen35_edge_nvfp4_synthetic_matches_quantized_constant_reference() {
 
     let effective_input = quant_dequant_block(1.0, 1.0);
     let projection_weight = 0.5 * decode_cache_element(scale_code);
-    let gate = bf16::from_f32(HIDDEN as f32 * effective_input * projection_weight).to_f32();
+    let round = |v: f32| {
+        if dtype == DType::F16 {
+            half::f16::from_f32(v).to_f32()
+        } else {
+            bf16::from_f32(v).to_f32()
+        }
+    };
+    let gate = round(HIDDEN as f32 * effective_input * projection_weight);
     let activated = (gate / (1.0 + (-gate).exp())) * gate;
     let effective_intermediate = quant_dequant_block(activated, 1.0);
-    let expected =
-        bf16::from_f32(INTERMEDIATE as f32 * effective_intermediate * projection_weight).to_f32();
-    let actual = transfers::to_cpu(&output)
-        .unwrap()
-        .as_bf16()
-        .unwrap()
-        .iter()
-        .map(|value| value.to_f32())
-        .collect::<Vec<_>>();
+    let expected = round(INTERMEDIATE as f32 * effective_intermediate * projection_weight);
+    let host = transfers::to_cpu(&output).unwrap();
+    let actual: Vec<f32> = if dtype == DType::F16 {
+        host.as_f16().unwrap().iter().map(|v| v.to_f32()).collect()
+    } else {
+        host.as_bf16().unwrap().iter().map(|v| v.to_f32()).collect()
+    };
     let tolerance = expected.abs().max(1.0) * 0.08;
     for (index, value) in actual.into_iter().enumerate() {
         assert!(value.is_finite(), "output[{index}] is not finite");

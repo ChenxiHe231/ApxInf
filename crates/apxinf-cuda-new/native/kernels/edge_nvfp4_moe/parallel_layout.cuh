@@ -20,7 +20,7 @@ inline int blocks_for(int routes) {
 // Warp-local stable ranks and block counts adapted from the L1/058 submission.
 // Use kernel boundaries
 // between the global passes so replay does not need a resident-grid barrier.
-__global__ void count_and_rank(const int32_t* ids, int routes, int max_padded,
+static __global__ void count_and_rank(const int32_t* ids, int routes, int max_padded,
                                int32_t* block_counts, int32_t* ranks,
                                int32_t* permutation) {
   __shared__ int32_t warp_counts[kWarps][kExperts];
@@ -70,7 +70,7 @@ __global__ void count_and_rank(const int32_t* ids, int routes, int max_padded,
   }
 }
 
-__global__ void prefix_and_tiles(int blocks, int32_t* block_counts,
+static __global__ void prefix_and_tiles(int blocks, int32_t* block_counts,
                                  int32_t* offsets, int32_t* tile_groups,
                                  int32_t* tile_limits, int32_t* num_tiles) {
   using Scan = cub::BlockScan<int, kThreads>;
@@ -94,7 +94,7 @@ __global__ void prefix_and_tiles(int blocks, int32_t* block_counts,
   }
 }
 
-__global__ void scatter(const int32_t* ids, const int32_t* ranks,
+static __global__ void scatter(const int32_t* ids, const int32_t* ranks,
                         const int32_t* block_prefix, const int32_t* offsets,
                         int routes, int32_t* permutation) {
   int row_base = blockIdx.x * kSegment + threadIdx.x;

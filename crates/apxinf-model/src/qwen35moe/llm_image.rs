@@ -818,8 +818,10 @@ mod tests {
             Arc::new(apxinf_cpu::CpuBackend),
             tokens.len() + 128,
             Qwen35ExecutionOptions {
+                activation_storage: crate::qwen35moe::Qwen35ActivationStorage::Bf16,
                 moe_activation: super::super::super::execution::Qwen35MoeActivation::Nvfp4,
                 kv_cache: kv,
+                draft_kv_cache: Default::default(),
             },
             std::env::var_os("APXINF_QWEN35_IMAGE_PREPARE").is_some(),
             Some(PathBuf::from(

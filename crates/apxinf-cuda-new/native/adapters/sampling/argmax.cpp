@@ -30,3 +30,10 @@ extern "C" apxinf_status_t apxinf_sampling_argmax(
           "argmax");
   });
 }
+
+extern "C" apxinf_status_t apxinf_sampling_argmax_f16(const void* logits, void* index, int64_t count, const void* remap, apxinf_cuda_stream_t stream) {
+ return abi_boundary([&] {
+  if(!logits || !index || !extent(count)) throw Failure(APXINF_STATUS_INVALID_ARGUMENT,"invalid half argmax");
+  check(apxinf::cuda_new::sampling::argmax_f16(logits,static_cast<int32_t*>(index),static_cast<int>(count),static_cast<const int32_t*>(remap),static_cast<cudaStream_t>(stream)),"half argmax");
+ });
+}

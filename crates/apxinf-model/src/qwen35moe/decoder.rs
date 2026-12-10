@@ -425,6 +425,7 @@ impl DecoderOutput {
 
 #[derive(Clone, Debug)]
 pub struct Qwen35Decoder {
+    storage: DType,
     architecture: Qwen35MoeArchitecture,
     rms_norm_eps: f32,
     thor_dynamic_fp8_decode: bool,
@@ -441,6 +442,7 @@ impl Qwen35Decoder {
         thor_dynamic_fp8_decode: bool,
     ) -> Result<Self> {
         Ok(Self {
+            storage: DType::BF16,
             architecture: Qwen35MoeArchitecture::from_config(config)?,
             rms_norm_eps: config.text_config.rms_norm_eps,
             thor_dynamic_fp8_decode,
@@ -448,6 +450,10 @@ impl Qwen35Decoder {
         })
     }
 
+    pub(super) fn with_storage(mut self, storage: DType) -> Self {
+        self.storage = storage;
+        self
+    }
     pub(super) fn with_bf16_decode_graphs(mut self, enabled: bool) -> Self {
         self.thor_bf16_decode_graphs = enabled;
         self
@@ -462,7 +468,7 @@ impl Qwen35Decoder {
     }
 
     fn graph_gdn_mode(&self) -> Cow<'static, str> {
-        if self.thor_dynamic_fp8_decode {
+        if self.thor_dynamic_fp8_decode || self.storage == DType::F16 {
             Cow::Borrowed("full")
         } else {
             Cow::Owned(std::env::var("APXINF_QWEN35_GRAPH_GDN").unwrap_or_default())
@@ -531,6 +537,7 @@ impl Qwen35Decoder {
         let moe = self.architecture.layers[0].moe;
         let mut scratch = DecoderScratch::new(
             ctx,
+            self.storage,
             tokens,
             hidden,
             self.architecture.vocab_size,
@@ -541,7 +548,7 @@ impl Qwen35Decoder {
             hidden_selection,
         )?;
         let session_capacity = if phase == DecoderPhase::Prefill
-            && self.thor_dynamic_fp8_decode
+            && (self.thor_dynamic_fp8_decode || self.storage == DType::F16)
             && tokens > ops::QWEN35_MTP_DRAFT_STEPS + 1
             && ExecutionSession::can_start()
         {
@@ -622,6 +629,7 @@ impl Qwen35Decoder {
         let moe = self.architecture.layers[0].moe;
         let mut scratch = DecoderScratch::new(
             ctx,
+            self.storage,
             token_ids.len(),
             self.architecture.hidden_size,
             self.architecture.vocab_size,
@@ -657,6 +665,7 @@ impl Qwen35Decoder {
         let moe = self.architecture.layers[0].moe;
         DecoderScratch::new(
             ctx,
+            self.storage,
             1,
             self.architecture.hidden_size,
             self.architecture.vocab_size,
@@ -683,6 +692,7 @@ impl Qwen35Decoder {
         let moe = self.architecture.layers[0].moe;
         DecoderScratch::new(
             ctx,
+            self.storage,
             verify_rows,
             self.architecture.hidden_size,
             self.architecture.vocab_size,
@@ -1205,7 +1215,19 @@ impl Qwen35Decoder {
                     _ => Err(invalid("Qwen3.5 graph verification mixer mismatch")),
                 })?;
                 ctx.synchronize().map_err(Error::Cuda)?;
-                let expected = transfers::to_cpu(&scratch.hidden)?.as_bf16()?.to_vec();
+                let expected_host = transfers::to_cpu(&scratch.hidden)?;
+                let expected: Vec<u16> = match expected_host.dtype() {
+                    DType::F16 => expected_host
+                        .as_f16()?
+                        .iter()
+                        .map(|v| v.to_bits())
+                        .collect(),
+                    _ => expected_host
+                        .as_bf16()?
+                        .iter()
+                        .map(|v| v.to_bits())
+                        .collect(),
+                };
 
                 transfers::copy_cpu_to_cuda_on_stream(ctx, input.clone(), &scratch.hidden)?;
                 graph_phases[layer_offset].replay()?;
@@ -1220,7 +1242,11 @@ impl Qwen35Decoder {
                         )));
                     }
                 }
-                let actual = transfers::to_cpu(&scratch.hidden)?.as_bf16()?.to_vec();
+                let actual_host = transfers::to_cpu(&scratch.hidden)?;
+                let actual: Vec<u16> = match actual_host.dtype() {
+                    DType::F16 => actual_host.as_f16()?.iter().map(|v| v.to_bits()).collect(),
+                    _ => actual_host.as_bf16()?.iter().map(|v| v.to_bits()).collect(),
+                };
                 if expected != actual {
                     let element = expected
                         .iter()
@@ -1230,8 +1256,8 @@ impl Qwen35Decoder {
                     return Err(invalid(format!(
                         "Qwen3.5 decode graph mismatch at layer {} step {step} element {element}: eager={:#06x}, graph={:#06x}",
                         layer.index,
-                        expected[element].to_bits(),
-                        actual[element].to_bits(),
+                        expected[element],
+                        actual[element],
                     )));
                 }
             }
@@ -1350,7 +1376,7 @@ impl Qwen35Decoder {
         let tokens = scratch.tokens;
         if let Some(embeddings) = input_embeddings {
             if embeddings.shape().dims() != [tokens, self.architecture.hidden_size]
-                || embeddings.dtype() != DType::BF16
+                || embeddings.dtype() != self.storage
                 || embeddings.device() != Device::Cuda(ctx.device_id())
             {
                 return Err(invalid("invalid Qwen3.5 image embeddings"));
@@ -1661,7 +1687,8 @@ impl Qwen35Decoder {
                             FullAttentionRequest {
                                 layer_index: layer.index,
                                 phase,
-                                persistent_projection_bindings: scratch.persistent_projection_bindings,
+                                persistent_projection_bindings: scratch
+                                    .persistent_projection_bindings,
                                 start_position,
                                 geometry: *geometry,
                                 weights: full_attention,
@@ -1815,6 +1842,7 @@ impl DecoderScratch {
     #[allow(clippy::too_many_arguments)]
     fn new(
         ctx: &CudaContext,
+        storage: DType,
         tokens: usize,
         hidden_size: usize,
         vocab_size: usize,
@@ -1828,13 +1856,21 @@ impl DecoderScratch {
             selected_row_contract(tokens, logits_selection, hidden_selection)?;
         Ok(Self {
             token_ids: zeros(ctx, vec![tokens], DType::I32)?,
-            hidden: zeros(ctx, vec![tokens, hidden_size], DType::BF16)?,
-            normalized: zeros(ctx, vec![tokens, hidden_size], DType::BF16)?,
-            mixer_output: zeros(ctx, vec![tokens, hidden_size], DType::BF16)?,
-            final_normalized: zeros(ctx, vec![hidden_rows, hidden_size], DType::BF16)?,
-            logits: zeros(ctx, vec![logit_rows, vocab_size], DType::BF16)?,
-            gdn: GdnScratch::new(ctx, tokens, hidden_size)?,
-            moe: BaseMoeScratch::new(ctx, tokens, hidden_size, experts, top_k, intermediate)?,
+            hidden: zeros(ctx, vec![tokens, hidden_size], storage)?,
+            normalized: zeros(ctx, vec![tokens, hidden_size], storage)?,
+            mixer_output: zeros(ctx, vec![tokens, hidden_size], storage)?,
+            final_normalized: zeros(ctx, vec![hidden_rows, hidden_size], storage)?,
+            logits: zeros(ctx, vec![logit_rows, vocab_size], storage)?,
+            gdn: GdnScratch::with_storage(ctx, tokens, hidden_size, storage)?,
+            moe: BaseMoeScratch::with_storage(
+                ctx,
+                tokens,
+                hidden_size,
+                experts,
+                top_k,
+                intermediate,
+                storage,
+            )?,
             tokens,
             hidden_size,
             vocab_size,
@@ -1897,10 +1933,11 @@ impl DecoderScratch {
     }
 
     fn embed(&self, ctx: &CudaContext, embedding: &Tensor) -> Result<()> {
+        let storage = self.hidden.dtype();
         validate_tensor(
             embedding,
             ctx,
-            DType::BF16,
+            storage,
             &[self.vocab_size, self.hidden_size],
             "embedding",
         )?;
@@ -1915,10 +1952,11 @@ impl DecoderScratch {
         logits_selection: LogitsSelection,
         hidden_selection: HiddenSelection,
     ) -> Result<()> {
+        let storage = self.hidden.dtype();
         validate_tensor(
             &weights.final_norm,
             ctx,
-            DType::BF16,
+            storage,
             &[self.hidden_size],
             "final norm",
         )?;
@@ -1991,6 +2029,28 @@ pub(super) fn trace_hash(label: &str, index: usize, tensor: &Tensor) {
         }
     };
     match host.dtype() {
+        DType::F16 => match host.as_f16() {
+            Ok(values) => {
+                let bad = values.iter().filter(|v| !v.is_finite()).count();
+                let max_abs = values
+                    .iter()
+                    .filter(|v| v.is_finite())
+                    .map(|v| v.to_f32().abs())
+                    .fold(0.0f32, f32::max);
+                eprintln!("[qwen35-hash] {label}[{index}] fp16 nonfinite={bad} max_abs={max_abs}");
+                values
+                    .iter()
+                    .for_each(|value| feed((value.to_bits() as u32).to_le_bytes()));
+                assert_eq!(
+                    bad, 0,
+                    "FP16 diagnostic first nonfinite tensor {label}[{index}]"
+                );
+            }
+            Err(error) => {
+                eprintln!("[qwen35-hash] {label}[{index}] as_f16 failed: {error}");
+                return;
+            }
+        },
         DType::BF16 => match host.as_bf16() {
             Ok(values) => values
                 .iter()

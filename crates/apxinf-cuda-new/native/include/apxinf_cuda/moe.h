@@ -49,6 +49,22 @@ apxinf_status_t apxinf_moe_edge_bf16_decode(
     apxinf_runtime_t runtime, const apxinf_moe_edge_bf16_decode_spec_t* spec,
     const apxinf_moe_edge_bf16_decode_bindings_t* bindings);
 
+/* SM101 half IO over the same workspace/quantized-payload contract. */
+apxinf_status_t apxinf_moe_edge_bf16_decode_workspace_size_storage_f16(
+    const apxinf_moe_edge_bf16_decode_spec_t* spec, size_t* workspace_bytes);
+
+apxinf_status_t apxinf_moe_edge_bf16_decode_storage_f16(
+    apxinf_runtime_t runtime, const apxinf_moe_edge_bf16_decode_spec_t* spec,
+    const apxinf_moe_edge_bf16_decode_bindings_t* bindings);
+
+/* SM101 half IO over the same workspace/quantized-payload contract. */
+apxinf_status_t apxinf_moe_edge_nvfp4_workspace_size_storage_f16(
+    const apxinf_moe_edge_nvfp4_spec_t* spec, size_t* workspace_bytes);
+
+apxinf_status_t apxinf_moe_edge_nvfp4_storage_f16(
+    apxinf_runtime_t runtime, const apxinf_moe_edge_nvfp4_spec_t* spec,
+    const apxinf_moe_edge_nvfp4_bindings_t* bindings);
+
 #ifdef __cplusplus
 }
 #endif

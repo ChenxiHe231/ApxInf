@@ -318,8 +318,9 @@ __device__ __forceinline__ int multimodal_axis(int pair, int section_h,
   return 0;
 }
 
+template<class T>
 __global__ void partial_multimodal_rope(
-    __nv_bfloat16* data, const uint32_t* positions, int tokens, int heads,
+    T* data, const uint32_t* positions, int tokens, int heads,
     int head_dim, int rotary_dim, int section_h, int section_w, float theta) {
   const int token = blockIdx.x;
   const int head = blockIdx.y;
@@ -334,11 +335,11 @@ __global__ void partial_multimodal_rope(
     float sine;
     float cosine;
     __sincosf(position * frequency, &sine, &cosine);
-    const float low = __bfloat162float(data[base + pair]);
-    const float high = __bfloat162float(data[base + half + pair]);
-    data[base + pair] = __float2bfloat16(low * cosine - high * sine);
+    const float low = static_cast<float>(data[base + pair]);
+    const float high = static_cast<float>(data[base + half + pair]);
+    data[base + pair] = T(low * cosine - high * sine);
     data[base + half + pair] =
-        __float2bfloat16(high * cosine + low * sine);
+        T(high * cosine + low * sine);
   }
 }
 

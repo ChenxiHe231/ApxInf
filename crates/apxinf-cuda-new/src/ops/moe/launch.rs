@@ -32,10 +32,12 @@ pub(crate) fn edge_bf16_decode(
         normalized.bindings.stream as usize,
     )?;
     unsafe {
-        status::check(abi::apxinf_moe_edge_bf16_decode(
-            ctx.runtime(),
-            &normalized.spec,
-            &normalized.bindings,
+        status::check((if normalized.spec.dtype == 1 {
+            abi::apxinf_moe_edge_bf16_decode_storage_f16
+        } else {
+            abi::apxinf_moe_edge_bf16_decode
+        })(
+            ctx.runtime(), &normalized.spec, &normalized.bindings
         ))
     }
 }
@@ -119,7 +121,9 @@ fn edge_nvfp4_scheduled(
         normalized.bindings.stream as usize,
     )?;
     unsafe {
-        let execute = if concurrent {
+        let execute = if normalized.spec.dtype == 1 {
+            abi::apxinf_moe_edge_nvfp4_storage_f16
+        } else if concurrent {
             abi::apxinf_moe_edge_nvfp4_concurrent
         } else {
             abi::apxinf_moe_edge_nvfp4

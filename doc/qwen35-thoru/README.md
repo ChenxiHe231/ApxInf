@@ -225,6 +225,12 @@ long-Agent quality must pass their separate gates before FP8 results are accepte
 | `nvfp4` + `fp8` | W4A4, runtime NVFP4 activations | FP8, unit defaults; acceptance pending |
 | `bf16` + `fp8` | W4A16, BF16 activations | FP8, unit defaults; acceptance pending |
 
+The MTP draft has a separate KV cache. `--qwen35-draft-kv-cache` selects `fp8`
+(the unchanged default) or `bf16`; the latter currently requires target BF16
+KV and text-only requests. Its BF16 path uses a live-prefix FA2 correctness
+reference and has no accepted performance or GPQA result yet. Record target and
+draft KV dtypes independently when reporting precision or Decode throughput.
+
 Do not compare runs with different `--mode`, warmup count, repeat count, power
 mode or thermal state.
 
@@ -509,3 +515,77 @@ The [2026-12-09 Qwen3.6 investigation log](NCU_OPTIMIZATION_LOG_20261209.md)
 records the frozen 16K + 4K + 1K scope, rejected directions, reasons not to retry,
 and the distinction between operator signals and accepted end-to-end gains.
 Consult its closed-direction registry before starting a new candidate.
+
+
+## Experimental FP16 storage
+
+Validation status (2026-12-10, Thor-U SM101/CUDA 12.8): the 16K prefix +
+4K append + 1024-output case passes FP16 scalar/MTP token parity, frozen-recipe
+2-warmup/5-measurement runs, and full-vocabulary numerical comparison. The user
+selected the existing scalar path as the formal baseline after the BF16/FP8
+MTP parity check failed. FP16 scalar and MTP are slower on this case. These are
+numerical/protocol and timing results, not a task-quality qualification.
+[Measured results and preparation incidents](results/fp16-storage-20261210.md)
+record the exact scope, two initial preparation reboots, and successful later
+runs with independently qualified projection recipes. Keep this path opt-in.
+
+`--qwen35-activation-storage fp16 --qwen35-kv-cache fp16
+--qwen35-draft-kv-cache fp16 --qwen35-moe-activation nvfp4` selects the SM101
+text-only path. The default remains BF16 dense activation storage. This option
+aligns storage precision with TensorRT Edge-LLM; it does not reproduce a TRT
+engine's exact kernels or promise bitwise parity.
+
+| Component | Existing dynamic-FP8 configuration | FP16 specialization |
+| --- | --- | --- |
+| Dense activations/logits | BF16 | FP16 |
+| Target/draft KV | dynamic E4M3 / E4M3 | FP16 / FP16 |
+| GDN convolution state/checkpoints | FP32 | FP16 |
+| GDN recurrent state/checkpoints | FP32 | FP32 |
+| Nonquantized checkpoint operands | BF16 | Converted to FP16 once at load |
+| GDN A_log | BF16 | Widened to FP32 once at load |
+| FP8 / NVFP4 weights, scales | Checkpoint representations | Same payloads and scales |
+| Low-bit GEMM operands | E4M3 / E2M1 | E4M3 / E2M1; FP16 output boundaries |
+
+The GDN Cake prefill already has FP16 Q/K/V/readout. Decode/verify, gated
+normalization, convolution history, all transactional banks, MTP grouped GEMM,
+and the packed W4A16 head now have matching half storage. Target FP16 KV uses half
+FA2 attention directly, without BF16 cache dequantization or BF16 query bridges.
+The draft Graph path uses dynamic FP16 KV attention with tiled score generation
+and FP32 softmax/context accumulation.
+The existing dynamic-FP8 target uses suffix FMHA for large prefill and a fused
+FP8 tile-consuming decode kernel. This FP16 implementation does not yet reuse
+those optimized attention kernels; its timing therefore includes that dispatch
+difference as well as the larger KV payload. The performance gap is not a
+measurement of conversion removal alone.
+The SM101 half AOT producer and exact source identity are recorded beside the
+small provider archive. Other SMs reject this activation specialization.
+
+Full FP16 MTP retains the default depth-three proposal schedule but uses the
+existing prepared rowwise target verifier. The batched FP16 verifier did not
+satisfy scalar greedy parity on the short checkpoint gate, despite passing
+operator and state-copy checks. Rowwise verification preserves the selected
+scalar decoder's arithmetic and Graph phases; its cost must be included in
+the FP16 comparison. This is storage alignment, not a TRT execution schedule.
+
+
+Prepare recipes in a separate process and use explicit, independent tuning
+directories for each precision. The context benchmark accepts
+`--prefix-tokens 16384 --input-tokens 4096 --max-new 1024 --warmups 2 --repeats 5`
+and `--tokens-output /absolute/path.json`. First token latency is `prefill_ms`;
+decode measures the remaining 1023 intervals. Freeze default MTP depth 3 via
+`APXINF_QWEN35_MTP_FIXED_DEPTH=3`, keep the prepared/Graph paths enabled, and
+report acceptance/work alongside latency. Do not interpret profiler timings or
+an autotune process as performance samples.
+
+`qwen35_precision_compare` writes the existing target's full-vocabulary logits
+and greedy trajectory, then compares FP16 logits while teacher-forcing those
+same tokens. It reports prefill and decode relative L2, cosine, absolute error,
+KL, top-1 agreement, and reference-token NLL differences. The current path is a
+difference reference, not an FP32 or task-quality oracle. Store its temporary
+logits on task-owned RAM storage under one persistent controller and preserve
+only the metrics and input/output identities as evidence.
+
+Acceptance requires the low-bit/half-boundary Graph operator test, FP16 GDN
+checkpoint restore test, finite full-model outputs, scalar/MTP protocol checks,
+and a paired measurement on the same board. Until the corresponding hardware
+receipt exists, compiling or selecting this option is not acceptance evidence.

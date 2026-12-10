@@ -64,12 +64,16 @@ pub struct LoadOptions {
     /// cache model families use it to reject impossible requests before
     /// allocating device state.
     pub text_kv_capacity: Option<usize>,
-    /// Qwen3.5-35B-A3B-only base-MoE activation precision. `None` selects the
-    /// model default (runtime NVFP4/W4A4). Other model families reject it.
+    /// Qwen3.5/3.6 dense activation storage; defaults to BF16. FP16 requires
+    /// explicit FP16 target/draft KV and the SM101 NVFP4 MoE implementation.
+    pub qwen35_activation_storage: Option<crate::qwen35moe::Qwen35ActivationStorage>,
+    /// Base-MoE activation quantization; defaults to runtime NVFP4/W4A4.
     pub qwen35_moe_activation: Option<crate::qwen35moe::Qwen35MoeActivation>,
     /// Qwen3.5-35B-A3B-only target KV-cache storage. `None` selects the model
     /// default (BF16). Other model families reject it.
     pub qwen35_kv_cache: Option<crate::qwen35moe::Qwen35KvCacheDType>,
+    /// Qwen3.5-35B-A3B-only MTP draft K/V storage; defaults to FP8.
+    pub qwen35_draft_kv_cache: Option<crate::qwen35moe::Qwen35DraftKvCacheDType>,
     pub calibration_path: Option<PathBuf>,
     /// For cuda-new, override the recipe directory. None uses the shared
     /// hardware/toolkit tuning directory; legacy JSON records are not loaded.
@@ -521,7 +525,10 @@ impl AutoModel {
         };
 
         if !matches!(model_name, "qwen3_5_moe" | "qwen3_5_moe_text")
-            && (options.qwen35_moe_activation.is_some() || options.qwen35_kv_cache.is_some())
+            && (options.qwen35_activation_storage.is_some()
+                || options.qwen35_moe_activation.is_some()
+                || options.qwen35_kv_cache.is_some()
+                || options.qwen35_draft_kv_cache.is_some())
         {
             return Err(Error::Other(format!(
                 "Qwen3.5 execution precision options are unsupported for model `{model_name}`"

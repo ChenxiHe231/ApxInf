@@ -1,6 +1,7 @@
 #include "../../include/apxinf_cuda/pointwise.h"
 #include "../../framework/runtime_internal.h"
 #include "../../kernels/custom/pointwise_ops.h"
+#include "../../kernels/custom/mlp_ops_f16.h"
 #include "../../kernels/custom/pointwise.cuh"
 #include "../../kernels/custom/quant_ops.h"
 #include "candidates.h"
@@ -78,12 +79,12 @@ void validate_spec(const apxinf_pointwise_spec_t& spec) {
                   "invalid Pointwise quantized GeGLU contract");
   }
   if (spec.semantic == APXINF_POINTWISE_SEMANTIC_SWIGLU &&
-      (spec.dtype != APXINF_DTYPE_BF16 || spec.input_cols != 2 * spec.cols)) {
+      ((spec.dtype != APXINF_DTYPE_BF16 && spec.dtype != APXINF_DTYPE_F16) || spec.input_cols != 2 * spec.cols)) {
     throw Failure(APXINF_STATUS_INVALID_ARGUMENT,
                   "invalid Pointwise SwiGLU contract");
   }
   if (spec.semantic == APXINF_POINTWISE_SEMANTIC_ADD_INTO &&
-      (spec.dtype != APXINF_DTYPE_BF16 || spec.input_cols != spec.cols)) {
+      ((spec.dtype != APXINF_DTYPE_BF16 && spec.dtype != APXINF_DTYPE_F16) || spec.input_cols != spec.cols)) {
     throw Failure(APXINF_STATUS_INVALID_ARGUMENT,
                   "invalid Pointwise add-into contract");
   }
@@ -348,7 +349,10 @@ extern "C" apxinf_status_t apxinf_pointwise_launch(
     validate_bindings(*spec, *bindings);
     apxinf::framework::check_cuda(cudaSetDevice(runtime->device));
     if (spec->semantic == APXINF_POINTWISE_SEMANTIC_SWIGLU) {
-      const int result = apxinf::cuda_new::pointwise::swiglu(
+      const auto launch = spec->dtype == APXINF_DTYPE_F16
+          ? apxinf::cuda_new::mlp_ops_f16::swiglu_bf16
+          : apxinf::cuda_new::pointwise::swiglu;
+      const int result = launch(
           bindings->input, bindings->output, static_cast<int>(spec->rows),
           static_cast<int>(spec->cols),
           static_cast<cudaStream_t>(bindings->stream));
@@ -359,7 +363,10 @@ extern "C" apxinf_status_t apxinf_pointwise_launch(
       return;
     }
     if (spec->semantic == APXINF_POINTWISE_SEMANTIC_ADD_INTO) {
-      const int result = apxinf::cuda_new::pointwise::add_into(
+      const auto launch = spec->dtype == APXINF_DTYPE_F16
+          ? apxinf::cuda_new::mlp_ops_f16::add_bf16
+          : apxinf::cuda_new::pointwise::add_into;
+      const int result = launch(
           bindings->input, bindings->output, spec->rows * spec->cols,
           static_cast<cudaStream_t>(bindings->stream));
       if (result != 0) {

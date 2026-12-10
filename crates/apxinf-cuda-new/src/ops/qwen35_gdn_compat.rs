@@ -40,6 +40,7 @@ pub(crate) fn gdn_recurrent_step(
     output: &Tensor,
     k_heads: usize,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(q)?;
     let state_dims = state.shape().dims().to_vec();
     if state_dims.len() != 3 {
         return Err(invalid("GDN state must be [v_heads, v_dim, k_dim]"));
@@ -49,14 +50,18 @@ pub(crate) fn gdn_recurrent_step(
         return Err(invalid("GDN value heads must be a multiple of key heads"));
     }
     let state_buffer = tensor_storage(ctx, state, DType::F32, &state_dims)?;
-    let q_buffer = tensor_storage(ctx, q, DType::BF16, &[k_heads, k_dim])?;
-    let k_buffer = tensor_storage(ctx, k, DType::BF16, &[k_heads, k_dim])?;
-    let v_buffer = tensor_storage(ctx, v, DType::BF16, &[v_heads, v_dim])?;
+    let q_buffer = tensor_storage(ctx, q, storage, &[k_heads, k_dim])?;
+    let k_buffer = tensor_storage(ctx, k, storage, &[k_heads, k_dim])?;
+    let v_buffer = tensor_storage(ctx, v, storage, &[v_heads, v_dim])?;
     let decay_buffer = tensor_storage(ctx, decay, DType::F32, &[v_heads])?;
     let beta_buffer = tensor_storage(ctx, beta, DType::F32, &[v_heads])?;
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &[v_heads, v_dim])?;
+    let output_buffer = tensor_storage(ctx, output, storage, &[v_heads, v_dim])?;
     unsafe {
-        status::check(abi::apxinf_gdn_recurrent_step(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_recurrent_step_storage_f16
+        } else {
+            abi::apxinf_gdn_recurrent_step
+        })(
             state_buffer.ptr(),
             q_buffer.ptr(),
             k_buffer.ptr(),
@@ -90,6 +95,7 @@ pub(crate) fn gdn_recurrent_verify(
     offsets: [usize; 3],
     row_width: usize,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(fused_qkv)?;
     let state_dims = state.shape().dims().to_vec();
     if state_dims.len() != 3 {
         return Err(invalid("GDN state must be [v_heads, v_dim, k_dim]"));
@@ -106,10 +112,10 @@ pub(crate) fn gdn_recurrent_verify(
         return Err(invalid("GDN verifier QKV offsets run past the fused row"));
     }
     let state_buffer = tensor_storage(ctx, state, DType::F32, &state_dims)?;
-    let fused_buffer = tensor_storage(ctx, fused_qkv, DType::BF16, &[tokens, row_width])?;
+    let fused_buffer = tensor_storage(ctx, fused_qkv, storage, &[tokens, row_width])?;
     let decay_buffer = tensor_storage(ctx, decay, DType::F32, &[tokens, v_heads])?;
     let beta_buffer = tensor_storage(ctx, beta, DType::F32, &[tokens, v_heads])?;
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &[tokens, v_heads, v_dim])?;
+    let output_buffer = tensor_storage(ctx, output, storage, &[tokens, v_heads, v_dim])?;
     let checkpoints_buffer = tensor_storage(
         ctx,
         checkpoints,
@@ -117,9 +123,13 @@ pub(crate) fn gdn_recurrent_verify(
         &[tokens, v_heads, v_dim, k_dim],
     )?;
     let base = fused_buffer.ptr() as *const u8;
-    let element = DType::BF16.size_in_bytes();
+    let element = storage.size_in_bytes();
     unsafe {
-        status::check(abi::apxinf_gdn_recurrent_verify(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_recurrent_verify_storage_f16
+        } else {
+            abi::apxinf_gdn_recurrent_verify
+        })(
             state_buffer.ptr(),
             base.add(q_offset * element).cast(),
             base.add(k_offset * element).cast(),
@@ -150,17 +160,22 @@ pub(crate) fn gdn_gated_norm(
     output: &Tensor,
     epsilon: f32,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(gate)?;
     let dims = input.shape().dims().to_vec();
     if dims.len() != 2 {
         return Err(invalid("GDN gated norm expects [heads, head_dim]"));
     }
     let (heads, head_dim) = (dims[0], dims[1]);
-    let input_buffer = tensor_storage(ctx, input, DType::BF16, &dims)?;
-    let gate_buffer = tensor_storage(ctx, gate, DType::BF16, &dims)?;
-    let weight_buffer = tensor_storage(ctx, weight, DType::BF16, &[head_dim])?;
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &dims)?;
+    let input_buffer = tensor_storage(ctx, input, storage, &dims)?;
+    let gate_buffer = tensor_storage(ctx, gate, storage, &dims)?;
+    let weight_buffer = tensor_storage(ctx, weight, storage, &[head_dim])?;
+    let output_buffer = tensor_storage(ctx, output, storage, &dims)?;
     unsafe {
-        status::check(abi::apxinf_gdn_gated_norm(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_gated_norm_storage_f16
+        } else {
+            abi::apxinf_gdn_gated_norm
+        })(
             input_buffer.ptr(),
             gate_buffer.ptr(),
             weight_buffer.ptr(),
@@ -186,6 +201,7 @@ pub(crate) fn gdn_gated_norm_quantize(
     epsilon: f32,
     input_scale: f32,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(gate)?;
     let dims = input.shape().dims().to_vec();
     if dims.len() != 3 || dims[2] != 128 || dims[0] == 0 || dims[1] == 0 {
         return Err(invalid(
@@ -208,12 +224,16 @@ pub(crate) fn gdn_gated_norm_quantize(
         ));
     }
     let input_buffer = tensor_storage(ctx, input, input.dtype(), &dims)?;
-    let gate_buffer = tensor_storage(ctx, gate, DType::BF16, &dims)?;
-    let weight_buffer = tensor_storage(ctx, weight, DType::BF16, &[128])?;
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &dims)?;
+    let gate_buffer = tensor_storage(ctx, gate, storage, &dims)?;
+    let weight_buffer = tensor_storage(ctx, weight, storage, &[128])?;
+    let output_buffer = tensor_storage(ctx, output, storage, &dims)?;
     let quantized_buffer = tensor_storage(ctx, quantized, DType::F8E4M3, &dims)?;
     unsafe {
-        status::check(abi::apxinf_gdn_gated_norm_quantize(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_gated_norm_quantize_storage_f16
+        } else {
+            abi::apxinf_gdn_gated_norm_quantize
+        })(
             input_buffer.ptr(),
             gate_buffer.ptr(),
             weight_buffer.ptr(),
@@ -239,17 +259,27 @@ pub(crate) fn gdn_causal_conv_step(
     weight: &Tensor,
     output: &Tensor,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(input)?;
+    let conv_storage = if storage == DType::F16 {
+        DType::F16
+    } else {
+        DType::F32
+    };
     let window_dims = window.shape().dims().to_vec();
     if window_dims.len() != 2 {
         return Err(invalid("GDN conv window must be [channels, kernel_width]"));
     }
     let (channels, kernel_width) = (window_dims[0], window_dims[1]);
-    let window_buffer = tensor_storage(ctx, window, DType::F32, &window_dims)?;
-    let input_buffer = tensor_storage(ctx, input, DType::BF16, &[channels])?;
-    let weight_buffer = tensor_storage(ctx, weight, DType::BF16, &window_dims)?;
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &[channels])?;
+    let window_buffer = tensor_storage(ctx, window, conv_storage, &window_dims)?;
+    let input_buffer = tensor_storage(ctx, input, storage, &[channels])?;
+    let weight_buffer = tensor_storage(ctx, weight, storage, &window_dims)?;
+    let output_buffer = tensor_storage(ctx, output, storage, &[channels])?;
     unsafe {
-        status::check(abi::apxinf_gdn_causal_conv_step(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_causal_conv_step_storage_f16
+        } else {
+            abi::apxinf_gdn_causal_conv_step
+        })(
             window_buffer.ptr(),
             input_buffer.ptr(),
             weight_buffer.ptr(),
@@ -273,6 +303,12 @@ pub(crate) fn gdn_causal_conv_verify(
     checkpoints: &Tensor,
     tokens: usize,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(input)?;
+    let conv_storage = if storage == DType::F16 {
+        DType::F16
+    } else {
+        DType::F32
+    };
     let window_dims = window.shape().dims().to_vec();
     if window_dims.len() != 2 || tokens == 0 {
         return Err(invalid(
@@ -280,18 +316,22 @@ pub(crate) fn gdn_causal_conv_verify(
         ));
     }
     let (channels, kernel_width) = (window_dims[0], window_dims[1]);
-    let window_buffer = tensor_storage(ctx, window, DType::F32, &window_dims)?;
-    let input_buffer = tensor_storage(ctx, input, DType::BF16, &[tokens, channels])?;
-    let weight_buffer = tensor_storage(ctx, weight, DType::BF16, &window_dims)?;
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &[tokens, channels])?;
+    let window_buffer = tensor_storage(ctx, window, conv_storage, &window_dims)?;
+    let input_buffer = tensor_storage(ctx, input, storage, &[tokens, channels])?;
+    let weight_buffer = tensor_storage(ctx, weight, storage, &window_dims)?;
+    let output_buffer = tensor_storage(ctx, output, storage, &[tokens, channels])?;
     let checkpoints_buffer = tensor_storage(
         ctx,
         checkpoints,
-        DType::F32,
+        conv_storage,
         &[tokens, channels, kernel_width],
     )?;
     unsafe {
-        status::check(abi::apxinf_gdn_causal_conv_verify(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_causal_conv_verify_storage_f16
+        } else {
+            abi::apxinf_gdn_causal_conv_verify
+        })(
             window_buffer.ptr(),
             input_buffer.ptr(),
             weight_buffer.ptr(),
@@ -323,21 +363,31 @@ pub(crate) fn gdn_causal_conv_forward(
     channels: usize,
     kernel_width: usize,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(input)?;
+    let conv_storage = if storage == DType::F16 {
+        DType::F16
+    } else {
+        DType::F32
+    };
     let flat = [tokens, channels];
-    let input_buffer = tensor_storage(ctx, input, DType::BF16, &flat)?;
-    let weight_buffer = tensor_storage(ctx, weight, DType::BF16, &[channels, kernel_width])?;
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &flat)?;
+    let input_buffer = tensor_storage(ctx, input, storage, &flat)?;
+    let weight_buffer = tensor_storage(ctx, weight, storage, &[channels, kernel_width])?;
+    let output_buffer = tensor_storage(ctx, output, storage, &flat)?;
     let window_buffer = match window {
         Some(tensor) => Some(tensor_storage(
             ctx,
             tensor,
-            DType::F32,
+            conv_storage,
             &[channels, kernel_width],
         )?),
         None => None,
     };
     unsafe {
-        status::check(abi::apxinf_gdn_causal_conv_forward(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_causal_conv_forward_storage_f16
+        } else {
+            abi::apxinf_gdn_causal_conv_forward
+        })(
             input_buffer.ptr(),
             weight_buffer.ptr(),
             output_buffer.ptr(),
@@ -369,15 +419,29 @@ pub(crate) fn gdn_decay_and_beta_seq(
     tokens: usize,
     heads: usize,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(a)?;
     let rows = [tokens, heads];
-    let a_buffer = tensor_storage(ctx, a, DType::BF16, &rows)?;
-    let b_buffer = tensor_storage(ctx, b, DType::BF16, &rows)?;
-    let a_log_buffer = tensor_storage(ctx, a_log, DType::BF16, &[heads])?;
-    let dt_bias_buffer = tensor_storage(ctx, dt_bias, DType::BF16, &[heads])?;
+    let a_buffer = tensor_storage(ctx, a, storage, &rows)?;
+    let b_buffer = tensor_storage(ctx, b, storage, &rows)?;
+    let a_log_buffer = tensor_storage(
+        ctx,
+        a_log,
+        if storage == DType::F16 {
+            DType::F32
+        } else {
+            storage
+        },
+        &[heads],
+    )?;
+    let dt_bias_buffer = tensor_storage(ctx, dt_bias, storage, &[heads])?;
     let decay_buffer = tensor_storage(ctx, decay, DType::F32, &rows)?;
     let beta_buffer = tensor_storage(ctx, beta, DType::F32, &rows)?;
     unsafe {
-        status::check(abi::apxinf_gdn_decay_and_beta_seq(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_decay_and_beta_seq_storage_f16
+        } else {
+            abi::apxinf_gdn_decay_and_beta_seq
+        })(
             a_buffer.ptr(),
             b_buffer.ptr(),
             a_log_buffer.ptr(),
@@ -405,20 +469,29 @@ pub(crate) fn gdn_gated_norm_seq(
     head_dim: usize,
     epsilon: f32,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(gate)?;
     let dims = [tokens, heads, head_dim];
     let input_dtype = input.dtype();
-    if input_dtype != DType::BF16 && input_dtype != DType::F16 {
+    if input_dtype != storage && input_dtype != DType::F16 {
         return Err(invalid("GDN sequence gated norm expects BF16 or F16 input"));
     }
     let input_buffer = tensor_storage(ctx, input, input_dtype, &dims)?;
-    let gate_buffer = tensor_storage(ctx, gate, DType::BF16, &dims)?;
-    let weight_buffer = tensor_storage(ctx, weight, DType::BF16, &[head_dim])?;
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &dims)?;
+    let gate_buffer = tensor_storage(ctx, gate, storage, &dims)?;
+    let weight_buffer = tensor_storage(ctx, weight, storage, &[head_dim])?;
+    let output_buffer = tensor_storage(ctx, output, storage, &dims)?;
     unsafe {
         let launch = if input_dtype == DType::F16 {
-            abi::apxinf_gdn_gated_norm_seq_f16
+            (if storage == DType::F16 {
+                abi::apxinf_gdn_gated_norm_seq_f16_storage_f16
+            } else {
+                abi::apxinf_gdn_gated_norm_seq_f16
+            })
         } else {
-            abi::apxinf_gdn_gated_norm_seq
+            (if storage == DType::F16 {
+                abi::apxinf_gdn_gated_norm_seq_storage_f16
+            } else {
+                abi::apxinf_gdn_gated_norm_seq
+            })
         };
         status::check(launch(
             input_buffer.ptr(),
@@ -450,13 +523,18 @@ pub(crate) fn gdn_gated_norm_seq_f16(
     head_dim: usize,
     epsilon: f32,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(gate)?;
     let dims = [tokens, heads, head_dim];
     let input_buffer = tensor_storage(ctx, input, DType::F16, &dims)?;
-    let gate_buffer = tensor_storage(ctx, gate, DType::BF16, &dims)?;
-    let weight_buffer = tensor_storage(ctx, weight, DType::BF16, &[head_dim])?;
-    let output_buffer = tensor_storage(ctx, output, DType::BF16, &dims)?;
+    let gate_buffer = tensor_storage(ctx, gate, storage, &dims)?;
+    let weight_buffer = tensor_storage(ctx, weight, storage, &[head_dim])?;
+    let output_buffer = tensor_storage(ctx, output, storage, &dims)?;
     unsafe {
-        status::check(abi::apxinf_gdn_gated_norm_seq_f16(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_gated_norm_seq_f16_storage_f16
+        } else {
+            abi::apxinf_gdn_gated_norm_seq_f16
+        })(
             input_buffer.ptr(),
             gate_buffer.ptr(),
             weight_buffer.ptr(),
@@ -472,13 +550,18 @@ pub(crate) fn gdn_gated_norm_seq_f16(
 
 /// L2-normalize each head in place.
 pub(crate) fn gdn_l2_normalize_heads(ctx: &CudaContext, data: &Tensor, epsilon: f32) -> Result<()> {
+    let storage = super::mlp::storage_dtype(data)?;
     let dims = data.shape().dims().to_vec();
     if dims.len() != 2 {
         return Err(invalid("GDN head normalization expects [heads, head_dim]"));
     }
-    let buffer = tensor_storage(ctx, data, DType::BF16, &dims)?;
+    let buffer = tensor_storage(ctx, data, storage, &dims)?;
     unsafe {
-        status::check(abi::apxinf_gdn_l2_normalize_heads(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_l2_normalize_heads_storage_f16
+        } else {
+            abi::apxinf_gdn_l2_normalize_heads
+        })(
             buffer.ptr(),
             dims[0] as i64,
             dims[1] as i64,
@@ -499,16 +582,21 @@ pub(crate) fn gdn_l2_normalize_heads_seq(
     offset: usize,
     epsilon: f32,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(data)?;
     let dims = data.shape().dims().to_vec();
     if dims != [tokens, row_stride] || offset + heads * head_dim > row_stride {
         return Err(invalid(
             "GDN sequence normalization geometry exceeds its fused rows",
         ));
     }
-    let buffer = tensor_storage(ctx, data, DType::BF16, &dims)?;
-    let pointer = unsafe { (buffer.ptr() as *mut u8).add(offset * DType::BF16.size_in_bytes()) };
+    let buffer = tensor_storage(ctx, data, storage, &dims)?;
+    let pointer = unsafe { (buffer.ptr() as *mut u8).add(offset * storage.size_in_bytes()) };
     unsafe {
-        status::check(abi::apxinf_gdn_l2_normalize_heads_seq(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_l2_normalize_heads_seq_storage_f16
+        } else {
+            abi::apxinf_gdn_l2_normalize_heads_seq
+        })(
             pointer.cast(),
             tokens as i64,
             heads as i64,
@@ -531,19 +619,33 @@ pub(crate) fn gdn_decay_and_beta(
     decay: &Tensor,
     beta: &Tensor,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(a)?;
     let dims = a.shape().dims().to_vec();
     if dims.len() != 1 {
         return Err(invalid("GDN gate inputs must be [heads]"));
     }
     let heads = dims[0];
-    let a_buffer = tensor_storage(ctx, a, DType::BF16, &dims)?;
-    let b_buffer = tensor_storage(ctx, b, DType::BF16, &dims)?;
-    let a_log_buffer = tensor_storage(ctx, a_log, DType::BF16, &dims)?;
-    let dt_bias_buffer = tensor_storage(ctx, dt_bias, DType::BF16, &dims)?;
+    let a_buffer = tensor_storage(ctx, a, storage, &dims)?;
+    let b_buffer = tensor_storage(ctx, b, storage, &dims)?;
+    let a_log_buffer = tensor_storage(
+        ctx,
+        a_log,
+        if storage == DType::F16 {
+            DType::F32
+        } else {
+            storage
+        },
+        &dims,
+    )?;
+    let dt_bias_buffer = tensor_storage(ctx, dt_bias, storage, &dims)?;
     let decay_buffer = tensor_storage(ctx, decay, DType::F32, &dims)?;
     let beta_buffer = tensor_storage(ctx, beta, DType::F32, &dims)?;
     unsafe {
-        status::check(abi::apxinf_gdn_decay_and_beta(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_decay_and_beta_storage_f16
+        } else {
+            abi::apxinf_gdn_decay_and_beta
+        })(
             a_buffer.ptr(),
             b_buffer.ptr(),
             a_log_buffer.ptr(),
@@ -598,6 +700,7 @@ pub(crate) fn gdn_chunk_scan(
     k_heads: usize,
     chunk_size: usize,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(q)?;
     let state_dims = state.shape().dims().to_vec();
     if state_dims.len() != 3 {
         return Err(invalid("GDN state must be [v_heads, v_dim, k_dim]"));
@@ -626,15 +729,19 @@ pub(crate) fn gdn_chunk_scan(
     }
     let num_chunks = seq_padded / chunk_size;
 
-    let q_buffer = tensor_storage(ctx, q, DType::BF16, &[seq_padded, k_heads, k_dim])?;
-    let k_buffer = tensor_storage(ctx, k, DType::BF16, &[seq_padded, k_heads, k_dim])?;
-    let v_buffer = tensor_storage(ctx, v, DType::BF16, &[seq_padded, v_heads, v_dim])?;
+    let q_buffer = tensor_storage(ctx, q, storage, &[seq_padded, k_heads, k_dim])?;
+    let k_buffer = tensor_storage(ctx, k, storage, &[seq_padded, k_heads, k_dim])?;
+    let v_buffer = tensor_storage(ctx, v, storage, &[seq_padded, v_heads, v_dim])?;
     let g_buffer = tensor_storage(ctx, g, DType::F32, &[seq_padded, v_heads])?;
     let beta_buffer = tensor_storage(ctx, beta, DType::F32, &[seq_padded, v_heads])?;
-    let out_buffer = tensor_storage(ctx, out, DType::BF16, &[seq_padded, v_heads, v_dim])?;
+    let out_buffer = tensor_storage(ctx, out, storage, &[seq_padded, v_heads, v_dim])?;
     let state_buffer = tensor_storage(ctx, state, DType::F32, &state_dims)?;
     unsafe {
-        status::check(abi::apxinf_gdn_chunk_scan(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_chunk_scan_storage_f16
+        } else {
+            abi::apxinf_gdn_chunk_scan
+        })(
             q_buffer.ptr(),
             k_buffer.ptr(),
             v_buffer.ptr(),
@@ -696,6 +803,7 @@ pub(crate) fn gdn_chunk_scan_interleaved(
     chunk_size: usize,
     k_dim: usize,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(fused)?;
     if seq_padded % chunk_size != 0 {
         return Err(invalid("GDN chunk scan needs a multiple of chunk_size"));
     }
@@ -707,18 +815,22 @@ pub(crate) fn gdn_chunk_scan_interleaved(
         return Err(invalid("GDN chunk scan offsets run past the fused row"));
     }
     let num_chunks = seq_padded / chunk_size;
-    let element = DType::BF16.size_in_bytes();
+    let element = storage.size_in_bytes();
 
-    let fused_buffer = tensor_storage(ctx, fused, DType::BF16, &[seq_padded, row_width])?;
+    let fused_buffer = tensor_storage(ctx, fused, storage, &[seq_padded, row_width])?;
     let g_buffer = tensor_storage(ctx, g, DType::F32, &[seq_padded, v_heads])?;
     let beta_buffer = tensor_storage(ctx, beta, DType::F32, &[seq_padded, v_heads])?;
-    let out_buffer = tensor_storage(ctx, out, DType::BF16, &[seq_padded, v_heads, k_dim])?;
+    let out_buffer = tensor_storage(ctx, out, storage, &[seq_padded, v_heads, k_dim])?;
     let state_buffer = tensor_storage(ctx, state, DType::F32, &[v_heads, k_dim, k_dim])?;
 
     // Byte offsets into the one fused allocation; the kernel walks rows itself.
     let base = fused_buffer.ptr() as *const u8;
     unsafe {
-        status::check(abi::apxinf_gdn_chunk_scan(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_chunk_scan_storage_f16
+        } else {
+            abi::apxinf_gdn_chunk_scan
+        })(
             base.add(q_offset * element) as *const std::ffi::c_void,
             base.add(k_offset * element) as *const std::ffi::c_void,
             base.add(v_offset * element) as *const std::ffi::c_void,
@@ -848,17 +960,22 @@ pub(crate) fn gdn_prepare_prefill(
     dim: usize,
     epsilon: f32,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(fused)?;
     if 2 * k_heads * dim + v_heads * dim > row_width {
         return Err(invalid("GDN projection row is too narrow for q, k and v"));
     }
-    let fused_buffer = tensor_storage(ctx, fused, DType::BF16, &[tokens, row_width])?;
+    let fused_buffer = tensor_storage(ctx, fused, storage, &[tokens, row_width])?;
     let q_buffer = tensor_storage(ctx, q_out, DType::F16, &[tokens, k_heads, dim])?;
     let k_buffer = tensor_storage(ctx, k_out, DType::F16, &[tokens, k_heads, dim])?;
     let v_buffer = tensor_storage(ctx, v_out, DType::F16, &[tokens, v_heads, dim])?;
     let g_buffer = tensor_storage(ctx, g, DType::F32, &[tokens, v_heads])?;
     let alpha_buffer = tensor_storage(ctx, alpha, DType::F32, &[tokens, v_heads])?;
     unsafe {
-        status::check(abi::apxinf_gdn_prepare_prefill(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_prepare_prefill_storage_f16
+        } else {
+            abi::apxinf_gdn_prepare_prefill
+        })(
             fused_buffer.ptr(),
             q_buffer.ptr(),
             k_buffer.ptr(),
@@ -892,6 +1009,12 @@ pub(crate) fn gdn_conv_prepare(
     v_heads: usize,
     epsilon: f32,
 ) -> Result<()> {
+    let storage = super::mlp::storage_dtype(input)?;
+    let conv_storage = if storage == DType::F16 {
+        DType::F16
+    } else {
+        DType::F32
+    };
     let channels = k_heads
         .checked_mul(2)
         .and_then(|heads| heads.checked_add(v_heads))
@@ -907,16 +1030,20 @@ pub(crate) fn gdn_conv_prepare(
     {
         return Err(invalid("invalid fused GDN dimensions or epsilon"));
     }
-    let input_buffer = tensor_storage(ctx, input, DType::BF16, &[tokens, channels])?;
-    let weight_buffer = tensor_storage(ctx, weight, DType::BF16, &[channels, 4])?;
-    let window_buffer = tensor_storage(ctx, window, DType::F32, &[channels, 4])?;
+    let input_buffer = tensor_storage(ctx, input, storage, &[tokens, channels])?;
+    let weight_buffer = tensor_storage(ctx, weight, storage, &[channels, 4])?;
+    let window_buffer = tensor_storage(ctx, window, conv_storage, &[channels, 4])?;
     let q_buffer = tensor_storage(ctx, q_out, DType::F16, &[tokens, k_heads, 128])?;
     let k_buffer = tensor_storage(ctx, k_out, DType::F16, &[tokens, k_heads, 128])?;
     let v_buffer = tensor_storage(ctx, v_out, DType::F16, &[tokens, v_heads, 128])?;
     let decay_buffer = tensor_storage(ctx, decay, DType::F32, &[tokens, v_heads])?;
     let alpha_buffer = tensor_storage(ctx, alpha, DType::F32, &[tokens, v_heads])?;
     unsafe {
-        status::check(abi::apxinf_gdn_conv_prepare(
+        status::check((if storage == DType::F16 {
+            abi::apxinf_gdn_conv_prepare_storage_f16
+        } else {
+            abi::apxinf_gdn_conv_prepare
+        })(
             input_buffer.ptr(),
             weight_buffer.ptr(),
             window_buffer.ptr(),

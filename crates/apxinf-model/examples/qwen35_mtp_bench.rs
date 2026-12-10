@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use apxinf_core::Device;
-use apxinf_model::qwen35moe::{Qwen35KvCacheDType, Qwen35MoeActivation};
+use apxinf_model::qwen35moe::{Qwen35DraftKvCacheDType, Qwen35KvCacheDType, Qwen35MoeActivation};
 use apxinf_model::{
     AutoModel, GenerationOptions, LlmInput, LoadOptions, LoadedModel, SamplingMode,
     SpeculativeGenerationStats,
@@ -19,12 +19,12 @@ use serde_json::{json, Value};
 
 #[path = "support/qwen35_benchmark.rs"]
 mod benchmark;
+#[path = "support/qwen35_callback_timing.rs"]
+mod callback_clock;
 #[path = "support/qwen35_cuda_profile.rs"]
 mod cuda_profile;
 #[path = "support/qwen35_decode_profile.rs"]
 mod decode_profile;
-#[path = "support/qwen35_callback_timing.rs"]
-mod callback_clock;
 
 struct NvtxGenerationRanges;
 impl decode_profile::RangeSink for NvtxGenerationRanges {
@@ -48,29 +48,34 @@ fn report_repeat_divergence(
     expected: &[u32],
     actual: &[u32],
 ) {
-    let first_diff = expected.iter().zip(actual)
+    let first_diff = expected
+        .iter()
+        .zip(actual)
         .position(|(a, b)| a != b)
         .unwrap_or(expected.len().min(actual.len()));
     let start = first_diff.saturating_sub(3);
     let expected_start = start.min(expected.len());
     let actual_start = start.min(actual.len());
-    eprintln!("{}", json!({
-        "schema": "apxinf.qwen35.benchmark.repeat_divergence.v1",
-        "benchmark": "decode",
-        "mode": mode,
-        "iteration": iteration,
-        "warmup": warmup,
-        "allow_repeat_divergence": allow_repeat_divergence,
-        "first_diff": first_diff,
-        "expected_output_tokens": expected.len(),
-        "actual_output_tokens": actual.len(),
-        "expected_digest_fnv1a64": format!("{:016x}", token_digest(expected)),
-        "actual_digest_fnv1a64": format!("{:016x}", token_digest(actual)),
-        "expected_first_diff_token": expected.get(first_diff),
-        "actual_first_diff_token": actual.get(first_diff),
-        "expected_window": {"start": expected_start, "tokens": &expected[expected_start..expected_start.saturating_add(8).min(expected.len())]},
-        "actual_window": {"start": actual_start, "tokens": &actual[actual_start..actual_start.saturating_add(8).min(actual.len())]},
-    }));
+    eprintln!(
+        "{}",
+        json!({
+            "schema": "apxinf.qwen35.benchmark.repeat_divergence.v1",
+            "benchmark": "decode",
+            "mode": mode,
+            "iteration": iteration,
+            "warmup": warmup,
+            "allow_repeat_divergence": allow_repeat_divergence,
+            "first_diff": first_diff,
+            "expected_output_tokens": expected.len(),
+            "actual_output_tokens": actual.len(),
+            "expected_digest_fnv1a64": format!("{:016x}", token_digest(expected)),
+            "actual_digest_fnv1a64": format!("{:016x}", token_digest(actual)),
+            "expected_first_diff_token": expected.get(first_diff),
+            "actual_first_diff_token": actual.get(first_diff),
+            "expected_window": {"start": expected_start, "tokens": &expected[expected_start..expected_start.saturating_add(8).min(expected.len())]},
+            "actual_window": {"start": actual_start, "tokens": &actual[actual_start..actual_start.saturating_add(8).min(actual.len())]},
+        })
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -219,6 +224,7 @@ fn run_mode(
     allow_repeat_divergence: bool,
     autotune: bool,
     profiling: bool,
+    draft_kv_cache: Qwen35DraftKvCacheDType,
 ) -> Result<ModeResult, Box<dyn std::error::Error>> {
     let mut divergent_repeats = 0usize;
     let mut divergent_warmups = 0usize;
@@ -239,12 +245,13 @@ fn run_mode(
         let (output, callback_timing) = if profiling && !warmup {
             // Callback endpoints are host availability boundaries. They do not
             // introduce GPU synchronization or split an MTP round into tokens.
-            let mut phases = decode_profile::GenerationRanges::new(
-                NvtxGenerationRanges, max_new_tokens,
-            )?;
+            let mut phases =
+                decode_profile::GenerationRanges::new(NvtxGenerationRanges, max_new_tokens)?;
             let mut timing = callback_clock::CallbackTimer::start(max_new_tokens)?;
             let output = model.generate_streaming_with_options(
-                LlmInput::text(prompt), &options, |_token| {
+                LlmInput::text(prompt),
+                &options,
+                |_token| {
                     timing.on_token();
                     phases.on_token();
                 },
@@ -258,34 +265,44 @@ fn run_mode(
             // count delivery without token timestamps, GPU work, or logging.
             let mut timing = callback_clock::CallbackTimer::start(max_new_tokens)?;
             let output = model.generate_streaming_with_options(
-                LlmInput::text(prompt), &options, |_token| timing.on_token(),
+                LlmInput::text(prompt),
+                &options,
+                |_token| timing.on_token(),
             )?;
             let timing = timing.finish_after_generate(output.tokens.len())?;
             (output, timing)
         };
         profile_range.finish()?;
         if profiling && !warmup {
-            println!("{}", json!({
-                "schema": "apxinf.qwen35.benchmark.profile_scope.v2",
-                "mode": mode.name(), "iteration": iteration,
-                "performance_eligible": false,
-                "capture_scope": "full_generate_including_prompt_prefill",
-                "nvtx_requested": std::env::var("APXINF_NVTX").as_deref() == Ok("1"),
-                "generate_range": decode_profile::GENERATE,
-                "entry_to_first_callback_range": decode_profile::PREFILL,
-                "first_to_last_callback_range": (max_new_tokens > 1).then_some(decode_profile::DECODE),
-                "last_callback_to_return_range": decode_profile::FINALIZE,
-                "callback_tokens": output.tokens.len(),
-                "callback_intervals": output.tokens.len().saturating_sub(1),
-                "attribution_requires_actual_nvtx_events_and_cuda_correlation": true,
-            }));
+            println!(
+                "{}",
+                json!({
+                    "schema": "apxinf.qwen35.benchmark.profile_scope.v2",
+                    "mode": mode.name(), "iteration": iteration,
+                    "performance_eligible": false,
+                    "capture_scope": "full_generate_including_prompt_prefill",
+                    "nvtx_requested": std::env::var("APXINF_NVTX").as_deref() == Ok("1"),
+                    "generate_range": decode_profile::GENERATE,
+                    "entry_to_first_callback_range": decode_profile::PREFILL,
+                    "first_to_last_callback_range": (max_new_tokens > 1).then_some(decode_profile::DECODE),
+                    "last_callback_to_return_range": decode_profile::FINALIZE,
+                    "callback_tokens": output.tokens.len(),
+                    "callback_intervals": output.tokens.len().saturating_sub(1),
+                    "attribution_requires_actual_nvtx_events_and_cuda_correlation": true,
+                })
+            );
         }
         let token_ids = output.token_ids();
         if let Some(expected) = &canonical_tokens {
             if expected != &token_ids {
                 // Emit before either length or repeat gates return an error.
                 report_repeat_divergence(
-                    mode.name(), iteration, warmup, allow_repeat_divergence, expected, &token_ids,
+                    mode.name(),
+                    iteration,
+                    warmup,
+                    allow_repeat_divergence,
+                    expected,
+                    &token_ids,
                 );
             }
         }
@@ -344,10 +361,14 @@ fn run_mode(
             canonical_tokens = Some(token_ids.clone());
         }
 
-        let legacy_ttft_ms = output.profile.ttft_ms()
+        let legacy_ttft_ms = output
+            .profile
+            .ttft_ms()
             .ok_or("legacy generation profile did not record TTFT")?;
         let legacy_generation_tps = output.profile.generation_tps();
-        let legacy_total_ms = output.profile.total_latency_ms()
+        let legacy_total_ms = output
+            .profile
+            .total_latency_ms()
             .ok_or("legacy generation profile did not record total latency")?;
         let legacy_decode_ms = (max_new_tokens > 1).then_some(legacy_total_ms - legacy_ttft_ms);
         let ttft_ms = callback_clock::ms(callback_timing.first_callback);
@@ -391,9 +412,10 @@ fn run_mode(
                 "warmup": warmup,
                 "autotune": autotune,
                 "profiling": profiling,
-                "performance_eligible": !autotune && !profiling,
+                "performance_eligible": !autotune && !profiling && draft_kv_cache == Qwen35DraftKvCacheDType::Fp8,
                 "strict_recipe_required": !autotune,
                 "recipe_audit_required": true,
+                "draft_attention_fallback_allowed": autotune,
                 "computed_prompt_tokens": output.profile.input_tokens(),
                 "reused_prompt_tokens": output.profile.reused_input_tokens(),
                 "decode_intervals": token_ids.len().saturating_sub(1),
@@ -435,8 +457,12 @@ fn run_mode(
             measured_prefill_tps.push(prefill_tps);
             measured_post_last_ms.push(post_last_callback_ms);
             measured_total_ms.push(total_latency_ms);
-            if let Some(ms) = decode_ms { measured_decode_ms.push(ms); }
-            if let Some(tps) = legacy_generation_tps { measured_legacy_generation_tps.push(tps); }
+            if let Some(ms) = decode_ms {
+                measured_decode_ms.push(ms);
+            }
+            if let Some(tps) = legacy_generation_tps {
+                measured_legacy_generation_tps.push(tps);
+            }
             if let Some(tps) = generation_tps {
                 measured_generation_tps.push(tps);
             }
@@ -448,9 +474,10 @@ fn run_mode(
         "mode": mode.name(),
         "autotune": autotune,
         "profiling": profiling,
-        "performance_eligible": !autotune && !profiling,
+        "performance_eligible": !autotune && !profiling && draft_kv_cache == Qwen35DraftKvCacheDType::Fp8,
         "strict_recipe_required": !autotune,
         "recipe_audit_required": true,
+        "draft_attention_fallback_allowed": autotune,
         "decode_intervals": max_new_tokens - 1,
         "prompt_tokens": prompt.len(),
         "output_tokens": max_new_tokens,
@@ -545,7 +572,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let checkpoint = args.get(1).filter(|arg| !arg.starts_with("--")).ok_or(
         "usage: qwen35_mtp_bench <checkpoint-dir> [--device N] [--max-new N] \
              [--prompt-tokens N] [--warmups N] [--repeats N] [--mode scalar|mtp|both] \
-             [--qwen35-moe-activation nvfp4|bf16] [--qwen35-kv-cache bf16|fp8|fp8_dynamic] \
+             [--qwen35-moe-activation nvfp4|bf16] [--qwen35-kv-cache bf16|fp16|fp8|fp8_dynamic] \
+             [--qwen35-draft-kv-cache fp8|bf16|fp16] \
              [--tuning-dir ABSOLUTE_PATH] [--autotune]",
     )?;
     let device = arg_value(&args, "--device", 0);
@@ -558,6 +586,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let benchmark_mode = BenchmarkMode::parse(&args)?;
     let moe_activation = precision_arg::<Qwen35MoeActivation>(&args, "--qwen35-moe-activation")?;
     let kv_cache = precision_arg::<Qwen35KvCacheDType>(&args, "--qwen35-kv-cache")?;
+    let draft_kv_cache =
+        precision_arg::<Qwen35DraftKvCacheDType>(&args, "--qwen35-draft-kv-cache")?;
     let tuning_path = optional_path_arg(&args, "--tuning-dir")?;
     let autotune = args.iter().any(|arg| arg == "--autotune");
     let profiling = args.iter().any(|arg| arg == "--profile-measured");
@@ -588,20 +618,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if bytes.len() != prompt_tokens.checked_mul(4).ok_or("input size overflow")? {
             return Err("input-ids length differs from --prompt-tokens".into());
         }
-        let ids: Vec<u32> = bytes.chunks_exact(4)
-            .map(|b| u32::from_le_bytes(b.try_into().expect("four bytes"))).collect();
+        let ids: Vec<u32> = bytes
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes(b.try_into().expect("four bytes")))
+            .collect();
         if ids.iter().any(|&id| id as usize >= benchmark::VOCAB_SIZE) {
             return Err("input-ids contains an invalid vocabulary id".into());
         }
         ids
-    } else { exact_prompt(prompt_tokens) };
+    } else {
+        exact_prompt(prompt_tokens)
+    };
     let capacity = prompt_tokens
         .checked_add(max_new_tokens)
         .and_then(|value| value.checked_add(MTP_LOOKAHEAD))
         .ok_or("KV capacity overflow")?;
     let execution = apxinf_model::qwen35moe::Qwen35ExecutionOptions {
+        activation_storage: precision_arg(&args, "--qwen35-activation-storage")?,
         moe_activation,
         kv_cache,
+        draft_kv_cache,
     };
     let requested_depth = std::env::var("APXINF_QWEN35_MTP_FIXED_DEPTH")
         .ok()
@@ -620,8 +656,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let options = LoadOptions {
         text_kv_capacity: Some(capacity),
+        qwen35_activation_storage: Some(execution.activation_storage),
         qwen35_moe_activation: Some(moe_activation),
         qwen35_kv_cache: Some(kv_cache),
+        qwen35_draft_kv_cache: Some(draft_kv_cache),
         tuning_path: tuning_path.clone(),
         autotune,
         ..LoadOptions::default()
@@ -642,13 +680,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "repeats": repeats,
             "mode": benchmark_mode.name(),
             "qwen35_moe_activation": moe_activation.as_str(),
+            "qwen35_activation_storage": format!("{:?}", execution.activation_storage),
             "qwen35_kv_cache": kv_cache.as_str(),
             "tuning_dir": tuning_path,
             "autotune": autotune,
             "profiling": profiling,
-            "performance_eligible": !autotune && !profiling,
+            "performance_eligible": !autotune && !profiling && draft_kv_cache == Qwen35DraftKvCacheDType::Fp8,
             "strict_recipe_required": !autotune,
             "recipe_audit_required": true,
+            "draft_attention_fallback_allowed": autotune,
             "context_reuse": false,
             "timing_method": callback_clock::METHOD,
             "timing_clock": callback_clock::CLOCK,
@@ -666,8 +706,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "mtp_strategy": if matches!(benchmark_mode, BenchmarkMode::Scalar) { "disabled" } else if fixed_depth.is_some() { "fixed" } else { "adaptive" },
             "fixed_depth": if matches!(benchmark_mode, BenchmarkMode::Scalar) { None } else { fixed_depth },
             "mtp_depth": if matches!(benchmark_mode, BenchmarkMode::Scalar) { None } else { fixed_depth },
-            "draft_kv_dtype": "fp8",
-            "draft_kv_scale": 1.0,
+            "draft_kv_dtype": draft_kv_cache.as_str(),
+            "draft_kv_scale": (draft_kv_cache == Qwen35DraftKvCacheDType::Fp8).then_some(1.0),
             "allow_repeat_divergence": allow_repeat_divergence,
             "load_seconds": load_start.elapsed().as_secs_f64(),
         })
@@ -685,6 +725,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 allow_repeat_divergence,
                 autotune,
                 profiling,
+                draft_kv_cache,
             )?;
             println!("{}", scalar.summary);
         }
@@ -699,6 +740,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 allow_repeat_divergence,
                 autotune,
                 profiling,
+                draft_kv_cache,
             )?;
             println!("{}", mtp.summary);
         }
@@ -713,6 +755,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 allow_repeat_divergence,
                 autotune,
                 profiling,
+                draft_kv_cache,
             )?;
             let mtp = run_mode(
                 &mut model,
@@ -724,6 +767,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 allow_repeat_divergence,
                 autotune,
                 profiling,
+                draft_kv_cache,
             )?;
             if scalar.canonical_tokens != mtp.canonical_tokens {
                 let mismatch = scalar

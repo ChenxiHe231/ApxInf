@@ -263,9 +263,9 @@ pub(crate) fn normalize(ctx: &CudaContext, args: PointwiseArgs<'_>) -> Result<No
     if matches!(
         semantic,
         PointwiseSemantic::Swiglu | PointwiseSemantic::AddInto
-    ) && input_dtype != DType::BF16
+    ) && !matches!(input_dtype, DType::BF16 | DType::F16)
     {
-        return Err(invalid("Pointwise SwiGLU/add-into currently require BF16"));
+        return Err(invalid("Pointwise SwiGLU/add-into require BF16 or F16"));
     }
     let count = rows
         .checked_mul(cols)

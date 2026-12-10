@@ -639,7 +639,11 @@ fn main() {
         "rope/fixed_f16.cu",
         "rope/qkv_bf16.cu",
         "rope/partial.cpp",
+        "rope/partial_f16.cpp",
+        "../kernels/custom/rope_partial_f16.cu",
+        "../kernels/custom/attention_gates_f16.cu",
         "preprocess/ops.cpp",
+        "gemm/quantize_f16.cpp",
         "gdn/execution.cpp",
         "gdn/verify.cpp",
         "sampling/argmax.cpp",
@@ -662,6 +666,10 @@ fn main() {
         "../kernels/custom/mlp_ops.cu",
         "../kernels/custom/model_ops.cu",
         "elementwise/execution.cpp",
+        "elementwise/fp16.cpp",
+        "gdn/fp16.cpp",
+        "../kernels/custom/mlp_ops_f16.cu",
+        "../kernels/custom/gdn_ops_f16.cu",
         "moe.cu",
         "../kernels/qwen35/moe.cu",
         "qwen35_attention.cu",
@@ -676,6 +684,7 @@ fn main() {
     generic_sources.push(native.join("kernels/custom/quantization_ops.cu"));
     generic_sources.push(native.join("kernels/custom/gemv.cu"));
     generic_sources.push(native.join("kernels/custom/nvfp4_weight_gemv.cu"));
+    generic_sources.push(native.join("kernels/custom/nvfp4_weight_gemv_f16.cu"));
     generic_sources.push(native.join("kernels/custom/elementwise_ops.cu"));
     generic_sources.push(native.join("kernels/custom/cache_ops.cu"));
     generic_sources.push(native.join("kernels/custom/quant_ops.cu"));
@@ -691,11 +700,13 @@ fn main() {
     generic_sources.push(native.join("tests/framework_backend.cu"));
     if edge_nvfp4_moe {
         generic_sources.push(native.join("kernels/edge_nvfp4_moe/runner.cu"));
+        generic_sources.push(native.join("kernels/edge_nvfp4_moe/runner_f16.cu"));
     } else {
         generic_sources.push(native.join("kernels/edge_nvfp4_moe/stub.cpp"));
     }
     if edge_bf16_moe {
         generic_sources.push(native.join("kernels/edge_bf16_moe/runner.cu"));
+        generic_sources.push(native.join("kernels/edge_bf16_moe/runner_f16.cu"));
     } else {
         generic_sources.push(native.join("kernels/edge_bf16_moe/stub.cpp"));
     }
@@ -736,9 +747,11 @@ fn main() {
         // with generic sm_101 is valid but silently lowers the conversions to
         // a roughly 4x slower sequence.
         cutlass_sources.push(native.join("kernels/custom/nvfp4_a16_blackwell_gemv.cu"));
+        cutlass_sources.push(native.join("kernels/custom/nvfp4_a16_blackwell_gemv_f16.cu"));
         let operators = cutlass_root.join("ops/gemm");
         cutlass_sources.extend(
             [
+                "gemm_nvfp4_f16_sm100.cu",
                 "gemm_e4m3_f16_sm100.cu",
                 "gemm_e4m3_geglu_interleaved_sm100.cu",
                 "gemm_bf16_geglu_sm100.cu",
@@ -988,7 +1001,9 @@ fn main() {
             } else {
                 command.arg(format!("-DAPXINF_ATTENTION_BUILD_ID=\"{attention_id}\""));
                 if let Some(parent_id) = parent_attention_id {
-                    command.arg(format!("-DAPXINF_ATTENTION_PARENT_BUILD_ID=\"{parent_id}\""));
+                    command.arg(format!(
+                        "-DAPXINF_ATTENTION_PARENT_BUILD_ID=\"{parent_id}\""
+                    ));
                 }
                 if let Some(legacy_id) = legacy_attention_id {
                     command.arg(format!(
@@ -1026,7 +1041,12 @@ fn main() {
         if native_sm110 {
             command.arg("-DAPXINF_SEGMENTED_ATTENTION_SM110=1");
         }
-        if edge_nvfp4_moe && stem == "nvfp4_a16_blackwell_gemv" {
+        if edge_nvfp4_moe
+            && matches!(
+                stem.as_str(),
+                "nvfp4_a16_blackwell_gemv" | "nvfp4_a16_blackwell_gemv_f16"
+            )
+        {
             command.arg("-DAPXINF_THOR_NVFP4_LM_HEAD=1");
         }
         if has_cutlass_sm89 {
@@ -1255,6 +1275,15 @@ fn main() {
         let edge_aot = native.join("kernels/edge_nvfp4_moe/aot/aarch64-sm110-cuda12");
         println!("cargo:rustc-link-search=native={}", edge_aot.display());
         println!("cargo:rustc-link-lib=static=apxinf_edge_nvfp4_moe_sm110_cuda12");
+    }
+    if edge_nvfp4_moe {
+        println!(
+            "cargo:rustc-link-search=native={}",
+            native
+                .join("kernels/edge_nvfp4_moe/aot/aarch64-sm101-cuda12")
+                .display()
+        );
+        println!("cargo:rustc-link-lib=static=apxinf_edge_fp16_sm101_cuda12");
     }
     if edge_bf16_moe {
         let edge_aot = native.join("kernels/edge_bf16_moe/aot/aarch64-sm110-cuda12");

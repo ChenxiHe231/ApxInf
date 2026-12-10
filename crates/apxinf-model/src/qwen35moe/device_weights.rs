@@ -300,7 +300,8 @@ pub fn upload_qwen35_device_weights_with_options(
         final_norm,
         lm_head,
         mtp: upload_mtp(ctx, mtp)?,
-    })
+    }
+    .with_activation_storage(ctx, execution.activation_storage)?)
 }
 
 /// Header-validate the exact checkpoint, then materialize and upload one
@@ -367,7 +368,8 @@ pub fn load_qwen35_device_weights_from_path_with_options(
         final_norm,
         lm_head,
         mtp,
-    })
+    }
+    .with_activation_storage(ctx, execution.activation_storage)?)
 }
 
 /// Load and prepare one real routed-MoE layer without materializing the rest
@@ -808,8 +810,15 @@ fn upload_nvfp4(
         &format!("{label} block scales"),
     )?;
     let prepared_head = if label == "lm_head" {
-        Some(ops::PreparedBlockScaledWeight::from_checkpoint(ctx, &weights.packed_weight, &weights.block_scales, 512 * 1024 * 1024)?)
-    } else { None };
+        Some(ops::PreparedBlockScaledWeight::from_checkpoint(
+            ctx,
+            &weights.packed_weight,
+            &weights.block_scales,
+            512 * 1024 * 1024,
+        )?)
+    } else {
+        None
+    };
     let weight_scale_2_value = weights.weight_scale_2;
     let packed_weight = upload_unchanged(ctx, weights.packed_weight)?;
     let block_scales = upload_unchanged(ctx, weights.block_scales)?;
@@ -1234,7 +1243,12 @@ fn quantize_and_upload_nvfp4_a16(
         block_scales,
     )?;
     let global_host = Tensor::from_f32(vec![1], &[global_scale])?;
-    let prepared = Some(ops::PreparedBlockScaledWeight::from_checkpoint(ctx, &q_host, &scale_host, 512 * 1024 * 1024)?);
+    let prepared = Some(ops::PreparedBlockScaledWeight::from_checkpoint(
+        ctx,
+        &q_host,
+        &scale_host,
+        512 * 1024 * 1024,
+    )?);
     Ok(DeviceNvfp4A16Linear {
         prepared,
         qweight: transfers::to_cuda_on_stream(ctx, q_host)?,
@@ -1696,5 +1710,104 @@ mod tests {
         assert_eq!(quantize_e2m1(5.0, 1.0), 6);
         assert_eq!(quantize_e2m1(5.000_001, 1.0), 7);
         assert_eq!(quantize_e2m1(-6.0, 1.0), 0x0f);
+    }
+}
+
+impl Qwen35DeviceWeights {
+    /// Convert resident dense operands once, before any prepared reader exists.
+    /// FP8/FP4 payloads and every quantization scale are retained byte-for-byte.
+    pub(super) fn with_activation_storage(
+        mut self,
+        ctx: &CudaContext,
+        storage: super::execution::Qwen35ActivationStorage,
+    ) -> Result<Self> {
+        if storage == super::execution::Qwen35ActivationStorage::Bf16 {
+            return Ok(self);
+        }
+        if ctx.caps().sm != 101 {
+            return Err(invalid(
+                "FP16 activation path currently has SM101 AOT modules only",
+            ));
+        }
+        fn convert(ctx: &CudaContext, t: &mut Tensor, dtype: DType) -> Result<()> {
+            if t.dtype() == dtype {
+                return Ok(());
+            }
+            if t.dtype() != DType::BF16 {
+                return Err(invalid("FP16 dense conversion requires checkpoint BF16"));
+            }
+            let next =
+                CudaBuffer::alloc(t.shape().numel() * dtype.size_in_bytes(), ctx.device_id())
+                    .map_err(Error::Cuda)?
+                    .as_tensor(t.shape().clone(), dtype)
+                    .map_err(Error::Cuda)?;
+            ops::cast(ctx, t, &next)?;
+            ctx.synchronize().map_err(Error::Cuda)?;
+            *t = next;
+            Ok(())
+        }
+        fn half(ctx: &CudaContext, t: &mut Tensor) -> Result<()> {
+            convert(ctx, t, DType::F16)
+        }
+        fn dense(ctx: &CudaContext, l: &mut DeviceDenseLinear) -> Result<()> {
+            half(ctx, &mut l.weight)
+        }
+        half(ctx, &mut self.embedding)?;
+        half(ctx, &mut self.final_norm)?;
+        for layer in &mut self.layers {
+            half(ctx, &mut layer.input_layernorm)?;
+            half(ctx, &mut layer.post_attention_layernorm)?;
+            match &mut layer.mixer {
+                DeviceMixerWeights::Gdn(g) => {
+                    convert(ctx, &mut g.a_log, DType::F32)?;
+                    half(ctx, &mut g.conv1d)?;
+                    half(ctx, &mut g.dt_bias)?;
+                    half(ctx, &mut g.norm)?;
+                    dense(ctx, &mut g.in_proj_a)?;
+                    dense(ctx, &mut g.in_proj_b)?;
+                }
+                DeviceMixerWeights::FullAttention(a) => {
+                    half(ctx, &mut a.q_norm)?;
+                    half(ctx, &mut a.k_norm)?;
+                }
+            }
+            dense(ctx, &mut layer.moe.router)?;
+            dense(ctx, &mut layer.moe.shared_expert_gate)?;
+        }
+        let m = &mut self.mtp;
+        half(ctx, &mut m.pre_fc_norm_embedding)?;
+        half(ctx, &mut m.pre_fc_norm_hidden)?;
+        half(ctx, &mut m.norm)?;
+        dense(ctx, &mut m.fc)?;
+        half(ctx, &mut m.layer.input_layernorm)?;
+        half(ctx, &mut m.layer.post_attention_layernorm)?;
+        let a = &mut m.layer.attention;
+        half(ctx, &mut a.q_norm)?;
+        half(ctx, &mut a.k_norm)?;
+        for l in [&mut a.q_proj, &mut a.k_proj, &mut a.v_proj, &mut a.o_proj] {
+            dense(ctx, l)?;
+        }
+        let moe = &mut m.layer.moe;
+        for l in [
+            &mut moe.router,
+            &mut moe.shared_gate,
+            &mut moe.shared_up,
+            &mut moe.shared_down,
+            &mut moe.shared_expert_gate,
+        ] {
+            dense(ctx, l)?;
+        }
+        match &mut moe.routed_experts {
+            DeviceDenseRoutedExperts::Edge(e) => {
+                half(ctx, &mut e.fc1_weight)?;
+                half(ctx, &mut e.fc2_weight)?;
+            }
+            DeviceDenseRoutedExperts::Reference { gate, up, down } => {
+                for e in [gate, up, down] {
+                    half(ctx, &mut e.weight)?;
+                }
+            }
+        }
+        Ok(self)
     }
 }

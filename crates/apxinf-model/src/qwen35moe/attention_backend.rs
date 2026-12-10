@@ -1,7 +1,7 @@
 //! Concrete base-model full-attention backend for Qwen3.5-35B-A3B.
 //!
 //! The base checkpoint's ten full-attention layers use BF16 projections. Their
-//! persistent K/V cache is selected at load time. BF16 uses FA2, fixed-scale
+//! persistent K/V cache is selected at load time. BF16 and FP16 use FA2, fixed-scale
 //! FP8 retains the checkpoint-calibrated path, and dynamic FP8 computes one
 //! scale per token and KV head and reads the cache directly in decode.
 //! MTP attention has a separate cache contract and is not handled here.
@@ -113,6 +113,7 @@ impl Qwen35AttentionCache {
 /// Scratch profiles are retained by token count, so ordinary one-token decode
 /// does not allocate projection or attention buffers on every step.
 pub struct Qwen35Fp8AttentionBackend {
+    storage: DType,
     hidden_size: usize,
     rope_theta: f32,
     image_positions: Option<Rc<super::vision_input::ImagePositions>>,
@@ -147,6 +148,11 @@ impl PreparedExecution {
 }
 
 impl Qwen35Fp8AttentionBackend {
+    pub(super) fn with_storage(mut self, storage: DType) -> Self {
+        self.storage = storage;
+        self
+    }
+
     pub fn new(config: &Qwen35MoeConfig) -> Result<Self> {
         Self::with_kv_cache(config, Qwen35KvCacheDType::Bf16, None)
     }
@@ -159,6 +165,7 @@ impl Qwen35Fp8AttentionBackend {
         config.validate()?;
         match (kv_cache_dtype, scales) {
             (Qwen35KvCacheDType::Bf16, None) => {}
+            (Qwen35KvCacheDType::Fp16, None) => {}
             (Qwen35KvCacheDType::Fp8Dynamic, None) => {}
             (Qwen35KvCacheDType::Fp8, Some(scales)) => validate_scales(scales)?,
             (Qwen35KvCacheDType::Fp8, None) => {
@@ -169,11 +176,15 @@ impl Qwen35Fp8AttentionBackend {
             (Qwen35KvCacheDType::Bf16, Some(_)) => {
                 return Err(invalid("Qwen3.6 BF16 KV cache must not carry FP8 scales"));
             }
+            (Qwen35KvCacheDType::Fp16, Some(_)) => {
+                return Err(invalid("Qwen3.6 FP16 KV cache must not carry FP8 scales"));
+            }
             (Qwen35KvCacheDType::Fp8Dynamic, Some(_)) => {
                 return Err(invalid("dynamic FP8 KV cache must not carry fixed scales"));
             }
         }
         Ok(Self {
+            storage: DType::BF16,
             hidden_size: TARGET_HIDDEN_SIZE,
             rope_theta: config.text_config.rope_parameters.rope_theta,
             image_positions: None,
@@ -229,8 +240,14 @@ impl Qwen35Fp8AttentionBackend {
                 self.scratch
                     .retain(|existing, _| existing.1 <= ops::QWEN35_MTP_DRAFT_STEPS + 1);
             }
-            let profile =
-                AttentionScratch::new(ctx, tokens, cache_capacity, self.kv_cache_dtype, phase)?;
+            let profile = AttentionScratch::with_storage(
+                ctx,
+                tokens,
+                cache_capacity,
+                self.kv_cache_dtype,
+                phase,
+                self.storage,
+            )?;
             self.scratch.insert(key, profile);
         }
         Ok(self
@@ -248,8 +265,7 @@ impl Qwen35Fp8AttentionBackend {
         persistent_bindings: bool,
     ) -> Result<Option<Rc<PreparedExecution>>> {
         let fixed_profile = phase == DecoderPhase::Decode
-            || (phase == DecoderPhase::Prefill
-                && tokens == ops::QWEN35_MTP_DRAFT_STEPS + 1);
+            || (phase == DecoderPhase::Prefill && tokens == ops::QWEN35_MTP_DRAFT_STEPS + 1);
         if !fixed_profile || !persistent_bindings {
             return Ok(None);
         }
@@ -265,16 +281,17 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
     fn prefill_execution_session_capacity(&self) -> Option<usize> {
         // Long prefill owns its GDN/attention tensors outside the arena, and
         // projection sessions below are restricted to decode/four-row verify.
-        (self.kv_cache_dtype == Qwen35KvCacheDType::Fp8Dynamic
+        ((self.kv_cache_dtype == Qwen35KvCacheDType::Fp8Dynamic || self.storage == DType::F16)
             && self.image_positions.is_none())
-            .then_some(DECODE_PROJECTION_WORKSPACE)
+        .then_some(DECODE_PROJECTION_WORKSPACE)
     }
 
     fn requires_rowwise_verification(&self) -> bool {
-        // Image prompts amplify differences between batched prefill and the
-        // selected scalar decoder. Verify with that decoder for every KV
-        // precision, retaining its native FP8 kernels and Graph phases.
-        self.image_positions.is_some()
+        // Preserve the exact scalar target contract for image inputs and full
+        // FP16 storage. The checkpoint parity gate rejects the batched FP16
+        // verifier; use the existing prepared scalar verifier instead,
+        // retaining its native projection kernels and Graph phases.
+        self.image_positions.is_some() || self.storage == DType::F16
     }
 
     type Cache = Qwen35AttentionCache;
@@ -418,6 +435,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
         request: FullAttentionRequest<'_>,
         cache: &mut Self::Cache,
     ) -> Result<()> {
+        let storage = request.normalized_hidden.dtype();
         let tokens = validate_request(ctx, self.hidden_size, &request, cache)?;
         let rope_theta = self.rope_theta;
         // All ordinary prefix chunks own temporary decoder bindings, even
@@ -563,7 +581,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
                     tokens,
                     ops::QWEN35_ATTENTION_Q_HEADS * ops::QWEN35_ATTENTION_HEAD_DIM,
                 ],
-                DType::BF16,
+                storage,
             )?;
             let mut output = request.output.clone();
             let mut project_output = || {
@@ -606,7 +624,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
                 ops::QWEN35_ATTENTION_Q_HEADS,
                 2 * ops::QWEN35_ATTENTION_HEAD_DIM,
             ],
-            DType::BF16,
+            storage,
         )?;
         ops::split_query_and_gate(ctx, &q_fused, &scratch.query, &scratch.gate)?;
 
@@ -619,7 +637,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
                 tokens * ops::QWEN35_ATTENTION_Q_HEADS,
                 ops::QWEN35_ATTENTION_HEAD_DIM,
             ],
-            DType::BF16,
+            storage,
         )?;
         ops::head_rms_norm(
             ctx,
@@ -635,7 +653,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
                 ops::QWEN35_ATTENTION_KV_HEADS,
                 ops::QWEN35_ATTENTION_HEAD_DIM,
             ],
-            DType::BF16,
+            storage,
         )?;
         let key_2d = view(
             &scratch.projected_key,
@@ -643,7 +661,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
                 tokens * ops::QWEN35_ATTENTION_KV_HEADS,
                 ops::QWEN35_ATTENTION_HEAD_DIM,
             ],
-            DType::BF16,
+            storage,
         )?;
         ops::head_rms_norm(
             ctx,
@@ -709,7 +727,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
                 .map_err(Error::Cuda)?
                 .as_tensor(
                     Shape::new(vec![tokens, ops::QWEN35_ATTENTION_KV_WIDTH]),
-                    DType::BF16,
+                    storage,
                 )
                 .map_err(Error::Cuda)?;
             let mut dst_view = CudaBuffer::from_tensor(dst_tensor)
@@ -724,6 +742,9 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
             match cache.dtype {
                 Qwen35KvCacheDType::Bf16 => {
                     transfers::copy_cuda_to_cuda(ctx, &src_view, &dst_view)?;
+                }
+                Qwen35KvCacheDType::Fp16 => {
+                    super::forward::copy_half_storage(ctx, &src_view, &dst_view)?
                 }
                 Qwen35KvCacheDType::Fp8 => {
                     let scales = scales.ok_or_else(|| {
@@ -753,14 +774,30 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
                     valid,
                     ops::QWEN35_ATTENTION_KV_HEADS,
                     ops::QWEN35_ATTENTION_HEAD_DIM,
-                    DType::BF16,
+                    storage,
                 )?,
                 cache_prefix_view(
                     &cache.value,
                     valid,
                     ops::QWEN35_ATTENTION_KV_HEADS,
                     ops::QWEN35_ATTENTION_HEAD_DIM,
-                    DType::BF16,
+                    storage,
+                )?,
+            ),
+            Qwen35KvCacheDType::Fp16 => (
+                cache_prefix_view(
+                    &cache.key,
+                    valid,
+                    ops::QWEN35_ATTENTION_KV_HEADS,
+                    ops::QWEN35_ATTENTION_HEAD_DIM,
+                    DType::F16,
+                )?,
+                cache_prefix_view(
+                    &cache.value,
+                    valid,
+                    ops::QWEN35_ATTENTION_KV_HEADS,
+                    ops::QWEN35_ATTENTION_HEAD_DIM,
+                    DType::F16,
                 )?,
             ),
             Qwen35KvCacheDType::Fp8 => {
@@ -799,25 +836,46 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
             }
             Qwen35KvCacheDType::Fp8Dynamic => unreachable!("dynamic path returned above"),
         };
+        let attention_dtype = if cache.dtype == Qwen35KvCacheDType::Fp16 {
+            DType::F16
+        } else {
+            storage
+        };
+        let fp16 = cache.dtype == Qwen35KvCacheDType::Fp16 && storage != DType::F16;
+        if fp16 {
+            ops::cast(
+                ctx,
+                &scratch.query,
+                scratch.query_fp16.as_ref().expect("FP16 query scratch"),
+            )?;
+        }
         let query_fa2 = view(
-            &scratch.query,
+            if fp16 {
+                scratch.query_fp16.as_ref().unwrap()
+            } else {
+                &scratch.query
+            },
             vec![
                 1,
                 tokens,
                 ops::QWEN35_ATTENTION_Q_HEADS,
                 ops::QWEN35_ATTENTION_HEAD_DIM,
             ],
-            DType::BF16,
+            attention_dtype,
         )?;
         let mut attn_out = view(
-            &scratch.attention_output,
+            if fp16 {
+                scratch.attention_output_fp16.as_ref().unwrap()
+            } else {
+                &scratch.attention_output
+            },
             vec![
                 1,
                 tokens,
                 ops::QWEN35_ATTENTION_Q_HEADS,
                 ops::QWEN35_ATTENTION_HEAD_DIM,
             ],
-            DType::BF16,
+            attention_dtype,
         )?;
         let scale = 1.0 / (ops::QWEN35_ATTENTION_HEAD_DIM as f32).sqrt();
         let mut fa2_args =
@@ -835,6 +893,13 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
         // cache: keep the stable projection sessions, but launch attention from
         // the exact live view so the optimized FA2 provider remains eligible.
         ops::kv_cache_attention(ctx, fa2_args)?;
+        if fp16 {
+            ops::cast(
+                ctx,
+                scratch.attention_output_fp16.as_ref().unwrap(),
+                &scratch.attention_output,
+            )?;
+        }
 
         // ---- Output gate (sigmoid, not silu) ----
         let gate_2d = view(
@@ -843,7 +908,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
                 tokens * ops::QWEN35_ATTENTION_Q_HEADS,
                 ops::QWEN35_ATTENTION_HEAD_DIM,
             ],
-            DType::BF16,
+            storage,
         )?;
         let output_2d = view(
             &scratch.attention_output,
@@ -851,7 +916,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
                 tokens * ops::QWEN35_ATTENTION_Q_HEADS,
                 ops::QWEN35_ATTENTION_HEAD_DIM,
             ],
-            DType::BF16,
+            storage,
         )?;
         ops::apply_output_gate(ctx, ops::OutputGateArgs::new(&output_2d, &gate_2d))?;
 
@@ -862,7 +927,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
                 tokens,
                 ops::QWEN35_ATTENTION_Q_HEADS * ops::QWEN35_ATTENTION_HEAD_DIM,
             ],
-            DType::BF16,
+            storage,
         )?;
         let mut output = request.output.clone();
         let mut project_output = || {
@@ -1066,8 +1131,10 @@ struct AttentionScratch {
     positions_are_image: bool,
     image_positions: Option<Tensor>,
     query: Tensor,
+    query_fp16: Option<Tensor>,
     gate: Tensor,
     attention_output: Tensor,
+    attention_output_fp16: Option<Tensor>,
     fp8_scores: Tensor,
     fp8_partial_output: Tensor,
     fp8_partial_stats: Tensor,
@@ -1089,6 +1156,17 @@ impl AttentionScratch {
         cache_dtype: Qwen35KvCacheDType,
         phase: DecoderPhase,
     ) -> Result<Self> {
+        Self::with_storage(ctx, tokens, cache_capacity, cache_dtype, phase, DType::BF16)
+    }
+
+    fn with_storage(
+        ctx: &CudaContext,
+        tokens: usize,
+        cache_capacity: usize,
+        cache_dtype: Qwen35KvCacheDType,
+        phase: DecoderPhase,
+        storage: DType,
+    ) -> Result<Self> {
         if tokens == 0
             || cache_capacity == 0
             || i32::try_from(tokens).is_err()
@@ -1101,17 +1179,27 @@ impl AttentionScratch {
         // round; the dynamic attention mixer consumes the selected view eagerly.
         let position_table = if cache_dtype == Qwen35KvCacheDType::Fp8Dynamic
             && tokens <= ops::QWEN35_MTP_DRAFT_STEPS + 1
-            && cache_capacity >= tokens {
-            let starts = cache_capacity.checked_sub(tokens).and_then(|n| n.checked_add(1))
+            && cache_capacity >= tokens
+        {
+            let starts = cache_capacity
+                .checked_sub(tokens)
+                .and_then(|n| n.checked_add(1))
                 .ok_or_else(|| invalid("Qwen3.5 position table exceeds cache capacity"))?;
             let width = TEXT_POSITION_CHANNELS * tokens;
-            let count = starts.checked_mul(width)
+            let count = starts
+                .checked_mul(width)
                 .ok_or_else(|| invalid("Qwen3.5 position table size overflow"))?;
             let mut values = Vec::with_capacity(count);
-            for start in 0..starts { values.extend(text_position_values(start, tokens)?); }
-            Some(transfers::to_cuda_on_stream(ctx,
-                Tensor::from_i32(vec![starts, width], &values)?)?)
-        } else { None };
+            for start in 0..starts {
+                values.extend(text_position_values(start, tokens)?);
+            }
+            Some(transfers::to_cuda_on_stream(
+                ctx,
+                Tensor::from_i32(vec![starts, width], &values)?,
+            )?)
+        } else {
+            None
+        };
         let attention_shape = vec![
             tokens,
             ops::QWEN35_ATTENTION_Q_HEADS,
@@ -1139,8 +1227,8 @@ impl AttentionScratch {
                 && tokens > ops::QWEN35_MTP_DRAFT_STEPS + 1)
         {
             (
-                Some(zeros(ctx, fp8_cache_shape.clone(), DType::BF16)?),
-                Some(zeros(ctx, fp8_cache_shape, DType::BF16)?),
+                Some(zeros(ctx, fp8_cache_shape.clone(), storage)?),
+                Some(zeros(ctx, fp8_cache_shape, storage)?),
             )
         } else {
             (None, None)
@@ -1191,25 +1279,29 @@ impl AttentionScratch {
             projected_query_gate: zeros(
                 ctx,
                 vec![tokens, ops::QWEN35_ATTENTION_Q_PROJECTION_WIDTH],
-                DType::BF16,
+                storage,
             )?,
-            projected_key: zeros(
-                ctx,
-                vec![tokens, ops::QWEN35_ATTENTION_KV_WIDTH],
-                DType::BF16,
-            )?,
-            projected_value: zeros(
-                ctx,
-                vec![tokens, ops::QWEN35_ATTENTION_KV_WIDTH],
-                DType::BF16,
-            )?,
+            projected_key: zeros(ctx, vec![tokens, ops::QWEN35_ATTENTION_KV_WIDTH], storage)?,
+            projected_value: zeros(ctx, vec![tokens, ops::QWEN35_ATTENTION_KV_WIDTH], storage)?,
             positions: uploaded_positions.clone(),
             uploaded_positions,
             positions_are_image: false,
             image_positions: None,
-            query: zeros(ctx, attention_shape.clone(), DType::BF16)?,
-            gate: zeros(ctx, attention_shape.clone(), DType::BF16)?,
-            attention_output: zeros(ctx, attention_shape, DType::BF16)?,
+            query: zeros(ctx, attention_shape.clone(), storage)?,
+            query_fp16: if cache_dtype == Qwen35KvCacheDType::Fp16 && storage != DType::F16 {
+                Some(zeros(ctx, attention_shape.clone(), DType::F16)?)
+            } else {
+                None
+            },
+            gate: zeros(ctx, attention_shape.clone(), storage)?,
+            attention_output: zeros(ctx, attention_shape.clone(), storage)?,
+            attention_output_fp16: if cache_dtype == Qwen35KvCacheDType::Fp16
+                && storage != DType::F16
+            {
+                Some(zeros(ctx, attention_shape, DType::F16)?)
+            } else {
+                None
+            },
             fp8_scores: zeros(
                 ctx,
                 vec![
@@ -1291,13 +1383,22 @@ impl AttentionScratch {
         if let Some(table) = &self.position_table {
             let starts = table.shape().dims()[0];
             if start_position >= starts {
-                return Err(invalid("Qwen3.5 text position table index exceeds capacity"));
+                return Err(invalid(
+                    "Qwen3.5 text position table index exceeds capacity",
+                ));
             }
             let width = TEXT_POSITION_CHANNELS * self.tokens;
-            self.positions = CudaBuffer::from_tensor(table).map_err(Error::Cuda)?
-                .view(start_position * width * DType::I32.size_in_bytes(),
-                    width * DType::I32.size_in_bytes()).map_err(Error::Cuda)?
-                .as_tensor(Shape::new(vec![TEXT_POSITION_CHANNELS, self.tokens]), DType::I32)
+            self.positions = CudaBuffer::from_tensor(table)
+                .map_err(Error::Cuda)?
+                .view(
+                    start_position * width * DType::I32.size_in_bytes(),
+                    width * DType::I32.size_in_bytes(),
+                )
+                .map_err(Error::Cuda)?
+                .as_tensor(
+                    Shape::new(vec![TEXT_POSITION_CHANNELS, self.tokens]),
+                    DType::I32,
+                )
                 .map_err(Error::Cuda)?;
             self.positions_start = Some(start_position);
             self.positions_are_image = false;
@@ -1313,6 +1414,7 @@ impl AttentionScratch {
     }
 
     fn fp8_prefix_view(&self, key: bool, valid: usize) -> Result<Tensor> {
+        let storage = self.query.dtype();
         let tensor = if key {
             self.fp8_key_bf16.as_ref()
         } else {
@@ -1324,7 +1426,7 @@ impl AttentionScratch {
             valid,
             ops::QWEN35_ATTENTION_KV_HEADS,
             ops::QWEN35_ATTENTION_HEAD_DIM,
-            DType::BF16,
+            storage,
         )
     }
 
@@ -1352,6 +1454,7 @@ fn validate_request(
     request: &FullAttentionRequest<'_>,
     cache: &Qwen35AttentionCache,
 ) -> Result<usize> {
+    let storage = request.normalized_hidden.dtype();
     validate_geometry(request.geometry)?;
     validate_cache_device(ctx, cache)?;
     if cache.layer_index != request.layer_index || cache.geometry != request.geometry {
@@ -1377,14 +1480,14 @@ fn validate_request(
     validate_tensor(
         request.normalized_hidden,
         ctx,
-        DType::BF16,
+        storage,
         &[tokens, hidden_size],
         "normalized hidden",
     )?;
     validate_tensor(
         request.output,
         ctx,
-        DType::BF16,
+        storage,
         &[tokens, hidden_size],
         "mixer output",
     )?;
@@ -1402,6 +1505,7 @@ fn validate_attention_weights(
     weights: &DeviceAttentionWeights<DeviceStaticFp8Linear>,
     hidden_size: usize,
 ) -> Result<()> {
+    let storage = weights.q_norm.dtype();
     for (linear, input, output, label) in [
         (
             &weights.q_proj,
@@ -1433,14 +1537,14 @@ fn validate_attention_weights(
     validate_tensor(
         &weights.q_norm,
         ctx,
-        DType::BF16,
+        storage,
         &[ops::QWEN35_ATTENTION_HEAD_DIM],
         "zero-centered query norm",
     )?;
     validate_tensor(
         &weights.k_norm,
         ctx,
-        DType::BF16,
+        storage,
         &[ops::QWEN35_ATTENTION_HEAD_DIM],
         "zero-centered key norm",
     )
@@ -1487,6 +1591,7 @@ fn validate_cache_contract(
     }
     match (dtype, scales) {
         (Qwen35KvCacheDType::Bf16, None) => Ok(()),
+        (Qwen35KvCacheDType::Fp16, None) => Ok(()),
         (Qwen35KvCacheDType::Fp8Dynamic, None) => Ok(()),
         (Qwen35KvCacheDType::Fp8, Some(scales)) => validate_scales(scales),
         (Qwen35KvCacheDType::Fp8, None) => Err(invalid(
@@ -1495,6 +1600,9 @@ fn validate_cache_contract(
         (Qwen35KvCacheDType::Bf16, Some(_)) => Err(invalid(
             "Qwen3.6 BF16 KV cache must not carry fabricated FP8 scales",
         )),
+        (Qwen35KvCacheDType::Fp16, Some(_)) => {
+            Err(invalid("Qwen3.6 FP16 KV cache must not carry FP8 scales"))
+        }
         (Qwen35KvCacheDType::Fp8Dynamic, Some(_)) => Err(invalid(
             "Qwen3.6 dynamic FP8 KV cache must not carry fixed scales",
         )),
@@ -1792,39 +1900,63 @@ mod tests {
         let ctx = CudaContext::new_with_autotune(0, false).map_err(Error::Cuda)?;
         for capacity in [128, 2200, 8200] {
             for rows in 1..=4 {
-                let mut scratch = AttentionScratch::new(&ctx, rows, capacity,
-                    Qwen35KvCacheDType::Fp8Dynamic, DecoderPhase::Prefill)?;
-                let table = scratch.position_table.as_ref().expect("position table").clone();
+                let mut scratch = AttentionScratch::new(
+                    &ctx,
+                    rows,
+                    capacity,
+                    Qwen35KvCacheDType::Fp8Dynamic,
+                    DecoderPhase::Prefill,
+                )?;
+                let table = scratch
+                    .position_table
+                    .as_ref()
+                    .expect("position table")
+                    .clone();
                 let before = transfers::to_cpu(&table)?.as_i32()?.to_vec();
-                for start in [0,1,31,32,127,128,129,511,512,capacity-rows,0] {
-                    if start + rows > capacity { continue; }
-                    scratch.ensure_text_positions(&ctx,start)?;
-                    assert_eq!(transfers::to_cpu(&scratch.positions)?.as_i32()?,
-                        text_position_values(start, rows)?.as_slice());
+                for start in [0, 1, 31, 32, 127, 128, 129, 511, 512, capacity - rows, 0] {
+                    if start + rows > capacity {
+                        continue;
+                    }
+                    scratch.ensure_text_positions(&ctx, start)?;
+                    assert_eq!(
+                        transfers::to_cpu(&scratch.positions)?.as_i32()?,
+                        text_position_values(start, rows)?.as_slice()
+                    );
                     // Repeat the cached lookup, then change start again.
-                    scratch.ensure_text_positions(&ctx,start)?;
-                    assert_eq!(scratch.positions_start,Some(start));
+                    scratch.ensure_text_positions(&ctx, start)?;
+                    assert_eq!(scratch.positions_start, Some(start));
                 }
                 // Same-start text/image/text transitions cannot hit the wrong
                 // cached kind or write into the text table's selected view.
                 let plan = super::super::vision_input::ImagePositions {
-                    prompt: (0..capacity).map(|i| [i as u32, i as u32 + 1, i as u32 + 2]).collect(),
+                    prompt: (0..capacity)
+                        .map(|i| [i as u32, i as u32 + 1, i as u32 + 2])
+                        .collect(),
                     delta: 0,
                 };
                 for start in [0, capacity - rows, 0] {
                     scratch.ensure_text_positions(&ctx, start)?;
                     scratch.ensure_image_positions(&ctx, start, &plan)?;
-                    assert_eq!(transfers::to_cpu(&scratch.positions)?.as_i32()?,
-                        plan.values(start, rows)?.as_slice());
+                    assert_eq!(
+                        transfers::to_cpu(&scratch.positions)?.as_i32()?,
+                        plan.values(start, rows)?.as_slice()
+                    );
                     scratch.ensure_text_positions(&ctx, start)?;
-                    assert_eq!(transfers::to_cpu(&scratch.positions)?.as_i32()?,
-                        text_position_values(start, rows)?.as_slice());
+                    assert_eq!(
+                        transfers::to_cpu(&scratch.positions)?.as_i32()?,
+                        text_position_values(start, rows)?.as_slice()
+                    );
                 }
-                assert_eq!(transfers::to_cpu(&table)?.as_i32()?,before.as_slice());
-                assert!(scratch.ensure_text_positions(&ctx,capacity-rows+1).is_err());
-                println!("{}",serde_json::json!({"schema":"apxinf.verify.position_table.v1",
+                assert_eq!(transfers::to_cpu(&table)?.as_i32()?, before.as_slice());
+                assert!(scratch
+                    .ensure_text_positions(&ctx, capacity - rows + 1)
+                    .is_err());
+                println!(
+                    "{}",
+                    serde_json::json!({"schema":"apxinf.verify.position_table.v1",
                     "capacity":capacity,"rows":rows,"exact_positions":true,
-                    "table_readonly":true,"same_input_cosine":1.0}));
+                    "table_readonly":true,"same_input_cosine":1.0})
+                );
             }
         }
         Ok(())
@@ -1836,6 +1968,10 @@ mod tests {
         assert_eq!(
             cache_byte_range(4..9, Qwen35KvCacheDType::Bf16).unwrap(),
             (4 * row_bytes, 5 * row_bytes)
+        );
+        assert_eq!(
+            cache_byte_range(4..9, Qwen35KvCacheDType::Fp16).unwrap(),
+            cache_byte_range(4..9, Qwen35KvCacheDType::Bf16).unwrap(),
         );
         let fp8_row_bytes = 512 * DType::F8E4M3.size_in_bytes();
         assert_eq!(
@@ -1881,6 +2017,17 @@ mod tests {
                 .is_ok()
         );
         assert!(
+            validate_cache_contract(target_geometry(), 4_096, None, Qwen35KvCacheDType::Fp16,)
+                .is_ok()
+        );
+        assert!(validate_cache_contract(
+            target_geometry(),
+            4_096,
+            Some(scales),
+            Qwen35KvCacheDType::Fp16,
+        )
+        .is_err());
+        assert!(
             validate_cache_contract(target_geometry(), 4_096, None, Qwen35KvCacheDType::Fp8,)
                 .is_err()
         );
@@ -1921,19 +2068,47 @@ mod tests {
         let mut sessions = HashMap::new();
         for (phase, rows) in [(DecoderPhase::Prefill, 4), (DecoderPhase::Decode, 1)] {
             assert!(Qwen35Fp8AttentionBackend::projection_session(
-                &mut sessions, &ctx, 3, phase, rows, false,
-            ).unwrap().is_none());
+                &mut sessions,
+                &ctx,
+                3,
+                phase,
+                rows,
+                false,
+            )
+            .unwrap()
+            .is_none());
         }
         assert!(sessions.is_empty());
         let first = Qwen35Fp8AttentionBackend::projection_session(
-            &mut sessions, &ctx, 3, DecoderPhase::Prefill, 4, true,
-        ).unwrap().unwrap();
+            &mut sessions,
+            &ctx,
+            3,
+            DecoderPhase::Prefill,
+            4,
+            true,
+        )
+        .unwrap()
+        .unwrap();
         assert!(Qwen35Fp8AttentionBackend::projection_session(
-            &mut sessions, &ctx, 3, DecoderPhase::Prefill, 4, false,
-        ).unwrap().is_none());
+            &mut sessions,
+            &ctx,
+            3,
+            DecoderPhase::Prefill,
+            4,
+            false,
+        )
+        .unwrap()
+        .is_none());
         let next = Qwen35Fp8AttentionBackend::projection_session(
-            &mut sessions, &ctx, 3, DecoderPhase::Prefill, 4, true,
-        ).unwrap().unwrap();
+            &mut sessions,
+            &ctx,
+            3,
+            DecoderPhase::Prefill,
+            4,
+            true,
+        )
+        .unwrap()
+        .unwrap();
         assert!(Rc::ptr_eq(&first, &next));
         assert_eq!(sessions.len(), 1);
     }

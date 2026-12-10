@@ -233,3 +233,27 @@ unsafe extern "C" {
         bindings: *const EdgeBf16DecodeBindings,
     ) -> i32;
 }
+
+unsafe extern "C" {
+    pub(crate) fn apxinf_moe_edge_nvfp4_workspace_size_storage_f16(
+        spec: *const EdgeNvfp4Spec,
+        workspace_bytes: *mut usize,
+    ) -> i32;
+    pub(crate) fn apxinf_moe_edge_nvfp4_storage_f16(
+        runtime: Runtime,
+        spec: *const EdgeNvfp4Spec,
+        bindings: *const EdgeNvfp4Bindings,
+    ) -> i32;
+}
+
+unsafe extern "C" {
+    pub(crate) fn apxinf_moe_edge_bf16_decode_workspace_size_storage_f16(
+        spec: *const EdgeBf16DecodeSpec,
+        workspace_bytes: *mut usize,
+    ) -> i32;
+    pub(crate) fn apxinf_moe_edge_bf16_decode_storage_f16(
+        runtime: Runtime,
+        spec: *const EdgeBf16DecodeSpec,
+        bindings: *const EdgeBf16DecodeBindings,
+    ) -> i32;
+}

@@ -285,6 +285,7 @@ impl Qwen35Moe {
         kv_capacity: usize,
         execution: Qwen35ExecutionOptions,
     ) -> Result<Self> {
+        execution.validate().map_err(Error::Other)?;
         config.validate()?;
         let Device::Cuda(ordinal) = device else {
             return Err(Error::Other(
@@ -370,6 +371,7 @@ impl Qwen35Moe {
         tuning_path: Option<PathBuf>,
         kv_cache_scales: Option<KvCacheScales>,
     ) -> Result<Self> {
+        execution.validate().map_err(Error::Other)?;
         config.validate()?;
         let Device::Cuda(ordinal) = device else {
             return Err(Error::Other(
@@ -413,8 +415,11 @@ impl Qwen35Moe {
         execution: Qwen35ExecutionOptions,
         kv_cache_scales: Option<KvCacheScales>,
     ) -> Result<Self> {
+        execution.validate().map_err(Error::Other)?;
+        weights = weights.with_activation_storage(&ctx, execution.activation_storage)?;
         match (execution.kv_cache, kv_cache_scales) {
             (Qwen35KvCacheDType::Bf16, None) => {}
+            (Qwen35KvCacheDType::Fp16, None) => {}
             (Qwen35KvCacheDType::Fp8Dynamic, None) => {}
             (Qwen35KvCacheDType::Fp8, Some(_)) => {}
             (Qwen35KvCacheDType::Fp8, None) => {
@@ -425,6 +430,11 @@ impl Qwen35Moe {
             (Qwen35KvCacheDType::Bf16, Some(_)) => {
                 return Err(Error::Other(
                     "Qwen3.6 BF16 KV cache must not carry FP8 scales".into(),
+                ));
+            }
+            (Qwen35KvCacheDType::Fp16, Some(_)) => {
+                return Err(Error::Other(
+                    "Qwen3.6 FP16 KV cache must not carry FP8 scales".into(),
                 ));
             }
             (Qwen35KvCacheDType::Fp8Dynamic, Some(_)) => {
@@ -443,11 +453,18 @@ impl Qwen35Moe {
         let thor_bf16_decode_graphs =
             execution.uses_thor_bf16_decode_graphs(ctx.device_id(), ctx.caps().sm, kv_capacity);
         let decoder = Qwen35Decoder::with_execution(&config, thor_dynamic_fp8_decode)?
-            .with_bf16_decode_graphs(thor_bf16_decode_graphs);
+            .with_bf16_decode_graphs(thor_bf16_decode_graphs)
+            .with_storage(execution.activation_storage.tensor_dtype());
         let attention =
-            Qwen35Fp8AttentionBackend::with_kv_cache(&config, execution.kv_cache, kv_cache_scales)?;
+            Qwen35Fp8AttentionBackend::with_kv_cache(&config, execution.kv_cache, kv_cache_scales)?
+                .with_storage(execution.activation_storage.tensor_dtype());
         let target = Qwen35Session::new(&ctx, &decoder, &weights, attention, kv_capacity)?;
-        let mtp = Qwen35MtpRuntime::with_execution(&config, thor_dynamic_fp8_decode)?;
+        let mtp = Qwen35MtpRuntime::with_execution_and_draft_kv(
+            &config,
+            thor_dynamic_fp8_decode,
+            execution.draft_kv_cache,
+        )?
+        .with_storage(execution.activation_storage.tensor_dtype());
         let runtime = Qwen35MtpCoordinator::new(&ctx, target, mtp)?;
         ctx.synchronize().map_err(Error::Cuda)?;
 
@@ -932,6 +949,33 @@ impl Qwen35Moe {
             .ok_or_else(|| Error::Other("Qwen3.5 scalar prefill returned no token".into()))
     }
 
+    /// Diagnostic target logits at the live endpoint, without materializing all
+    /// prompt rows. Teacher-forcing comparisons use the same committed states.
+    #[doc(hidden)]
+    pub fn benchmark_teacher_force_logits(&mut self, tokens: &[u32]) -> Result<Tensor> {
+        if tokens.is_empty() {
+            return Err(Error::Other("teacher forcing requires input tokens".into()));
+        }
+        let output = if self.runtime.target().position() == 0 {
+            self.runtime
+                .target_mut()
+                .prefill(&self.ctx, &self.decoder, &self.weights, tokens)?
+        } else if tokens.len() == 1 {
+            self.runtime.target_mut().set_decode_in_place(true);
+            self.runtime
+                .target_mut()
+                .decode(&self.ctx, &self.decoder, &self.weights, tokens[0])?
+        } else {
+            self.runtime.target_mut().append_prefill(
+                &self.ctx,
+                &self.decoder,
+                &self.weights,
+                tokens,
+            )?
+        };
+        Ok(output.logits)
+    }
+
     /// Continue exact scalar greedy decode from a measured prefill result.
     #[doc(hidden)]
     pub fn benchmark_scalar_decode(
@@ -1080,6 +1124,11 @@ impl Qwen35Moe {
         if prompt.is_empty() {
             return Err(Error::Other("Qwen3.5 generation requires a prompt".into()));
         }
+        if request.input.image.is_some() && self.runtime.draft_kv_cache().is_half() {
+            return Err(Error::Other(
+                "BF16 MTP draft KV currently supports text prompts only".into(),
+            ));
+        }
         if let Some(error) = self.reset_error.take() {
             return Err(Error::Other(format!(
                 "Qwen3.5 session reset failed before inference: {error}"
@@ -1118,7 +1167,8 @@ impl Qwen35Moe {
                 prompt,
                 request.input.reusable_prefix_tokens,
                 request.options,
-            )?.first_token
+            )?
+            .first_token
         };
         let first = GeneratedToken {
             token_id: first_token,
@@ -1255,7 +1305,10 @@ impl Qwen35Moe {
         let output =
             CudaBuffer::alloc_zeros_async(total_bytes, self.ctx.device_id(), self.ctx.stream())
                 .map_err(Error::Cuda)?
-                .as_tensor(Shape::new(vec![rows, self.vocab_size]), DType::BF16)
+                .as_tensor(
+                    Shape::new(vec![rows, self.vocab_size]),
+                    self.weights.embedding.dtype(),
+                )
                 .map_err(Error::Cuda)?;
         *self.decode_logits_cache.borrow_mut() = Some((rows, output.clone()));
         Ok(output)
@@ -1269,9 +1322,9 @@ impl Qwen35Moe {
             .copied()
             .ok_or_else(|| Error::Other("Qwen3.5 logits output must be rank-2".into()))?;
         let (row_bytes, _) = decode_logits_layout(rows, self.vocab_size)?;
-        if output.dtype() != DType::BF16
+        if output.dtype() != self.weights.embedding.dtype()
             || output.shape().dims() != [rows, self.vocab_size]
-            || logits.dtype() != DType::BF16
+            || logits.dtype() != self.weights.embedding.dtype()
             || logits.shape().dims() != [1, self.vocab_size]
             || row >= rows
         {
@@ -1283,7 +1336,10 @@ impl Qwen35Moe {
             .map_err(Error::Cuda)?
             .view(row * row_bytes, row_bytes)
             .map_err(Error::Cuda)?
-            .as_tensor(Shape::new(vec![1, self.vocab_size]), DType::BF16)
+            .as_tensor(
+                Shape::new(vec![1, self.vocab_size]),
+                self.weights.embedding.dtype(),
+            )
             .map_err(Error::Cuda)?;
         transfers::copy_cuda_to_cuda(&self.ctx, logits, &destination)
     }
@@ -1432,7 +1488,9 @@ impl LlmTrait for Qwen35Moe {
     }
 
     fn capabilities(&self) -> LlmCapabilities {
-        if self.vision.is_some() || self.vision_source.is_some() {
+        if self.weights.embedding.dtype() != DType::F16
+            && (self.vision.is_some() || self.vision_source.is_some())
+        {
             LlmCapabilities::VISION
         } else {
             LlmCapabilities::TEXT_ONLY
@@ -1487,6 +1545,11 @@ impl LlmTrait for Qwen35Moe {
             )));
         }
         if input.image.is_some() {
+            if self.weights.embedding.dtype() == DType::F16 {
+                return Err(Error::Other(
+                    "FP16 storage currently supports text-only inputs".into(),
+                ));
+            }
             return self.prefill_image(input);
         }
         self.runtime

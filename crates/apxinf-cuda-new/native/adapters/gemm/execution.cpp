@@ -167,8 +167,8 @@ void validate_spec(const apxinf::gemm::Spec& spec) {
                     "NVFP4 K must be a multiple of the block size");
     }
   } else if (spec.quantization == APXINF_GEMM_QUANT_BLOCK_SCALED_WEIGHT) {
-    if (spec.a_dtype != APXINF_DTYPE_BF16 || spec.b_dtype != APXINF_DTYPE_E2M1_PAIR ||
-        spec.output_dtype != APXINF_DTYPE_BF16 || spec.accumulation_dtype != APXINF_DTYPE_F32 ||
+    if ((spec.a_dtype != APXINF_DTYPE_BF16 && spec.a_dtype != APXINF_DTYPE_F16) || spec.b_dtype != APXINF_DTYPE_E2M1_PAIR ||
+        spec.output_dtype != spec.a_dtype || spec.accumulation_dtype != APXINF_DTYPE_F32 ||
         spec.semantic != APXINF_GEMM_SEMANTIC_GEMM ||
         (spec.b_layout != APXINF_GEMM_LAYOUT_NK && spec.b_layout != APXINF_GEMM_LAYOUT_NVFP4_N128_K64) ||
         spec.sf_vec_size != 16 || spec.k % 16 != 0 ||

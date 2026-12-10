@@ -282,6 +282,7 @@ fn normalize_mrope_cache(ctx: &CudaContext, args: MropeCacheArgs<'_>) -> Result<
 }
 
 fn normalize_multimodal(ctx: &CudaContext, args: MultimodalRopeArgs<'_>) -> Result<Normalized> {
+    let storage = crate::ops::mlp::storage_dtype(args.data)?;
     let dims = args.data.shape().dims();
     if dims.len() != 3 {
         return Err(invalid("multimodal RoPE expects [tokens, heads, head_dim]"));
@@ -307,12 +308,12 @@ fn normalize_multimodal(ctx: &CudaContext, args: MultimodalRopeArgs<'_>) -> Resu
         i32::try_from(value)
             .map_err(|_| invalid("multimodal RoPE dimension exceeds native limits"))?;
     }
-    let data = tensor_storage(ctx, args.data, DType::BF16, tokens * heads * head_dim)?;
+    let data = tensor_storage(ctx, args.data, storage, tokens * heads * head_dim)?;
     let positions = tensor_storage(ctx, args.positions, DType::I32, tokens * 3)?;
     let spec = abi::Spec {
         version: abi::SPEC_VERSION,
         semantic: 4,
-        dtype: 2,
+        dtype: if storage == DType::F16 { 1 } else { 2 },
         has_bias: 0,
         layout: abi::LAYOUT_IN_PLACE,
         cache_write: abi::CACHE_WRITE_NONE,

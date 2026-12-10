@@ -61,9 +61,10 @@ pub use gdn::{
     gdn_causal_conv_forward, gdn_causal_conv_step, gdn_causal_conv_verify, gdn_chunk_scan,
     gdn_continue, gdn_conv_prepare, gdn_decay_and_beta, gdn_first_prefill, gdn_gated_norm,
     gdn_l2_normalize_heads, gdn_l2_normalize_heads_seq, gdn_prefill, gdn_prefill_workspace_bytes,
-    gdn_prepare_prefill, gdn_recurrent_step, gdn_recurrent_verify, gdn_recurrent_verify_from_source, gdn_state_elements,
-    GdnChunkScanArgs, GdnChunkScanInput, GdnContinuationArgs, GdnDecayAndBetaArgs,
-    GdnFirstPrefillArgs, GdnGate, GdnGatedNormArgs, GdnQuantizedOutput,
+    gdn_prepare_prefill, gdn_recurrent_step, gdn_recurrent_verify,
+    gdn_recurrent_verify_from_source, gdn_state_elements, GdnChunkScanArgs, GdnChunkScanInput,
+    GdnContinuationArgs, GdnDecayAndBetaArgs, GdnFirstPrefillArgs, GdnGate, GdnGatedNormArgs,
+    GdnQuantizedOutput,
 };
 pub use gemm::{
     gemm, gemm_bias, gemm_bias_gelu, gemm_bias_residual, gemm_geglu, gemm_gelu_exact, gemm_swiglu,
@@ -100,9 +101,9 @@ pub use preprocess::{
     transpose_pad_channels, vision_position, vision_position_staged, VisionPositionArgs,
 };
 pub use quantization::{
-    block_quantize, block_scale_buffer_bytes, pack_block_scales, quantization, quantize_per_tensor,
-    BlockQuantizationArgs, BlockQuantizationSemantic, PackBlockScalesArgs, QuantizationArgs,
-    QuantizationSemantic, ScaleLayout,
+    block_quantize, block_scale_buffer_bytes, cast, pack_block_scales, quantization,
+    quantize_per_tensor, BlockQuantizationArgs, BlockQuantizationSemantic, PackBlockScalesArgs,
+    QuantizationArgs, QuantizationSemantic, ScaleLayout,
 };
 pub use qwen35_attention::{
     decode_cache_element, encode_cache_element, qwen35_attention_draft_cache,
@@ -120,11 +121,11 @@ pub use qwen35_attention::{
     QWEN35_KV_CACHE_BLOCK_TOKENS, QWEN35_SUFFIX_FMHA_AVAILABLE,
 };
 pub use qwen35_mixers::{
-    qwen35_gdn_decode, qwen35_gdn_prefill, qwen35_gdn_verify_from_source, Qwen35GdnCakeScratch, Qwen35GdnCoreWeights,
-    Qwen35GdnDecodeArgs, Qwen35GdnDecodeScratch, Qwen35GdnPrefillArgs, Qwen35GdnPrefillScratch,
-    Qwen35GdnState, Qwen35GdnStateCheckpoints, QWEN35_GDN_CONV_WIDTH, QWEN35_GDN_EPSILON,
-    QWEN35_GDN_HEAD_DIM, QWEN35_GDN_KEY_HEADS, QWEN35_GDN_QKV_WIDTH, QWEN35_GDN_Q_WIDTH,
-    QWEN35_GDN_SCAN_CHUNK, QWEN35_GDN_VALUE_HEADS, QWEN35_GDN_VALUE_WIDTH,
+    qwen35_gdn_decode, qwen35_gdn_prefill, qwen35_gdn_verify_from_source, Qwen35GdnCakeScratch,
+    Qwen35GdnCoreWeights, Qwen35GdnDecodeArgs, Qwen35GdnDecodeScratch, Qwen35GdnPrefillArgs,
+    Qwen35GdnPrefillScratch, Qwen35GdnState, Qwen35GdnStateCheckpoints, QWEN35_GDN_CONV_WIDTH,
+    QWEN35_GDN_EPSILON, QWEN35_GDN_HEAD_DIM, QWEN35_GDN_KEY_HEADS, QWEN35_GDN_QKV_WIDTH,
+    QWEN35_GDN_Q_WIDTH, QWEN35_GDN_SCAN_CHUNK, QWEN35_GDN_VALUE_HEADS, QWEN35_GDN_VALUE_WIDTH,
 };
 pub use qwen35_mtp::{qwen35_mtp_accept, Qwen35MtpAcceptArgs, QWEN35_MTP_ACCEPT_OUTPUT_I32};
 pub use qwen35_mtp::{

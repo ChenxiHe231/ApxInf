@@ -17,8 +17,8 @@ constexpr uint32_t kProviderCustom = 4;
 bool supports_weight_only(const Spec& s) {
   return s.semantic == APXINF_GEMM_SEMANTIC_GEMM &&
       s.quantization == APXINF_GEMM_QUANT_BLOCK_SCALED_WEIGHT &&
-      s.a_dtype == APXINF_DTYPE_BF16 && s.b_dtype == APXINF_DTYPE_E2M1_PAIR &&
-      s.output_dtype == APXINF_DTYPE_BF16 && s.accumulation_dtype == APXINF_DTYPE_F32 &&
+      (s.a_dtype == APXINF_DTYPE_BF16 || s.a_dtype == APXINF_DTYPE_F16) && s.b_dtype == APXINF_DTYPE_E2M1_PAIR &&
+      s.output_dtype == s.a_dtype && s.accumulation_dtype == APXINF_DTYPE_F32 &&
       s.b_layout == APXINF_GEMM_LAYOUT_NK && s.numerics == APXINF_GEMM_NUMERICS_DEFAULT &&
       s.sf_vec_size == 16 && s.m > 0 && s.n > 0 && s.k > 0 &&
       s.n % 128 == 0 && s.k % 64 == 0;
@@ -26,6 +26,7 @@ bool supports_weight_only(const Spec& s) {
 bool supports_weight_only_tiled(const Spec& s) {
   auto canonical = s;
   canonical.b_layout = APXINF_GEMM_LAYOUT_NK;
+  if (s.a_dtype == APXINF_DTYPE_F16 && s.output_dtype == APXINF_DTYPE_F16) canonical.a_dtype=canonical.output_dtype=APXINF_DTYPE_BF16;
   return s.b_layout == APXINF_GEMM_LAYOUT_NVFP4_N128_K64 &&
       supports_weight_only(canonical) && s.alpha_is_unit && s.output_scale_is_unit;
 }
@@ -412,7 +413,7 @@ bool supports_cutlass_nvfp4(const Spec& spec) {
       spec.quantization != APXINF_GEMM_QUANT_NVFP4_BLOCK ||
       spec.a_dtype != APXINF_DTYPE_E2M1_PAIR ||
       spec.b_dtype != APXINF_DTYPE_E2M1_PAIR ||
-      spec.output_dtype != APXINF_DTYPE_BF16) {
+      (spec.output_dtype != APXINF_DTYPE_BF16 && spec.output_dtype != APXINF_DTYPE_F16)) {
     return false;
   }
   // Tactic 0 carries the tightest shape constraints. Gating on it keeps every

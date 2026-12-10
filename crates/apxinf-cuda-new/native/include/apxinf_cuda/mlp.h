@@ -72,6 +72,55 @@ apxinf_status_t apxinf_nvfp4_a16_blackwell_gemv(
     const void* global_scale, void* output, int64_t n, int64_t k, int64_t rows,
     apxinf_cuda_stream_t stream);
 
+/* Fixed IEEE-half storage variants; recurrence remains FP32. */
+apxinf_status_t apxinf_new_rms_norm_bf16_storage_f16(const void* input, const void* weight,
+                                     void* output, int64_t rows, int64_t width,
+                                     float epsilon,
+                                     apxinf_cuda_stream_t stream);
+
+apxinf_status_t apxinf_new_add_rms_norm_bf16_storage_f16(
+    const void* addend, void* residual, const void* weight, void* normalized,
+    float epsilon, apxinf_cuda_stream_t stream);
+
+apxinf_status_t apxinf_swiglu_bf16_storage_f16(const void* fused_gate_up, void* output,
+                                   int64_t rows, int64_t width,
+                                   apxinf_cuda_stream_t stream);
+
+apxinf_status_t apxinf_swiglu_split_bf16_storage_f16(
+    const void* gate, const void* up, void* output, int64_t rows,
+    int64_t width, apxinf_cuda_stream_t stream);
+
+apxinf_status_t apxinf_swiglu_bf16_round_product_storage_f16(
+    const void* fused_gate_up, void* output, int64_t rows, int64_t width,
+    apxinf_cuda_stream_t stream);
+
+apxinf_status_t apxinf_new_add_bf16_storage_f16(const void* addend, void* accumulator,
+                                int64_t count, apxinf_cuda_stream_t stream);
+
+apxinf_status_t apxinf_quantize_fp8_per_tensor_storage_f16(const void* input, void* output,
+                                               int64_t count,
+                                               float input_scale,
+                                               apxinf_cuda_stream_t stream);
+
+apxinf_status_t apxinf_bf16_gemv_storage_f16(const void* activation, const void* weight,
+                                 void* output, int64_t n, int64_t k,
+                                 apxinf_cuda_stream_t stream);
+
+apxinf_status_t apxinf_fp8_gemv_storage_f16(const void* weight, const void* activation,
+                                void* output, int64_t n, int64_t k,
+                                float alpha, apxinf_cuda_stream_t stream);
+
+apxinf_status_t apxinf_nvfp4_gemv_storage_f16(const void* weight, const void* weight_scales,
+                                  const void* activation,
+                                  const void* activation_scales, void* output,
+                                  int64_t n, int64_t k, float alpha,
+                                  apxinf_cuda_stream_t stream);
+
+apxinf_status_t apxinf_nvfp4_a16_blackwell_gemv_storage_f16(
+    const void* activation, const void* qweights, const void* block_scales,
+    const void* global_scale, void* output, int64_t n, int64_t k, int64_t rows,
+    apxinf_cuda_stream_t stream);
+
 #ifdef __cplusplus
 }
 #endif
