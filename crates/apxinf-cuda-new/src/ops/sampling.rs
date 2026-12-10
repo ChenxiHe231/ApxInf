@@ -11,6 +11,10 @@ pub use suppress::suppress_logits;
 
 /// Device argmax. `remap`, when present, maps the winning local column to the
 /// token id written to `index`; without it, `index` receives the column index.
+/// The remapped branch preserves the legacy strided-lane tie/NaN rules.
+/// Qualified prepared sessions own up to 64KiB of private scratch. Preparation
+/// allocates it once; captures retain scratch and bindings. Other scopes use
+/// the existing zero-workspace implementation.
 pub struct ArgmaxArgs<'a> {
     pub logits: &'a Tensor,
     pub index: &'a Tensor,
@@ -61,6 +65,68 @@ fn tensor_buffer(
     Ok(buffer)
 }
 
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+struct RemapExecutionKey {
+    device: usize,
+    stream: usize,
+    count: usize,
+}
+struct RemapExecution {
+    scratch: Option<CudaBuffer>,
+}
+// A captured launch owns both its private prepared scratch and live bindings.
+#[allow(dead_code)]
+struct RemapCaptureBindings {
+    logits: CudaBuffer,
+    remap: CudaBuffer,
+    index: CudaBuffer,
+    execution: std::rc::Rc<RemapExecution>,
+}
+fn prepared_remap(ctx: &CudaContext, count: usize) -> Result<Option<std::rc::Rc<RemapExecution>>> {
+    use crate::workspace;
+    if !workspace::has_active_session() {
+        return Ok(None);
+    }
+    let key = RemapExecutionKey {
+        device: ctx.device_id(),
+        stream: ctx.stream().handle() as usize,
+        count,
+    };
+    let execution = if let Some(hit) = workspace::lookup_execution(&key) {
+        hit
+    } else if workspace::may_prepare_native_resources() {
+        let mut bytes = 0u64;
+        unsafe {
+            status::check(
+                elementwise_abi::apxinf_elementwise_argmax_remap_workspace_size(
+                    ctx.runtime(),
+                    count as u32,
+                    &mut bytes,
+                ),
+            )?;
+        }
+        if bytes == 0 {
+            return Ok(None);
+        }
+        let bytes = usize::try_from(bytes)
+            .map_err(|_| Error::Other("remapped argmax workspace overflow".into()))?;
+        if bytes > 65536 {
+            return Err(Error::Other(
+                "remapped argmax workspace exceeds fixed budget".into(),
+            ));
+        }
+        // Preparation only; OOM records the zero-workspace baseline choice.
+        let scratch = CudaBuffer::try_alloc(bytes, ctx.device_id()).map_err(Error::Cuda)?;
+        let execution = std::rc::Rc::new(RemapExecution { scratch });
+        workspace::store_execution(key, execution.clone());
+        execution
+    } else {
+        return Ok(None);
+    };
+    workspace::use_execution(&execution)?;
+    Ok(Some(execution))
+}
+
 /// Index of the largest logit, reduced on device. Input dtype is inferred from
 /// `logits`; the current kernel supports BF16 and rejects other dtypes.
 pub fn argmax(ctx: &CudaContext, args: ArgmaxArgs<'_>) -> Result<()> {
@@ -74,6 +140,36 @@ pub fn argmax(ctx: &CudaContext, args: ArgmaxArgs<'_>) -> Result<()> {
     let index = tensor_buffer(ctx, args.index, DType::I32, 1, "index")?;
     if let Some(remap) = args.remap {
         let remap = tensor_buffer(ctx, remap, DType::I32, count, "remap")?;
+        if let Some(execution) = prepared_remap(ctx, count)? {
+            if crate::workspace::is_capturing() {
+                crate::workspace::retain_resource(&std::rc::Rc::new(RemapCaptureBindings {
+                    logits: logits.clone(),
+                    remap: remap.clone(),
+                    index: index.clone(),
+                    execution: execution.clone(),
+                }));
+            }
+            if let Some(scratch) = &execution.scratch {
+                crate::workspace::validate_capture_target(
+                    ctx.device_id(),
+                    ctx.stream().handle() as usize,
+                )?;
+                return unsafe {
+                    status::check(
+                        elementwise_abi::apxinf_elementwise_argmax_remap_with_workspace_bf16(
+                            ctx.runtime(),
+                            logits.ptr(),
+                            count as u32,
+                            remap.ptr(),
+                            index.ptr(),
+                            scratch.ptr(),
+                            scratch.len() as u64,
+                            ctx.stream().handle(),
+                        ),
+                    )
+                };
+            }
+        }
         unsafe {
             status::check(elementwise_abi::apxinf_elementwise_argmax_remap_bf16(
                 logits.ptr(),

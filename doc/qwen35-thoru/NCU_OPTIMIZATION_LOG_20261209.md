@@ -758,3 +758,80 @@ launch spans against preallocated baseline:2warm3measure,>1.5x at131712 and
 ownership and native2warm5ABBA with clock observability; formal2warm10 and paired
 profiles require E2E benefit. The ideal selection-elimination proxy is1.07%,
 not an expected gain or a percentage to add across versions.
+
+
+### D12 result: accepted E2E gain, exact serving output
+
+The production-flags standalone gate passed20lengths*9patterns, readonly,
+canaries and Graph. At131712 the eager launch span improved~21.57x. Native
+prepared-session tests covered exact legacy ties/IEEE cases, live input mutation,
+rebinding and graph ownership after session/input-owner drop. Nine native tests
+passed; compute-sanitizer memcheck reported0errors. Private scratch is outside
+the activation arena, allocated only during preparation; OOM records the legacy
+choice. Native L1 qualification is CUDA>=13.2, SM110/20SM and65536<=N<=262144.
+Other domains/eager/unprepared calls retain the original path.
+
+Formal default-enabled product vs frozen fastest accepted combined baseline
+(D02 plus independently accepted packed LM-head restoration),2warm10ABBA:
+
+| Metric | Frozen baseline | D12 product |
+| --- | ---: | ---: |
+| Median request total_ms |9236.739543|9095.316812|
+| Median TTFT_ms |495.542226|491.018911|
+| Median decode_ms |8745.381067|8603.035059|
+| Measured samples |20|20|
+
+Request latency decreases1.531089%; forward/reverse gains1.569353%/1.587730%,
+bootstrap95%gain interval[0.674260%,2.692964%]. Every48iteration retained digest
+f97f0c7098397a25,344rounds/1032proposals/679accepted/1376verified/depth344each.
+Both77-choice recipe sets, hugepage count and frequency policy remained unchanged.
+Initial cached-prefix construction is excluded; total_ms is the generation API
+request, including prefix restoration/new4096-token prefill/1024-token generation
+and finalization. It is not an HTTP/tokenizer measurement. First token is TTFT;
+1023subsequent intervals form Decode. No percentages are added across versions.
+
+Paired decode NSYS confirms1014old remapped-selection calls become1014partial+
+1014finish calls; all other kernel launch counts are unchanged. BF16[131712]
+→uint2[17,256] private partials→I32[1] remapped token. Original singleCTA median
+100.736us; two-stage joined median4.864us, including the inter-stage gap.
+Cumulative selection span102.268192→5.171328ms (−97.096864ms). Activity intervals
+are merged across streams and memcpy/memset: span9126.066→8982.149ms, union
+8287.983→8205.925ms, uncovered gaps838.083→776.223ms. This one diagnostic pair
+supports the mechanism; do not attribute the entire native141.423ms difference
+solely to the selection kernels or claim a proven cause for the remaining time.
+
+Full representative NCU covers the old kernel and both new stages:
+
+| Kernel | Grid | SM throughput% | Generic memory throughput% |
+| --- | --- | ---: | ---: |
+| Original remap |1CTA|0.29|0.13|
+| Chunk partial |17CTAs|7.54|4.33|
+| Final merge |1CTA|0.40|0.43|
+
+Percentages use the kernel's elapsed-time device-wide peak denominator. Tiny
+final reductions have little parallel work; low percentages do not prove unused
+LPDDR bandwidth can speed them up. Generic memory throughput is not LPDDR
+utilization. Replay observed clocks differ(~431/480/396MHz), so replay durations
+are excluded from acceptance. Occupancy-derived invalid counters are not used.
+
+Product SHA256:c853ba6a9aeb3b0dbdb27d859131e4dc924b6c14bcc0a9489fa15e15372e2cac;
+baseline:a2631b18475a47e42e775b7048c885e52b109f1a58a28a7693644c300c663ff1.
+All9built source/test/doc hashes match the submitted candidate. Frozen recipe
+choices74+3head choices are re-keyed only to the actual build identity; no tuning.
+
+Reproduce on Thor-3 under the canonical BoardLease using the preserved controller
+and scripts in `/home/wwxq/users/ChenxiHe231/work/qwen36-ncu-opt-d12/run-20261210`:
+`run-d12-product.sh SOURCE NEW_RUN` performs native tests/memcheck,2warm10ABBA,
+identity/recipe gates, full NCU for all changed kernel types, and decode NSYS.
+Do not rerun into an existing run. The generation command uses the shared
+`/home/wwxq/public/models/Qwen3.6-35B-A3B-NVFP4`, explicit frozen tuning directory,
+`--warmups 2 --repeats 10 --max-new 1024`; the retained driver fixes16384cached+
+4096new input, dynamic FP8 KV, MTP3, EOSoff and CUDA Graphs. Operator contracts:
+`cargo test --locked --release -p apxinf-cuda-new --test argmax_remap_prepared --test qwen35_dynamic_attention -- --nocapture --test-threads=1`.
+
+Raw full NCU/NSYS, SQLite, native logs, source audit, compiler/build identities,
+clock samples and hashes are kept under that run and local
+`devlocal/qwen36-ncu-opt/evidence/thor3-d12/product` until2027-01-09. The compact
+committed evidence is `optimization-history/evidence/20261210-d12-summary.json`.
+This accepts the requested16384+4096→1024case; other serving distributions have
+not received model-level performance acceptance. Continue with independent D14.

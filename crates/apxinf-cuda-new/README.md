@@ -506,3 +506,17 @@ and its existing GEMM alias. Kernel/provider/configuration IDs, mathematical
 contracts and policy/resource limits are unchanged. Later native edits disable
 these entries automatically; this is not a general build-ID override. Recipe
 files and their curated checksums remain unchanged.
+
+
+The fixed remapped BF16 argmax retains its historical selection rule: each of
+256 strided logical lanes keeps its first maximum, then the packed ordered-float/
+index reduction chooses among those lane winners. NaNs, infinities and signed
+zeros retain that rule. On CUDA13.2+ SM110/20-SM devices, prepared sessions use
+parallel8192-column chunks for65536–262144logits. An execution owns at most64KiB
+of private scratch, separate from the activation arena; preparation allocates
+it and OOM records the existing zero-workspace baseline. Eager calls and an
+unprepared cache miss keep the baseline. Enqueue allocates no CUDA storage.
+Captures retain scratch and all bindings, including after the session is dropped;
+rebound graphs enqueue serially on their bound stream. The public `ArgmaxArgs`
+API and non-remapped argmax are unchanged. This fixed specialization has no
+recipe or autotuning configuration.
