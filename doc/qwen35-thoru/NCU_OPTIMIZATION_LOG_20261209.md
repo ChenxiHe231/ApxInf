@@ -588,7 +588,7 @@ must compare against this restored fastest valid path.
 
 Registered before export. FC1 remains the largest MoE hotspot. Its paired NCU
 shows168registers/thread,384threads and231424B shared memory, one CTA/SM and
-about0.09eligible warps/cycle. The old intrusive full-decode11804ms kernel sum
+about0.09eligible warps/cycle. The old intrusive full-decode1804.027ms kernel sum
 is not a critical-path fraction. The numeric Amdahl ceiling remains unknown;
 FC1 elimination is bounded by the enclosing FFN stage, and E2E decides benefit.
 
@@ -709,3 +709,52 @@ Require three-block residency and every long-size median>1.03x before native
 screening. Budget60minutes to first signal; no layout sweep or repeated closed
 split/score-padding configurations. The old kernel-sum proxy is below7% of the
 request and is not a critical-path fraction; only E2E can accept a gain.
+
+
+### D11 result: operator gain, no accepted E2E gain
+
+The first isolated probe incorrectly reused --use_fast_math, absent from the
+production command. It used86registers and two blocks/SM on both variants;
+retain it as unqualified evidence. The corrected production flags gave80regs
+on both, dynamic shared77440→76416B and two→three blocks/SM. Long-case median
+speedups were1.090510/1.086244/1.106169/1.102723/1.106640x. Nineteen additional
+lengths passed exact FP32partials/BF16output, finite/readonly/canaries/Graph;
+16K/32K/64K anchors improved1.093942/1.097431/1.095799x. Eight native tests
+passed after migrating one stale output-gate test call. No threshold was changed.
+
+Native2warm3ABBA failed:9142.076251→9192.166440ms pooled medians,
+0.5479% regression. Forward gain−1.331353%, reverse+0.203578%. Every iteration
+kept f97f0c7098397a25,344rounds/1032proposals/679accepted/1376verified.
+Baseline leg medians drifted9095.687705→9202.809598ms; a partial clock monitor
+reported SM/memory clocks unavailable. No causal clock explanation is claimed.
+The operator speedup did not establish repeatable E2E benefit. Close D11;
+no formal model matrix, gain NCU or product commit. The default-enabled proposal
+was prepared locally but not run/accepted and is removed. Keep source/artifacts.
+
+Correction: the earlier D06 probe also used fast-math and therefore did not
+validate production math flags. Its old negative result is limited to that probe;
+D06 remains closed and was not repeated. A transcribed FC1 label also joined
+"FC1" and "1804.027ms" into11804ms; corrected above using the original tables.
+
+## D12 — parallel remapped argmax preserving legacy selection semantics
+
+Registered before timing. The old decode trace has1014single-CTA remapped
+argmax calls totaling102.186912ms, approximately1.0684%phase wall; representative
+SM/generic memory throughput0.29%/0.14%. The actual shortlist has131712BF16
+logits. Test8192-column chunks in parallel, followed by a second merge.
+
+Preserve the legacy algorithm exactly: each of256logical lanes retains its
+first maximum by strict greater-than while scanning a strided subsequence;
+merge chunk winners in ascending order for that same logical lane, then apply
+the original ordered-float/index packed maximum across lane winners and remap.
+This is not a global highest-index tie policy. Preserve NaNs, infinities and
+signed-zero effects. Two-stage scratch is chunks*256*8B, intended only inside
+an existing prepared session; short/eager calls retain the legacy path.
+
+Budget60minutes to first signal. Check exact legacy outputs for random/tied/
+NaN/Inf/zero/chunk-tail cases, readonly/canaries and Graph. Time actual eager
+launch spans against preallocated baseline:2warm3measure,>1.5x at131712 and
+248320 and positive across large sizes. Only then implement prepared-resource
+ownership and native2warm5ABBA with clock observability; formal2warm10 and paired
+profiles require E2E benefit. The ideal selection-elimination proxy is1.07%,
+not an expected gain or a percentage to add across versions.

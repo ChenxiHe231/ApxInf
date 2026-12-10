@@ -304,7 +304,7 @@ fn dynamic_fp8_decode_matches_quantized_reference_across_splits() {
         .unwrap()
         .as_tensor(Shape::new(vec![16, 256]), DType::BF16)
         .unwrap();
-    ops::apply_output_gate(&ctx, &out2d, &gate2d).unwrap();
+    ops::apply_output_gate(&ctx, ops::OutputGateArgs::new(&out2d, &gate2d)).unwrap();
     ctx.synchronize().unwrap();
     assert_eq!(
         transfers::to_cpu(&gated).unwrap().as_bf16().unwrap(),
@@ -708,10 +708,12 @@ fn dynamic_decode_preserves_tiny_value_scale() {
 
 // The MTP verifier reads rows causally: row r of an R-row call must equal a
 // single-row decode at valid-R+1+r, including splits fully masked for early rows.
-#[test]
-fn dynamic_multi_row_matches_single_row_decode() {
+fn check_dynamic_multi_row_matches_single_row_decode(
+    tokens: usize,
+    row_counts: std::ops::RangeInclusive<usize>,
+    valid_lengths: &[usize],
+) {
     let ctx = CudaContext::new(0).unwrap();
-    let tokens = 520;
     let kh = patterned_bf16(tokens * 512, 37, 251, 96.0);
     let vh = patterned_bf16(tokens * 512, 53, 241, 80.0);
     let key = ordered_to_cuda(&Tensor::from_bf16(vec![tokens, 2, 256], &kh).unwrap(), 0).unwrap();
@@ -753,8 +755,8 @@ fn dynamic_multi_row_matches_single_row_decode() {
         let out = transfers::to_cpu(&out).unwrap();
         out.as_bf16().unwrap().iter().map(|v| v.to_f32()).collect()
     };
-    for rows in 2..=4 {
-        for valid in [rows, 33, 129, 130, 131, 257, 258, 259, 513, 520] {
+    for rows in row_counts {
+        for valid in std::iter::once(rows).chain(valid_lengths.iter().copied()) {
             let all = run(rows, valid, &qh[..rows * 4096]);
             for r in 0..rows {
                 let one = run(1, valid - rows + 1 + r, &qh[r * 4096..(r + 1) * 4096]);
@@ -767,6 +769,25 @@ fn dynamic_multi_row_matches_single_row_decode() {
             }
         }
     }
+}
+
+#[test]
+fn dynamic_multi_row_matches_single_row_decode() {
+    check_dynamic_multi_row_matches_single_row_decode(
+        520,
+        2..=4,
+        &[33, 129, 130, 131, 257, 258, 259, 513, 520],
+    );
+}
+
+#[test]
+fn dynamic_long_multi_row_matches_single_row_decode() {
+    check_dynamic_multi_row_matches_single_row_decode(
+        20484,
+        4..=4,
+        &[16383, 16384, 16385, 20479, 20480, 20484],
+    );
+    check_dynamic_multi_row_matches_single_row_decode(65537, 4..=4, &[65535, 65536, 65537]);
 }
 
 // Explicit opt-in attention-only timing: dequant+FA2 and direct FP8 use the
