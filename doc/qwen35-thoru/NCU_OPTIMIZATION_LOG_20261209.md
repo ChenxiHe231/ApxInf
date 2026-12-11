@@ -1100,8 +1100,10 @@ outputs/MTP work, frozen recipes, no fallback/autotune.
 - decode-24k: 108.231636 token/s.
 - decode-32k: 131.504744 token/s.
 
-Historical1.0–5.0/TRT remain user-supplied observations, with hardware recalled
-as probablyThor-U but unconfirmed and original inputs/configuration unverified.
+Historical provenance was corrected on2026-12-11:10/11 supplied5.0values
+match the Thor-2 f5163fd5 zero-warm receipt, while32K97.00retains an older
+Thor-2 warm result. All11inputdigests match, but cross-board outputs/MTP work
+differ. See the controlled A/B report below;1.0–4.0/TRT remain unverified.
 The new snapshot is not uniformly faster; no paired code gain is inferred from
 those historical differences. The two recently accepted SM110 optimizations
 retain their original qualification domain. This matrix is release/integration
@@ -1119,3 +1121,42 @@ Maintained result: [AIOS6 Thor-U matrix and conditional roofline](AIOS_APXINF6_T
 Theoretical numbers cover declared necessary work/ideal once-read traffic;
 omitted GDN-prefill core/SFU/padding/temporary traffic prevent interpreting
 them as a complete achievable end-to-end ceiling. D19 remains paused.
+
+## 2026-12-11 — Thor-U controlled A/B and historical provenance correction
+
+The supplied5.0 column was traced to actual source receipts:10/11values match
+Thor-2 f5163fd5 zero-warm/single-measurement results;32K97.00retains an older
+Thor-2 warm pooled result. Hardware/library domain differs from Thor-U6.0.
+All11inputdigests match, but cross-board outputs/MTP work differ. The apparent
+35–43% Prefill regression is not a same-device code regression.
+
+Exact historical compute source f5163fd5 was remeasured on Thor-U against frozen
+6.0 runtime a9a96786, using the same resident checkpoint/inputs,1530MHz,
+NVFP4MoE/staticFP8majorprojections/dynamicFP8KV/FP8draftKV/fixedMTP3/Graph/fullGDN.
+11pairs,2warm10each,264rows/220scored;8fresh B arms reused within this task with
+unchanged identity/protocol,3remaining B arms measured anew. All paired output
+hashes and fullMTPstats match. Prefill point changes−0.574%to+0.231%;Decode
+TPS+0.226%to+0.803%,generateE2E latency−0.250%to−0.593%. These small point estimates
+are not promoted as a new generalizable performance optimization.
+
+Cold8K reverse order confirms a small unresolved regression: A1186.597088,
+B1199.632694ms,vs primaryA1189.1768795/B1196.0043285. Short paired NSYS and
+bounded independent recipe probes remain queued behind another board task;
+no kernel/host-path attribution is claimed for these7–13ms yet.
+
+110shared physical GEMM contracts have identical choices;41common small-M
+contracts select the same choices across fiveDecode lengths. No formal fallback,
+online autotune or recipe mutation. A's archived adapter permits range reuse
+(REQUIRE_RECIPES0),while Bstrict1; prepare logs verify the actual valid paths.
+DynamicFP8 attention uses fixed split heuristics, not these GEMM recipe keys.
+Current paired R are330/343/283/317/260; oldThor2 R362/328/328/306/375 explain
+most cross-length/cross-board TPS changes. The32K375→260round reduction creates
+apparent36%gain despite slower Thor-U whole-round cost. Cross-board model quality
+and the first numerical divergence are not newly accepted by this diagnosis.
+
+The earlier b08Nov30 control was superseded after7completepairs when exact
+historical provenance was found; valid data retained, no unfinishedA leg mixed
+into the main table. Main/reverse resources restored, raw evidence and pinned
+ELFs/recipes retained to2027-01-10. D19 remains paused; no product-code/recipe
+change or new accepted-performance commit. Full report and explicit pending
+items: [controlled A/B](AIOS6_CONTROLLED_AB_THORU_20261211.md).
