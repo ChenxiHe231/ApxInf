@@ -253,6 +253,21 @@ Run sampling generation with the model's recommended parameters:
 
 Use only a supported row from the table above.
 
+### Length-limited tool calls and short follow-ups
+
+When generation reaches `max_tokens` inside a Qwen tool call, HTTP and SSE
+responses return `finish_reason="length"` and the unfinished protocol as text.
+Incomplete arguments are never published as an executable tool call. Completed
+calls preceding an unfinished call are retained, including calls already sent
+over SSE. Normal completed calls keep `finish_reason="tool_calls"`; malformed
+responses that did not reach the length limit still return a protocol error.
+
+For long text prompts, the MTP cache normally retains a checkpoint before a
+64-token volatile tail. If a restored prefix leaves at most 64 new tokens,
+the runtime appends that suffix directly instead of rewinding or creating a
+redundant checkpoint. The supplied suffix remains non-empty and is evaluated
+exactly once. This is a serving correctness fix, with no model speedup claim.
+
 ### Image input
 
 The visual-output gate passes on Jetson Thor against the frozen Hugging Face

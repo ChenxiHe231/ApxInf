@@ -28,7 +28,7 @@ use crate::protocol::{
     AssistantMessage, ChatCompletionChoice, ChatCompletionRequest, ChatCompletionResponse,
     ModelCard, ModelList, PromptTokensDetails, Usage,
 };
-use crate::tool_calling::{parse_qwen3_xml, validate_tool_choice, ToolRegistry};
+use crate::tool_calling::{parse_completion, parse_qwen3_xml, validate_tool_choice, ToolRegistry};
 use crate::worker::{EngineStreamEvent, WorkerClient};
 
 static REQUEST_SEQUENCE: AtomicU64 = AtomicU64::new(1);
@@ -339,7 +339,8 @@ fn prepare_completion(
     parallel_tool_calls: bool,
     sequence: u64,
 ) -> Result<PreparedCompletion, ApiError> {
-    let mut parsed = parse_qwen3_xml(&output.text, registry, tool_choice)?;
+    let (mut parsed, truncated_tool_call) =
+        parse_completion(&output.text, registry, tool_choice, output.hit_length)?;
     if !parallel_tool_calls && parsed.tool_calls.len() > 1 {
         return Err(ApiError::internal(
             "model emitted multiple calls while parallel_tool_calls was false",
@@ -348,7 +349,9 @@ fn prepare_completion(
     for (index, call) in parsed.tool_calls.iter_mut().enumerate() {
         call.id = format!("call-{sequence:016x}-{index}");
     }
-    let finish_reason = if !parsed.tool_calls.is_empty() {
+    let finish_reason = if truncated_tool_call {
+        "length"
+    } else if !parsed.tool_calls.is_empty() {
         "tool_calls"
     } else if output.hit_length {
         "length"
@@ -948,6 +951,17 @@ impl ProtocolStreamState {
     fn finish(&mut self, prepared: &PreparedCompletion) -> Result<Vec<StreamUpdate>, ApiError> {
         let mut updates = Vec::new();
         if let Some(content) = prepared.content.as_deref() {
+            // Text deltas historically omit leading whitespace. A truncated
+            // tool response preserves the raw text, so account for whitespace
+            // already omitted before the tool marker without repeating it.
+            let content = if !self.streamed_content.is_empty()
+                && !content.starts_with(&self.streamed_content)
+                && prepared.finish_reason == "length"
+            {
+                content.trim_start()
+            } else {
+                content
+            };
             if let Some(content) = self.content_update(content)? {
                 updates.push(StreamUpdate::Content(content));
             }

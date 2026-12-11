@@ -11,7 +11,55 @@ pub const QWEN35_MTP_DRAFT_STEPS: usize = 3;
 pub const QWEN35_MTP_VERIFY_ROWS: usize = QWEN35_MTP_DRAFT_STEPS + 1;
 pub const QWEN35_MTP_MIN_DRAFT_STEPS: usize = 1;
 
+#[cfg(any(feature = "qwen35-cuda", test))]
+pub(crate) const MTP_VOLATILE_TOOL_TAIL_TOKENS: usize = 64;
+#[cfg(any(feature = "qwen35-cuda", test))]
+pub(crate) const MTP_TOOL_PROMPT_MIN_TOKENS: usize = 9_000;
+
+/// Retain only checkpoints ahead of the restored state. A short follow-up
+/// consumes its entire suffix directly instead of rewinding to a 64-row tail
+/// or copying another full context snapshot at the already restored position.
+#[cfg(any(feature = "qwen35-cuda", test))]
+pub(crate) fn prompt_checkpoint_tokens(
+    prompt_tokens: usize,
+    restored_tokens: usize,
+) -> Option<usize> {
+    let checkpoint = prompt_tokens.checked_sub(if prompt_tokens >= MTP_TOOL_PROMPT_MIN_TOKENS {
+        MTP_VOLATILE_TOOL_TAIL_TOKENS
+    } else {
+        1
+    })?;
+    (checkpoint > restored_tokens).then_some(checkpoint)
+}
+
 pub type TokenId = u32;
+
+#[cfg(test)]
+mod prompt_checkpoint_tests {
+    use super::*;
+
+    #[test]
+    fn short_followups_never_rewind_or_capture_the_restored_checkpoint() {
+        for prompt in [8_999, 9_000, 13_000, 54_200] {
+            for suffix in [1, 2, 63, 64, 65, 128] {
+                let restored = prompt - suffix;
+                let checkpoint = prompt_checkpoint_tokens(prompt, restored);
+                let split = checkpoint.unwrap_or(restored);
+                // Every newly supplied token is evaluated once, in order.
+                let evaluated: Vec<_> = (restored..split).chain(split..prompt).collect();
+                assert_eq!(evaluated, (restored..prompt).collect::<Vec<_>>());
+                if (prompt >= 9_000 && suffix <= 64) || (prompt < 9_000 && suffix == 1) {
+                    assert_eq!(checkpoint, None, "prompt={prompt}, suffix={suffix}");
+                } else {
+                    assert!(checkpoint.is_some_and(|n| n > restored && n < prompt));
+                }
+            }
+        }
+        assert_eq!(prompt_checkpoint_tokens(0, 0), None);
+        assert_eq!(prompt_checkpoint_tokens(1, 0), None);
+        assert_eq!(prompt_checkpoint_tokens(13_000, 13_000), None);
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CommittedPositions {

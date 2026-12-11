@@ -135,6 +135,182 @@ async fn sse_response(app: axum::Router, body: Value) -> (StatusCode, Vec<Value>
     (status, values, done)
 }
 
+struct ToolLimitEngine {
+    text: &'static str,
+    hit_length: bool,
+}
+
+impl ChatEngine for ToolLimitEngine {
+    fn complete(&mut self, request: EngineRequest) -> Result<EngineOutput, ApiError> {
+        Ok(EngineOutput {
+            text: self.text.into(),
+            prompt_tokens: 11,
+            reused_prompt_tokens: 3,
+            completion_tokens: request.max_tokens,
+            hit_length: self.hit_length,
+            ttft_ms: None,
+            tpot_ms: None,
+            generation_tps: None,
+            total_latency_ms: None,
+        })
+    }
+
+    fn complete_stream(
+        &mut self,
+        request: EngineRequest,
+        on_text: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<EngineOutput, ApiError> {
+        // Split markers and UTF-8 text across callbacks, as a real decoder does.
+        for character in self.text.chars() {
+            if !on_text(&character.to_string()) {
+                break;
+            }
+        }
+        self.complete(request)
+    }
+}
+
+async fn tool_limit_app(text: &'static str, hit_length: bool) -> axum::Router {
+    let worker = WorkerClient::spawn(2, move || {
+        Ok(Box::new(ToolLimitEngine { text, hit_length }) as Box<dyn ChatEngine>)
+    });
+    wait_until_ready(&worker).await;
+    router(
+        ApiConfig {
+            served_model_name: "limit-model".into(),
+            max_output_tokens: 128,
+        },
+        worker,
+    )
+}
+
+fn tool_limit_request(stream: bool) -> Value {
+    serde_json::json!({
+        "model":"limit-model",
+        "messages":[{"role":"user","content":"weather"}],
+        "max_tokens":48,
+        "tools":[{"type":"function","function":{
+            "name":"weather.get",
+            "parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}
+        }}],
+        "tool_choice":"required",
+        "stream":stream
+    })
+}
+
+#[tokio::test]
+async fn length_truncated_tool_calls_return_raw_content_instead_of_http_500() {
+    for text in [
+        "<tool_",
+        "<tool_call><function=weather.get><parameter=city>上海",
+        "<tool_call><function=weather.get><parameter=city>上海</parameter>",
+        "<tool_call><function=weather.get><parameter=city>上海</parameter></function>",
+        " \nchecking \n<tool_call><function=weather.get><parameter=city>上海 ",
+    ] {
+        let (status, response) =
+            json_response(tool_limit_app(text, true).await, tool_limit_request(false)).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert_eq!(response["choices"][0]["finish_reason"], "length");
+        assert_eq!(response["choices"][0]["message"]["content"], text);
+        assert!(response["choices"][0]["message"]["tool_calls"].is_null());
+        assert_eq!(response["usage"]["completion_tokens"], 48);
+        assert_eq!(
+            response["usage"]["prompt_tokens_details"]["cached_tokens"],
+            3
+        );
+
+        let (status, chunks, done) =
+            sse_response(tool_limit_app(text, true).await, tool_limit_request(true)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(done, "{chunks:?}");
+        assert!(
+            chunks.iter().all(|chunk| chunk.get("error").is_none()),
+            "{chunks:?}"
+        );
+        assert!(chunks
+            .iter()
+            .any(|chunk| chunk["choices"][0]["finish_reason"] == "length"));
+        assert!(chunks
+            .iter()
+            .all(|chunk| chunk["choices"][0]["delta"]["tool_calls"].is_null()));
+        let content: String = chunks
+            .iter()
+            .filter_map(|chunk| chunk["choices"][0]["delta"]["content"].as_str())
+            .collect();
+        // Existing SSE text handling omits leading whitespace when text was
+        // already delivered before a tool marker. No protocol bytes are lost.
+        assert_eq!(content.trim_start(), text.trim_start());
+    }
+}
+
+#[tokio::test]
+async fn truncation_keeps_completed_streamed_calls_and_does_not_publish_partial_arguments() {
+    let text = "<tool_call><function=weather.get><parameter=city>上海</parameter></function></tool_call>\n<tool_call><function=weather.get><parameter=city>北京";
+    let tail = "\n<tool_call><function=weather.get><parameter=city>北京";
+    let (status, response) =
+        json_response(tool_limit_app(text, true).await, tool_limit_request(false)).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["choices"][0]["finish_reason"], "length");
+    assert_eq!(response["choices"][0]["message"]["content"], tail);
+    assert_eq!(
+        response["choices"][0]["message"]["tool_calls"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let (_, chunks, done) =
+        sse_response(tool_limit_app(text, true).await, tool_limit_request(true)).await;
+    assert!(done, "{chunks:?}");
+    assert!(
+        chunks.iter().all(|chunk| chunk.get("error").is_none()),
+        "{chunks:?}"
+    );
+    let content: String = chunks
+        .iter()
+        .filter_map(|chunk| chunk["choices"][0]["delta"]["content"].as_str())
+        .collect();
+    assert_eq!(content, tail);
+    assert_eq!(
+        chunks
+            .iter()
+            .filter_map(|chunk| chunk["choices"][0]["delta"]["tool_calls"].as_array())
+            .map(Vec::len)
+            .sum::<usize>(),
+        1
+    );
+    assert!(chunks
+        .iter()
+        .any(|chunk| chunk["choices"][0]["finish_reason"] == "length"));
+}
+
+#[tokio::test]
+async fn tool_length_handling_preserves_complete_calls_and_non_length_errors() {
+    let complete =
+        "<tool_call><function=weather.get><parameter=city>上海</parameter></function></tool_call>";
+    let (status, response) = json_response(
+        tool_limit_app(complete, true).await,
+        tool_limit_request(false),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["choices"][0]["finish_reason"], "tool_calls");
+    for (text, hit_length) in [
+        (
+            "<tool_call><function=weather.get><parameter=city>上海",
+            false,
+        ),
+        ("<tool_call><function=unknown></function></tool_call>", true),
+    ] {
+        let (status, response) = json_response(
+            tool_limit_app(text, hit_length).await,
+            tool_limit_request(false),
+        )
+        .await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{response}");
+    }
+}
+
 #[tokio::test]
 async fn serves_health_models_and_plain_chat() {
     let (app, calls) = app().await;

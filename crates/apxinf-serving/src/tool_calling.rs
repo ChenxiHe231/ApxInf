@@ -26,6 +26,40 @@ pub struct ParsedAssistant {
     pub tool_calls: Vec<ToolCall>,
 }
 
+/// A length-limited response may end inside the tool protocol. Never publish an
+/// incomplete call as executable arguments. Keep any already completed calls
+/// (including those published by SSE), and return the unfinished tail as text.
+pub(crate) fn parse_completion(
+    text: &str,
+    registry: &ToolRegistry,
+    choice: &ToolChoice,
+    hit_length: bool,
+) -> Result<(ParsedAssistant, bool), ApiError> {
+    match parse_qwen3_xml(text, registry, choice) {
+        Ok(parsed) => Ok((parsed, false)),
+        Err(_) if hit_length => {
+            if let Some(end) = text.rfind("</tool_call>") {
+                let end = end + "</tool_call>".len();
+                // A malformed completed call is still an error. Only the
+                // unfinished suffix receives length-truncation handling.
+                let mut parsed = parse_qwen3_xml(&text[..end], registry, choice)?;
+                let content = parsed.content.get_or_insert_with(String::new);
+                content.push_str(&text[end..]);
+                Ok((parsed, true))
+            } else {
+                Ok((
+                    ParsedAssistant {
+                        content: Some(text.to_owned()),
+                        tool_calls: Vec::new(),
+                    },
+                    true,
+                ))
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
 impl ToolRegistry {
     pub fn validate(tools: &[ToolDefinition]) -> Result<Self, ApiError> {
         let mut definitions = BTreeMap::new();

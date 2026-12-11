@@ -47,8 +47,8 @@ fn fixed_depth() -> usize {
         (1..=MAX_DRAFT_DEPTH).contains(&depth),
         "{FIXED_DEPTH_ENV} must be within 1..=3"
     );
-    // This integration-test binary contains only this real-checkpoint test;
-    // run with --test-threads=1 to keep process-global controls isolated.
+    // Run real-checkpoint tests with --test-threads=1 to keep process-global
+    // controls and the device's model allocations isolated.
     std::env::set_var(FIXED_DEPTH_ENV, depth.to_string());
     std::env::set_var("APXINF_REQUIRE_RECIPES", "1");
     depth
@@ -120,6 +120,39 @@ fn forced_scalar_options(output_tokens: usize) -> GenerationOptions {
         sampling_mode: Some(SamplingMode::Greedy),
         ..GenerationOptions::greedy(output_tokens, None)
     }
+}
+
+#[test]
+#[ignore = "requires CUDA checkpoint and separately prepared 9K prefix/append recipes"]
+fn short_reused_suffixes_do_not_rewind_the_prompt_checkpoint() -> Result<(), Box<dyn std::error::Error>> {
+    fixed_depth();
+    let prompt = vec![1000; 9_000];
+    let options = LoadOptions {
+        text_kv_capacity: Some(prompt.len() + 16),
+        qwen35_moe_activation: Some(Qwen35MoeActivation::Nvfp4),
+        qwen35_kv_cache: Some(Qwen35KvCacheDType::Bf16),
+        tuning_path: Some(tuning_dir()),
+        autotune: false,
+        ..LoadOptions::default()
+    };
+    let mut model = AutoModel::load_model(Device::Cuda(cuda_device()), checkpoint(), &options)?;
+    let mut generation = mtp_options(8);
+    generation.speculative_decoding = Some(true);
+    for suffix in [1, 63, 64, 65] {
+        let prefix = prompt.len() - suffix;
+        model.set_context_reuse(false)?;
+        model.set_context_reuse(true)?;
+        let first = model.generate_streaming_with_options(
+            LlmInput::text_with_reusable_prefix(&prompt, prefix), &generation, |_| {},
+        )?;
+        let replay = model.generate_streaming_with_options(
+            LlmInput::text_with_reusable_prefix(&prompt, prefix), &generation, |_| {},
+        )?;
+        assert_eq!(replay.token_ids(), first.token_ids(), "suffix={suffix}");
+        assert!(replay.profile.reused_input_tokens() >= prefix, "suffix={suffix}");
+        assert_eq!(replay.profile.input_tokens(), prompt.len());
+    }
+    Ok(())
 }
 
 fn print_stats(stats: &SpeculativeGenerationStats) {

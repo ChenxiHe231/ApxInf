@@ -36,7 +36,10 @@ use super::loader::load_qwen35_runtime_weights;
 use super::mtp_runtime::{
     MtpGreedyPolicy, Qwen35ContextSnapshot, Qwen35MtpCoordinator, Qwen35MtpRuntime, Qwen35MtpState,
 };
-use super::mtp_schedule::QWEN35_MTP_DRAFT_STEPS;
+use super::mtp_schedule::{
+    prompt_checkpoint_tokens, MTP_TOOL_PROMPT_MIN_TOKENS, MTP_VOLATILE_TOOL_TAIL_TOKENS,
+    QWEN35_MTP_DRAFT_STEPS,
+};
 use super::runtime_weights::KvCacheScales;
 use super::session::{Qwen35Session, Qwen35SessionSnapshot};
 #[path = "llm_image.rs"]
@@ -55,8 +58,6 @@ const SCALAR_PREFIX_CACHE_ENTRIES: usize = 4;
 // LRU made the corresponding tool-result checkpoints evict each other and
 // forced an otherwise avoidable ~430-token prefill every other request.
 const MTP_PROMPT_PREFIX_CACHE_ENTRIES: usize = 4;
-const MTP_VOLATILE_TOOL_TAIL_TOKENS: usize = 64;
-const MTP_TOOL_PROMPT_MIN_TOKENS: usize = 9_000;
 const ADAPTIVE_MTP_HISTORY: usize = 16;
 const ADAPTIVE_MTP_WARMUP_ROUNDS: usize = 3;
 const ADAPTIVE_MTP_SCALAR_DECISIONS: usize = 6;
@@ -803,18 +804,8 @@ impl Qwen35Moe {
                 "Qwen3.5 prompt checkpoint append requires a non-empty suffix".into(),
             ));
         }
-        let checkpoint_tokens = if prompt.len() >= MTP_TOOL_PROMPT_MIN_TOKENS {
-            prompt.len().saturating_sub(MTP_VOLATILE_TOOL_TAIL_TOKENS)
-        } else {
-            prompt.len() - 1
-        };
-        if checkpoint_tokens < restored_tokens {
-            return Err(Error::Other(
-                "Qwen3.5 restored prefix extends past the prompt checkpoint".into(),
-            ));
-        }
-
-        if checkpoint_tokens > restored_tokens {
+        let mut start = restored_tokens;
+        if let Some(checkpoint_tokens) = prompt_checkpoint_tokens(prompt.len(), restored_tokens) {
             self.runtime.append_prefill_greedy(
                 &self.ctx,
                 &self.decoder,
@@ -822,22 +813,20 @@ impl Qwen35Moe {
                 &prompt[restored_tokens..checkpoint_tokens],
                 options,
             )?;
-        }
-
-        if checkpoint_tokens > 0 {
             let mut cache = self.take_mtp_prompt_prefix_cache(checkpoint_tokens)?;
             self.runtime
                 .capture_context(&self.ctx, &mut cache.snapshot)?;
             cache.tokens.clear();
             cache.tokens.extend_from_slice(&prompt[..checkpoint_tokens]);
             self.mtp_prompt_prefix_caches.push_front(cache);
+            start = checkpoint_tokens;
         }
 
         self.runtime.append_prefill_greedy(
             &self.ctx,
             &self.decoder,
             &self.weights,
-            &prompt[checkpoint_tokens..],
+            &prompt[start..],
             options,
         )
     }
