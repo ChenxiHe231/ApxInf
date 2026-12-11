@@ -1122,42 +1122,90 @@ Theoretical numbers cover declared necessary work/ideal once-read traffic;
 omitted GDN-prefill core/SFU/padding/temporary traffic prevent interpreting
 them as a complete achievable end-to-end ceiling. D19 remains paused.
 
-## 2026-12-11 — Thor-U controlled A/B and historical provenance correction
+## 2026-12-11 — Thor-U controlled A/B, source correction and scratch diagnosis
 
-The supplied5.0 column was traced to actual source receipts:10/11values match
+The supplied5.0 column was traced to actual receipts:10/11values match
 Thor-2 f5163fd5 zero-warm/single-measurement results;32K97.00retains an older
-Thor-2 warm pooled result. Hardware/library domain differs from Thor-U6.0.
-All11inputdigests match, but cross-board outputs/MTP work differ. The apparent
-35–43% Prefill regression is not a same-device code regression.
+Thor-2 warm pooled result. Thor-2SM110/20SM/CUDA13.2 differs from
+Thor-USM101/14SM/CUDA12.8. All11inputdigests match, but cross-board outputs and
+MTP work differ. The apparent35–43%Prefill regression is a mixed-domain comparison.
 
-Exact historical compute source f5163fd5 was remeasured on Thor-U against frozen
-6.0 runtime a9a96786, using the same resident checkpoint/inputs,1530MHz,
-NVFP4MoE/staticFP8majorprojections/dynamicFP8KV/FP8draftKV/fixedMTP3/Graph/fullGDN.
-11pairs,2warm10each,264rows/220scored;8fresh B arms reused within this task with
-unchanged identity/protocol,3remaining B arms measured anew. All paired output
-hashes and fullMTPstats match. Prefill point changes−0.574%to+0.231%;Decode
-TPS+0.226%to+0.803%,generateE2E latency−0.250%to−0.593%. These small point estimates
-are not promoted as a new generalizable performance optimization.
+Exact historical compute source f5163fd5 was measured on Thor-U against frozen
+6.0a9a96786, same checkpoint/inputs,1530MHz,NVFP4MoE/staticFP8majorprojections/
+dynamicFP8KV/FP8draftKV/fixedMTP3/Graph/fullGDN.11pairs,2warm10each,
+264rows/220scored.8freshB arms reused within this task with unchanged identity;
+3remainingB arms measured anew. Paired outputs and fullMTPstats match.
+Prefill point changes−0.574%to+0.231%;DecodeTPS+0.226%to+0.803%,generateE2E
+latency−0.250%to−0.593%. Small point estimates are not promoted as new release gains.
 
-Cold8K second B→A group observes a small unresolved difference: A1186.597088,
-B1199.632694ms,vs primaryA1189.1768795/B1196.0043285. The reused primaryB also preceded actualA; this is not reverse-order/ABBA
-evidence. A freshA→B confirmation,short paired NSYS and bounded independent
-recipe probes remain queued behind another board task;
-no kernel/host-path attribution is claimed for these7–13ms yet.
+Cold8K source chronology was corrected:reusedB preceded actualf516A; the second
+B→A group was not a reverse-order proof. FreshA→B1190.153162→1198.808782ms
+confirms+0.727269%latency; independentB→A1186.597088→1199.632694ms gives+1.09857%.
+All48additional native rows have the same output. No ABBA claim is made.
 
-110shared physical GEMM contracts have identical choices;41common small-M
-contracts select the same choices across fiveDecode lengths. No formal fallback,
-online autotune or recipe mutation. A's archived adapter permits range reuse
-(REQUIRE_RECIPES0),while Bstrict1; prepare logs verify the actual valid paths.
-DynamicFP8 attention uses fixed split heuristics, not these GEMM recipe keys.
-Current paired R are330/343/283/317/260; oldThor2 R362/328/328/306/375 explain
-most cross-length/cross-board TPS changes. The32K375→260round reduction creates
-apparent36%gain despite slower Thor-U whole-round cost. Cross-board model quality
-and the first numerical divergence are not newly accepted by this diagnosis.
+### Confirmed diagnostic mechanism:prefill provider scratch rebinding
 
-The earlier b08Nov30 control was superseded after7completepairs when exact
-historical provenance was found; valid data retained, no unfinishedA leg mixed
-into the main table. Main/second-group resources restored, raw evidence and pinned
-ELFs/recipes retained to2027-01-10. D19 remains paused; no product-code/recipe
-change or new accepted-performance commit. Full report and explicit pending
-items: [controlled A/B](AIOS6_CONTROLLED_AB_THORU_20261211.md).
+Frozen3f88c6d6 introduced sharedProviderWorkspace for largeprefill. NativeGEMM
+prepare allocates private scratch;Rustprovider_scratch then rebinds it;
+framework/Scratch::bind calls blockingcudaFree during the asynchronous traversal.
+M8192N32K2048BF16 usescuBLAS+4MiBworkspace, whereas M4096/M16384N32 useLt.
+Each30GDNlayers has separatea/b GEMMs:60calls perprefill,720prepare logs over12
+iterations.30is the number of releases exceeding1ms,not the totalfree/GEMMcount.
+
+Paired2warm1NSYS:1428kernels and51name/grid/block/count signatures identical.
+A/B kernelsum1099.338592→1092.393280ms,allGPUuncovered101.510944→112.237600ms.
+B has30longcudaFree waits totaling821.156789ms while stream-sync wait shifts
+1026.812865→216.000937ms. The821ms overlapsGPU execution/replacesother waits;
+it is not an821ms E2E regression. Extra submission gaps are the relevant cost.
+
+A registered20min causal diagnostic changed only one private recipe:
+M8192N32K2048,1/1/1/0cuBLAS→2/1/1/1Lt,workspace0. No source/native/modelELF or
+precision change.2warm10private then2warm10stock,24validrows,allinput/output
+hashes stable,bank hashes unchanged,no fallback/autotune. NativegenerateE2E
+1197.984319→1181.636954ms,−1.364573%. This exceeds the initial1.2%estimate,
+which counted only uncoveredGPUtime and omitted allocation/preparation costs.
+
+StockNSYS reused; one fresh private2warm1trace verifies longfrees30→0,
+malloc/free115→54,uncoveredGPU112.237600→96.034400ms,kernelcount1428unchanged.
+Only the60-callN32vendor kernel changes,its8.566272→8.683296ms is slightly slower;
+allotherkernelname/grid/block/counts match. E2E improvement comes from resource
+preparation/release/submission,not a fasterN32mathkernel. This is a one-recipe
+counterfactual,not a directshared-pool-toggle build. Native12private rows were
+reused after correcting a log-count parser; no GPU rerun for that correction.
+
+Classification:positive diagnostic / pending acceptance candidate. Original6.0
+recipe bank remains unchanged. No product fix or accepted-performance commit:
+only one synthetic-input,one-output-token scenario plus priorconstant-input
+operator checks; fullnumerical/modelquality/supported-domain acceptance is not
+claimed. Futurefix should bind external scratch before providerallocation or
+otherwise avoid allocate-then-free during traversal. No newNCU hardware
+throughput claim is inferred from this host-side synchronization diagnosis.
+
+### Decode workload and independent recipe checks
+
+110sharedphysicalGEMMcontracts have identical choices;41common small-M contracts
+are identical across5Decode lengths. NativeFP8 only,no formalbankmutation,
+fallback oronlineautotune. A archived adapter permitsrange reuse(REQUIRE0),
+Bstrict1; actual validchoices audited. DynamicFP8attention uses fixedsplit
+heuristics. CurrentpairedR330/343/283/317/260; oldThor2R362/328/328/306/375.
+The32K375→260round reduction explains apparent36%gain despite slowerThor-Urounds.
+Firstcross-board numerical divergence and officialmodelquality remain unaccepted.
+
+11actualGEMMsizes×8Lt heuristicranks,hot/64MiBevictionproxy,10samples each:
+4M4FP8families retain besttestedhotGraph choices; coldGraph localdifferences
+~0.34–2.45%. OtherBF16 localmaximum7.72% onM2047N512K2048cold-eager.
+These CUDA-event operator intervals are not E2E gains or globaloptimality proof.
+5realcheckpointhead domains retune5/5samechoices; independent finite/Graphbit
+identity/inputreadonly checks pass. No productionrecipe changes from these probes.
+The same5head retune and4hotFP8Graph rank-search hypotheses are closed for this
+frozenhardware/library/contract domain; do not repeat without new evidence.
+
+All8acquiredleases restored clocks and initial7380HugeTLBpages; the separate
+selftestqueue timeout acquired nolease/changed nopolicy. Nsight's daemonized
+collector is identified byexactsession+SDKexe+UID+creationtime; unrelatedowners
+remain fatal. Incomplete initialcaptures are excluded. Rawtraces/SQLite/logs,
+privatecandidate and pinnedELFs retainedto2027-01-10. Rootprocesscwd/exe/maps/fds
+checked beforededup; finalSaved0,~366MiBkept,datafree~20.40GB/root~8.48GB.
+The earlierb08control was supersededafter7completepairs; no unfinishedAleg is
+mixedinto mainresults. D19 remains paused. Documentation/diagnosis evidence only.
+Full report:[controlled A/B](AIOS6_CONTROLLED_AB_THORU_20261211.md).
