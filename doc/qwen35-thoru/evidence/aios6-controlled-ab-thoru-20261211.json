@@ -7022,7 +7022,1002 @@
       }
     ]
   },
-  "reverse_cold8": [
+  "formal_resource_restoration": {
+    "host": "tegra-ubuntu",
+    "gpu_hz": 1530000000,
+    "shared_board_guard": "/opt/data/public/tools/disk-hygiene/board_guard.py",
+    "shared_lock_paths": [
+      "/opt/data/public/.locks/heavy.lock",
+      "/tmp/apxinf-gpu.lock",
+      "/tmp/apxinf_gpu.lock"
+    ],
+    "planned_write_bytes": 150000000,
+    "policy_before": {
+      "/sys/class/devfreq/gpu-0/min_freq": "54000000",
+      "/sys/class/devfreq/gpu-0/max_freq": "1530000000",
+      "/sys/devices/system/cpu/cpufreq/policy8/scaling_min_freq": "54000",
+      "/sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq": "54000",
+      "/sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq": "54000",
+      "/sys/devices/system/cpu/cpufreq/policy2/scaling_min_freq": "54000",
+      "/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq": "54000",
+      "/sys/devices/system/cpu/cpufreq/policy10/scaling_min_freq": "54000"
+    },
+    "policy_run": {
+      "/sys/class/devfreq/gpu-0/min_freq": "1530000000",
+      "/sys/class/devfreq/gpu-0/max_freq": "1530000000",
+      "/sys/devices/system/cpu/cpufreq/policy8/scaling_min_freq": "2601000",
+      "/sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq": "2601000",
+      "/sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq": "2601000",
+      "/sys/devices/system/cpu/cpufreq/policy2/scaling_min_freq": "2601000",
+      "/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq": "2601000",
+      "/sys/devices/system/cpu/cpufreq/policy10/scaling_min_freq": "2601000"
+    },
+    "memory_before": {
+      "MemTotal": 60459780,
+      "MemFree": 29839772,
+      "MemAvailable": 42353792,
+      "Buffers": 7960,
+      "Cached": 13730392,
+      "SwapCached": 0,
+      "Active": 1063444,
+      "Inactive": 13350000,
+      "Active(anon)": 523760,
+      "Inactive(anon)": 921624,
+      "Active(file)": 539684,
+      "Inactive(file)": 12428376,
+      "Unevictable": 12,
+      "Mlocked": 12,
+      "SwapTotal": 0,
+      "SwapFree": 0,
+      "Dirty": 1776,
+      "Writeback": 0,
+      "AnonPages": 675136,
+      "Mapped": 103268,
+      "Shmem": 770264,
+      "KReclaimable": 173532,
+      "Slab": 290572,
+      "SReclaimable": 173532,
+      "SUnreclaim": 117040,
+      "KernelStack": 14672,
+      "PageTables": 11476,
+      "SecPageTables": 0,
+      "NFS_Unstable": 0,
+      "Bounce": 0,
+      "WritebackTmp": 0,
+      "CommitLimit": 22672768,
+      "Committed_AS": 4051932,
+      "VmallocTotal": 133143592960,
+      "VmallocUsed": 45064,
+      "VmallocChunk": 0,
+      "Percpu": 6672,
+      "HardwareCorrupted": 0,
+      "CmaTotal": 524288,
+      "CmaFree": 2544,
+      "HugePages_Total": 7380,
+      "HugePages_Free": 7365,
+      "HugePages_Rsvd": 0,
+      "HugePages_Surp": 0,
+      "Hugepagesize": 2048,
+      "Hugetlb": 15114240
+    },
+    "pool_before": 7380,
+    "clocks_restored": true,
+    "pool_restored": true,
+    "memory_after": {
+      "MemTotal": 60459780,
+      "MemFree": 30105372,
+      "MemAvailable": 42301360,
+      "Buffers": 8392,
+      "Cached": 13413148,
+      "SwapCached": 0,
+      "Active": 999536,
+      "Inactive": 13133172,
+      "Active(anon)": 523800,
+      "Inactive(anon)": 957648,
+      "Active(file)": 475736,
+      "Inactive(file)": 12175524,
+      "Unevictable": 12,
+      "Mlocked": 12,
+      "SwapTotal": 0,
+      "SwapFree": 0,
+      "Dirty": 1364,
+      "Writeback": 0,
+      "AnonPages": 711180,
+      "Mapped": 116396,
+      "Shmem": 770280,
+      "KReclaimable": 171072,
+      "Slab": 289252,
+      "SReclaimable": 171072,
+      "SUnreclaim": 118180,
+      "KernelStack": 14640,
+      "PageTables": 12036,
+      "SecPageTables": 0,
+      "NFS_Unstable": 0,
+      "Bounce": 0,
+      "WritebackTmp": 0,
+      "CommitLimit": 22672768,
+      "Committed_AS": 4114948,
+      "VmallocTotal": 133143592960,
+      "VmallocUsed": 45064,
+      "VmallocChunk": 0,
+      "Percpu": 6672,
+      "HardwareCorrupted": 0,
+      "CmaTotal": 524288,
+      "CmaFree": 2244,
+      "HugePages_Total": 7380,
+      "HugePages_Free": 7365,
+      "HugePages_Rsvd": 0,
+      "HugePages_Surp": 0,
+      "Hugepagesize": 2048,
+      "Hugetlb": 15114240
+    },
+    "owners_after": [],
+    "cleanup_errors": []
+  },
+  "reverse_and_aborted_profile_resource_restoration": {
+    "host": "tegra-ubuntu",
+    "gpu_hz": 1530000000,
+    "shared_board_guard": "/opt/data/public/tools/disk-hygiene/board_guard.py",
+    "shared_lock_paths": [
+      "/opt/data/public/.locks/heavy.lock",
+      "/tmp/apxinf-gpu.lock",
+      "/tmp/apxinf_gpu.lock"
+    ],
+    "planned_write_bytes": 200000000,
+    "policy_before": {
+      "/sys/class/devfreq/gpu-0/min_freq": "54000000",
+      "/sys/class/devfreq/gpu-0/max_freq": "1530000000",
+      "/sys/devices/system/cpu/cpufreq/policy8/scaling_min_freq": "54000",
+      "/sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq": "54000",
+      "/sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq": "54000",
+      "/sys/devices/system/cpu/cpufreq/policy2/scaling_min_freq": "54000",
+      "/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq": "54000",
+      "/sys/devices/system/cpu/cpufreq/policy10/scaling_min_freq": "54000"
+    },
+    "policy_run": {
+      "/sys/class/devfreq/gpu-0/min_freq": "1530000000",
+      "/sys/class/devfreq/gpu-0/max_freq": "1530000000",
+      "/sys/devices/system/cpu/cpufreq/policy8/scaling_min_freq": "2601000",
+      "/sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq": "2601000",
+      "/sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq": "2601000",
+      "/sys/devices/system/cpu/cpufreq/policy2/scaling_min_freq": "2601000",
+      "/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq": "2601000",
+      "/sys/devices/system/cpu/cpufreq/policy10/scaling_min_freq": "2601000"
+    },
+    "memory_before": {
+      "MemTotal": 60459780,
+      "MemFree": 29726692,
+      "MemAvailable": 42029932,
+      "Buffers": 10692,
+      "Cached": 13807044,
+      "SwapCached": 0,
+      "Active": 1173672,
+      "Inactive": 13328004,
+      "Active(anon)": 681396,
+      "Inactive(anon)": 1062112,
+      "Active(file)": 492276,
+      "Inactive(file)": 12265892,
+      "Unevictable": 12,
+      "Mlocked": 12,
+      "SwapTotal": 0,
+      "SwapFree": 0,
+      "Dirty": 3680,
+      "Writeback": 0,
+      "AnonPages": 683952,
+      "Mapped": 120188,
+      "Shmem": 1059564,
+      "KReclaimable": 171756,
+      "Slab": 290220,
+      "SReclaimable": 171756,
+      "SUnreclaim": 118464,
+      "KernelStack": 14672,
+      "PageTables": 12000,
+      "SecPageTables": 0,
+      "NFS_Unstable": 0,
+      "Bounce": 0,
+      "WritebackTmp": 0,
+      "CommitLimit": 22672768,
+      "Committed_AS": 4350448,
+      "VmallocTotal": 133143592960,
+      "VmallocUsed": 45032,
+      "VmallocChunk": 0,
+      "Percpu": 6672,
+      "HardwareCorrupted": 0,
+      "CmaTotal": 524288,
+      "CmaFree": 2256,
+      "HugePages_Total": 7380,
+      "HugePages_Free": 7365,
+      "HugePages_Rsvd": 0,
+      "HugePages_Surp": 0,
+      "Hugepagesize": 2048,
+      "Hugetlb": 15114240
+    },
+    "pool_before": 7380,
+    "clocks_restored": true,
+    "pool_restored": true,
+    "memory_after": {
+      "MemTotal": 60459780,
+      "MemFree": 29954968,
+      "MemAvailable": 42064640,
+      "Buffers": 3100,
+      "Cached": 13622508,
+      "SwapCached": 0,
+      "Active": 1607624,
+      "Inactive": 12702452,
+      "Active(anon)": 681376,
+      "Inactive(anon)": 1062764,
+      "Active(file)": 926248,
+      "Inactive(file)": 11639688,
+      "Unevictable": 12,
+      "Mlocked": 12,
+      "SwapTotal": 0,
+      "SwapFree": 0,
+      "Dirty": 2604,
+      "Writeback": 0,
+      "AnonPages": 684588,
+      "Mapped": 98000,
+      "Shmem": 1059564,
+      "KReclaimable": 169084,
+      "Slab": 286988,
+      "SReclaimable": 169084,
+      "SUnreclaim": 117904,
+      "KernelStack": 14624,
+      "PageTables": 11600,
+      "SecPageTables": 0,
+      "NFS_Unstable": 0,
+      "Bounce": 0,
+      "WritebackTmp": 0,
+      "CommitLimit": 22672768,
+      "Committed_AS": 4367776,
+      "VmallocTotal": 133143592960,
+      "VmallocUsed": 45096,
+      "VmallocChunk": 0,
+      "Percpu": 6672,
+      "HardwareCorrupted": 0,
+      "CmaTotal": 524288,
+      "CmaFree": 2752,
+      "HugePages_Total": 7380,
+      "HugePages_Free": 7365,
+      "HugePages_Rsvd": 0,
+      "HugePages_Surp": 0,
+      "Hugepagesize": 2048,
+      "Hugetlb": 15114240
+    },
+    "owners_after": [],
+    "cleanup_errors": []
+  },
+  "formal_physical_clock_coverage": {
+    "scope": "physical samples only within each formal process device-monitor interval, excludes other tasks/queue/diagnostics; gaps/unsampled arms retained explicitly",
+    "formal_arms": 22,
+    "covered_arms": 16,
+    "all_observed_GPC1530_EMC4266": true,
+    "all_device_monitor_failures_empty": true,
+    "rows": [
+      {
+        "case": "cold-8k",
+        "arm": "A",
+        "device_guard_samples": 52,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 0,
+        "physical_clock_values": {},
+        "interval_monotonic": [
+          86067.619317679,
+          86137.997597128
+        ]
+      },
+      {
+        "case": "cold-8k",
+        "arm": "B",
+        "device_guard_samples": 55,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 0,
+        "physical_clock_values": {},
+        "interval_monotonic": [
+          84188.488518163,
+          84262.665665584
+        ]
+      },
+      {
+        "case": "append-16k",
+        "arm": "B",
+        "device_guard_samples": 75,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 0,
+        "physical_clock_values": {},
+        "interval_monotonic": [
+          84265.01799013,
+          84367.023586314
+        ]
+      },
+      {
+        "case": "append-16k",
+        "arm": "A",
+        "device_guard_samples": 71,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 0,
+        "physical_clock_values": {},
+        "interval_monotonic": [
+          86139.997812906,
+          86236.941241044
+        ]
+      },
+      {
+        "case": "cold-16k",
+        "arm": "A",
+        "device_guard_samples": 66,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 28,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          86238.847503377,
+          86328.747121471
+        ]
+      },
+      {
+        "case": "cold-16k",
+        "arm": "B",
+        "device_guard_samples": 68,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 0,
+        "physical_clock_values": {},
+        "interval_monotonic": [
+          84565.717505581,
+          84658.590955517
+        ]
+      },
+      {
+        "case": "append-4k",
+        "arm": "B",
+        "device_guard_samples": 53,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 0,
+        "physical_clock_values": {},
+        "interval_monotonic": [
+          84660.317247664,
+          84732.45175016
+        ]
+      },
+      {
+        "case": "append-4k",
+        "arm": "A",
+        "device_guard_samples": 52,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 34,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          86330.976461276,
+          86401.777762392
+        ]
+      },
+      {
+        "case": "append-8k",
+        "arm": "A",
+        "device_guard_samples": 58,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 38,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          86403.496276892,
+          86482.319555728
+        ]
+      },
+      {
+        "case": "append-8k",
+        "arm": "B",
+        "device_guard_samples": 59,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 39,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          84889.943540629,
+          84970.080735577
+        ]
+      },
+      {
+        "case": "append-32k",
+        "arm": "B",
+        "device_guard_samples": 102,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 68,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          84972.057780539,
+          85111.28063541
+        ]
+      },
+      {
+        "case": "append-32k",
+        "arm": "A",
+        "device_guard_samples": 101,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 68,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          86484.400994117,
+          86623.15071233
+        ]
+      },
+      {
+        "case": "decode-4k",
+        "arm": "A",
+        "device_guard_samples": 122,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 81,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          86624.870192608,
+          86792.654473325
+        ]
+      },
+      {
+        "case": "decode-4k",
+        "arm": "B",
+        "device_guard_samples": 122,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 81,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          85422.339816156,
+          85589.771577938
+        ]
+      },
+      {
+        "case": "decode-8k",
+        "arm": "B",
+        "device_guard_samples": 131,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 87,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          85592.301190808,
+          85771.733855847
+        ]
+      },
+      {
+        "case": "decode-8k",
+        "arm": "A",
+        "device_guard_samples": 131,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 87,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          86794.785766353,
+          86974.792141799
+        ]
+      },
+      {
+        "case": "decode-16k",
+        "arm": "A",
+        "device_guard_samples": 133,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 88,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          86977.310095882,
+          87159.965577764
+        ]
+      },
+      {
+        "case": "decode-16k",
+        "arm": "B",
+        "device_guard_samples": 132,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 88,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          87162.114203272,
+          87342.867565571
+        ]
+      },
+      {
+        "case": "decode-24k",
+        "arm": "B",
+        "device_guard_samples": 161,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 107,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          87344.607073487,
+          87565.248010231
+        ]
+      },
+      {
+        "case": "decode-24k",
+        "arm": "A",
+        "device_guard_samples": 162,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 108,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          87567.004730675,
+          87789.768918669
+        ]
+      },
+      {
+        "case": "decode-32k",
+        "arm": "A",
+        "device_guard_samples": 161,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 107,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          87791.502620243,
+          88013.354143959
+        ]
+      },
+      {
+        "case": "decode-32k",
+        "arm": "B",
+        "device_guard_samples": 161,
+        "guard_frequency_values": [
+          1530000000
+        ],
+        "physical_samples": 107,
+        "physical_clock_values": {
+          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
+            1530000000
+          ],
+          "/sys/kernel/debug/clk/emc.0/clk_rate": [
+            4266000000
+          ]
+        },
+        "interval_monotonic": [
+          88015.086083181,
+          88236.358532175
+        ]
+      }
+    ]
+  },
+  "hardware_clock_summary": {
+    "rows": 1719,
+    "unexpected_gpc_during_formal": [],
+    "stopped_own_passive_monitor_pids": [
+      432053
+    ],
+    "scope": "Own formal measurements complete; stopped passive monitor while optional diagnostics queue. Use physical-clock-coverage.json for exact per-arm coverage; nominaldevfreq guard monitored all22arms."
+  },
+  "protected_assets": {
+    "retention_until": "2027-01-10",
+    "files": {
+      "A-mtp": {
+        "source": "/opt/data/users/ChenxiHe231/work/zero-warm-final/run-20261208/bin/thoru_zero_qwen35_mtp_bench",
+        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/A-mtp",
+        "bytes": 47375704,
+        "inode": 1828115
+      },
+      "A-context": {
+        "source": "/opt/data/users/ChenxiHe231/work/zero-warm-final/run-20261208/bin/thoru_zero_qwen35_context_bench",
+        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/A-context",
+        "bytes": 46456184,
+        "inode": 1828116
+      },
+      "B-mtp": {
+        "source": "/opt/data/users/ChenxiHe231/work/aios-apxinf6/run-20261210/bin/qwen35_mtp_bench",
+        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/B-mtp",
+        "bytes": 47987856,
+        "inode": 1842900
+      },
+      "B-context": {
+        "source": "/opt/data/users/ChenxiHe231/work/aios-apxinf6/run-20261210/bin/qwen35_context_bench",
+        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/B-context",
+        "bytes": 47133760,
+        "inode": 1842893
+      },
+      "head-helper": {
+        "source": "/opt/data/users/ChenxiHe231/work/aios-apxinf6/run-20261210/bin/apx6_head_prepare",
+        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/head-helper",
+        "bytes": 45297096,
+        "inode": 1842886
+      },
+      "native-archive.a": {
+        "source": "/opt/data/users/ChenxiHe231/work/aios-apxinf6/run-20261210/frozen-native/libapxinf_gemm_native.a",
+        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/native-archive.a",
+        "bytes": 49298830,
+        "inode": 1843078
+      },
+      "6-runtime-source.tgz": {
+        "source": "/opt/data/users/ChenxiHe231/work/aios-apxinf6/run-20261210/final-source.tgz",
+        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/6-runtime-source.tgz",
+        "bytes": 7025084,
+        "inode": 1845012
+      }
+    }
+  },
+  "protected_A_measurement_source": {
+    "retention_until": "2027-01-10",
+    "files": {
+      "build-sm101-receipt.json": {
+        "original": "/opt/data/users/ChenxiHe231/work/zero-warm-final/run-20261208/build-sm101-receipt.json",
+        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/A-measurement-source/build-sm101-receipt.json",
+        "sha256": "d09352dd4fa2e2b9c4326b70244413e3d6fc791413fe1b1260453f757543e72e",
+        "bytes": 1741
+      },
+      "source-identity.json": {
+        "original": "/opt/data/users/ChenxiHe231/work/zero-warm-final/run-20261208/source-identity.json",
+        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/A-measurement-source/source-identity.json",
+        "sha256": "df7a1765468b9063a6f78b004ee6cb09fde4a62d0e085b87edf923aed6fba4cf",
+        "bytes": 226919
+      },
+      "thoru_zero_qwen35_mtp_bench.rs": {
+        "original": "/opt/data/users/ChenxiHe231/work/zero-warm-final/run-20261208/source/crates/apxinf-model/examples/thoru_zero_qwen35_mtp_bench.rs",
+        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/A-measurement-source/thoru_zero_qwen35_mtp_bench.rs",
+        "sha256": "8344436b27375a0bfc6353e56f122dcd6a353a5cb5a475038f44879ccc183d9f",
+        "bytes": 31303
+      },
+      "thoru_zero_qwen35_context_bench.rs": {
+        "original": "/opt/data/users/ChenxiHe231/work/zero-warm-final/run-20261208/source/crates/apxinf-model/examples/thoru_zero_qwen35_context_bench.rs",
+        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/A-measurement-source/thoru_zero_qwen35_context_bench.rs",
+        "sha256": "a648266b34911d4c175986e79fdc520e16e0ecb5084f6fd129a4fc1633927210",
+        "bytes": 18783
+      }
+    }
+  },
+  "supplementary_nov30_control": {
+    "status": "superseded, valid completed Nov30 controls retained",
+    "reason": "Exact usertable source found:Thor2 f5163fd5 zero-warm1, replace presumedNov30baseline by actualrevision onThorU",
+    "completed_pairs": 7,
+    "fresh_B_runs_reusable": [
+      "cold-8k",
+      "append-16k",
+      "cold-16k",
+      "append-4k",
+      "append-8k",
+      "append-32k",
+      "decode-4k",
+      "decode-8k"
+    ],
+    "stopped_own_pids": [
+      404259,
+      411930,
+      418686,
+      412760
+    ],
+    "resources_restored": true
+  },
+  "raw_retention_until": "2027-01-10",
+  "raw_root_on_thor_u": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211",
+  "D19": "paused; not resumed",
+  "formal_temporal_order": {
+    "cold-8k": {
+      "order": "B->A",
+      "intervals": {
+        "A": [
+          86067.619317679,
+          86137.997597128
+        ],
+        "B": [
+          84188.488518163,
+          84262.665665584
+        ]
+      }
+    },
+    "append-16k": {
+      "order": "B->A",
+      "intervals": {
+        "B": [
+          84265.01799013,
+          84367.023586314
+        ],
+        "A": [
+          86139.997812906,
+          86236.941241044
+        ]
+      }
+    },
+    "cold-16k": {
+      "order": "B->A",
+      "intervals": {
+        "A": [
+          86238.847503377,
+          86328.747121471
+        ],
+        "B": [
+          84565.717505581,
+          84658.590955517
+        ]
+      }
+    },
+    "append-4k": {
+      "order": "B->A",
+      "intervals": {
+        "B": [
+          84660.317247664,
+          84732.45175016
+        ],
+        "A": [
+          86330.976461276,
+          86401.777762392
+        ]
+      }
+    },
+    "append-8k": {
+      "order": "B->A",
+      "intervals": {
+        "A": [
+          86403.496276892,
+          86482.319555728
+        ],
+        "B": [
+          84889.943540629,
+          84970.080735577
+        ]
+      }
+    },
+    "append-32k": {
+      "order": "B->A",
+      "intervals": {
+        "B": [
+          84972.057780539,
+          85111.28063541
+        ],
+        "A": [
+          86484.400994117,
+          86623.15071233
+        ]
+      }
+    },
+    "decode-4k": {
+      "order": "B->A",
+      "intervals": {
+        "A": [
+          86624.870192608,
+          86792.654473325
+        ],
+        "B": [
+          85422.339816156,
+          85589.771577938
+        ]
+      }
+    },
+    "decode-8k": {
+      "order": "B->A",
+      "intervals": {
+        "B": [
+          85592.301190808,
+          85771.733855847
+        ],
+        "A": [
+          86794.785766353,
+          86974.792141799
+        ]
+      }
+    },
+    "decode-16k": {
+      "order": "A->B",
+      "intervals": {
+        "A": [
+          86977.310095882,
+          87159.965577764
+        ],
+        "B": [
+          87162.114203272,
+          87342.867565571
+        ]
+      }
+    },
+    "decode-24k": {
+      "order": "B->A",
+      "intervals": {
+        "B": [
+          87344.607073487,
+          87565.248010231
+        ],
+        "A": [
+          87567.004730675,
+          87789.768918669
+        ]
+      }
+    },
+    "decode-32k": {
+      "order": "A->B",
+      "intervals": {
+        "A": [
+          87791.502620243,
+          88013.354143959
+        ],
+        "B": [
+          88015.086083181,
+          88236.358532175
+        ]
+      }
+    }
+  },
+  "second_cold8_group": [
     {
       "arm": "B",
       "rows": [
@@ -8060,858 +9055,9 @@
       ]
     }
   ],
-  "reverse_cold8_medians_ms": {
+  "second_cold8_group_medians_ms": {
     "B": 1199.632694,
     "A": 1186.597088
   },
-  "formal_resource_restoration": {
-    "host": "tegra-ubuntu",
-    "gpu_hz": 1530000000,
-    "shared_board_guard": "/opt/data/public/tools/disk-hygiene/board_guard.py",
-    "shared_lock_paths": [
-      "/opt/data/public/.locks/heavy.lock",
-      "/tmp/apxinf-gpu.lock",
-      "/tmp/apxinf_gpu.lock"
-    ],
-    "planned_write_bytes": 150000000,
-    "policy_before": {
-      "/sys/class/devfreq/gpu-0/min_freq": "54000000",
-      "/sys/class/devfreq/gpu-0/max_freq": "1530000000",
-      "/sys/devices/system/cpu/cpufreq/policy8/scaling_min_freq": "54000",
-      "/sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq": "54000",
-      "/sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq": "54000",
-      "/sys/devices/system/cpu/cpufreq/policy2/scaling_min_freq": "54000",
-      "/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq": "54000",
-      "/sys/devices/system/cpu/cpufreq/policy10/scaling_min_freq": "54000"
-    },
-    "policy_run": {
-      "/sys/class/devfreq/gpu-0/min_freq": "1530000000",
-      "/sys/class/devfreq/gpu-0/max_freq": "1530000000",
-      "/sys/devices/system/cpu/cpufreq/policy8/scaling_min_freq": "2601000",
-      "/sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq": "2601000",
-      "/sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq": "2601000",
-      "/sys/devices/system/cpu/cpufreq/policy2/scaling_min_freq": "2601000",
-      "/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq": "2601000",
-      "/sys/devices/system/cpu/cpufreq/policy10/scaling_min_freq": "2601000"
-    },
-    "memory_before": {
-      "MemTotal": 60459780,
-      "MemFree": 29839772,
-      "MemAvailable": 42353792,
-      "Buffers": 7960,
-      "Cached": 13730392,
-      "SwapCached": 0,
-      "Active": 1063444,
-      "Inactive": 13350000,
-      "Active(anon)": 523760,
-      "Inactive(anon)": 921624,
-      "Active(file)": 539684,
-      "Inactive(file)": 12428376,
-      "Unevictable": 12,
-      "Mlocked": 12,
-      "SwapTotal": 0,
-      "SwapFree": 0,
-      "Dirty": 1776,
-      "Writeback": 0,
-      "AnonPages": 675136,
-      "Mapped": 103268,
-      "Shmem": 770264,
-      "KReclaimable": 173532,
-      "Slab": 290572,
-      "SReclaimable": 173532,
-      "SUnreclaim": 117040,
-      "KernelStack": 14672,
-      "PageTables": 11476,
-      "SecPageTables": 0,
-      "NFS_Unstable": 0,
-      "Bounce": 0,
-      "WritebackTmp": 0,
-      "CommitLimit": 22672768,
-      "Committed_AS": 4051932,
-      "VmallocTotal": 133143592960,
-      "VmallocUsed": 45064,
-      "VmallocChunk": 0,
-      "Percpu": 6672,
-      "HardwareCorrupted": 0,
-      "CmaTotal": 524288,
-      "CmaFree": 2544,
-      "HugePages_Total": 7380,
-      "HugePages_Free": 7365,
-      "HugePages_Rsvd": 0,
-      "HugePages_Surp": 0,
-      "Hugepagesize": 2048,
-      "Hugetlb": 15114240
-    },
-    "pool_before": 7380,
-    "clocks_restored": true,
-    "pool_restored": true,
-    "memory_after": {
-      "MemTotal": 60459780,
-      "MemFree": 30105372,
-      "MemAvailable": 42301360,
-      "Buffers": 8392,
-      "Cached": 13413148,
-      "SwapCached": 0,
-      "Active": 999536,
-      "Inactive": 13133172,
-      "Active(anon)": 523800,
-      "Inactive(anon)": 957648,
-      "Active(file)": 475736,
-      "Inactive(file)": 12175524,
-      "Unevictable": 12,
-      "Mlocked": 12,
-      "SwapTotal": 0,
-      "SwapFree": 0,
-      "Dirty": 1364,
-      "Writeback": 0,
-      "AnonPages": 711180,
-      "Mapped": 116396,
-      "Shmem": 770280,
-      "KReclaimable": 171072,
-      "Slab": 289252,
-      "SReclaimable": 171072,
-      "SUnreclaim": 118180,
-      "KernelStack": 14640,
-      "PageTables": 12036,
-      "SecPageTables": 0,
-      "NFS_Unstable": 0,
-      "Bounce": 0,
-      "WritebackTmp": 0,
-      "CommitLimit": 22672768,
-      "Committed_AS": 4114948,
-      "VmallocTotal": 133143592960,
-      "VmallocUsed": 45064,
-      "VmallocChunk": 0,
-      "Percpu": 6672,
-      "HardwareCorrupted": 0,
-      "CmaTotal": 524288,
-      "CmaFree": 2244,
-      "HugePages_Total": 7380,
-      "HugePages_Free": 7365,
-      "HugePages_Rsvd": 0,
-      "HugePages_Surp": 0,
-      "Hugepagesize": 2048,
-      "Hugetlb": 15114240
-    },
-    "owners_after": [],
-    "cleanup_errors": []
-  },
-  "reverse_and_aborted_profile_resource_restoration": {
-    "host": "tegra-ubuntu",
-    "gpu_hz": 1530000000,
-    "shared_board_guard": "/opt/data/public/tools/disk-hygiene/board_guard.py",
-    "shared_lock_paths": [
-      "/opt/data/public/.locks/heavy.lock",
-      "/tmp/apxinf-gpu.lock",
-      "/tmp/apxinf_gpu.lock"
-    ],
-    "planned_write_bytes": 200000000,
-    "policy_before": {
-      "/sys/class/devfreq/gpu-0/min_freq": "54000000",
-      "/sys/class/devfreq/gpu-0/max_freq": "1530000000",
-      "/sys/devices/system/cpu/cpufreq/policy8/scaling_min_freq": "54000",
-      "/sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq": "54000",
-      "/sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq": "54000",
-      "/sys/devices/system/cpu/cpufreq/policy2/scaling_min_freq": "54000",
-      "/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq": "54000",
-      "/sys/devices/system/cpu/cpufreq/policy10/scaling_min_freq": "54000"
-    },
-    "policy_run": {
-      "/sys/class/devfreq/gpu-0/min_freq": "1530000000",
-      "/sys/class/devfreq/gpu-0/max_freq": "1530000000",
-      "/sys/devices/system/cpu/cpufreq/policy8/scaling_min_freq": "2601000",
-      "/sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq": "2601000",
-      "/sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq": "2601000",
-      "/sys/devices/system/cpu/cpufreq/policy2/scaling_min_freq": "2601000",
-      "/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq": "2601000",
-      "/sys/devices/system/cpu/cpufreq/policy10/scaling_min_freq": "2601000"
-    },
-    "memory_before": {
-      "MemTotal": 60459780,
-      "MemFree": 29726692,
-      "MemAvailable": 42029932,
-      "Buffers": 10692,
-      "Cached": 13807044,
-      "SwapCached": 0,
-      "Active": 1173672,
-      "Inactive": 13328004,
-      "Active(anon)": 681396,
-      "Inactive(anon)": 1062112,
-      "Active(file)": 492276,
-      "Inactive(file)": 12265892,
-      "Unevictable": 12,
-      "Mlocked": 12,
-      "SwapTotal": 0,
-      "SwapFree": 0,
-      "Dirty": 3680,
-      "Writeback": 0,
-      "AnonPages": 683952,
-      "Mapped": 120188,
-      "Shmem": 1059564,
-      "KReclaimable": 171756,
-      "Slab": 290220,
-      "SReclaimable": 171756,
-      "SUnreclaim": 118464,
-      "KernelStack": 14672,
-      "PageTables": 12000,
-      "SecPageTables": 0,
-      "NFS_Unstable": 0,
-      "Bounce": 0,
-      "WritebackTmp": 0,
-      "CommitLimit": 22672768,
-      "Committed_AS": 4350448,
-      "VmallocTotal": 133143592960,
-      "VmallocUsed": 45032,
-      "VmallocChunk": 0,
-      "Percpu": 6672,
-      "HardwareCorrupted": 0,
-      "CmaTotal": 524288,
-      "CmaFree": 2256,
-      "HugePages_Total": 7380,
-      "HugePages_Free": 7365,
-      "HugePages_Rsvd": 0,
-      "HugePages_Surp": 0,
-      "Hugepagesize": 2048,
-      "Hugetlb": 15114240
-    },
-    "pool_before": 7380,
-    "clocks_restored": true,
-    "pool_restored": true,
-    "memory_after": {
-      "MemTotal": 60459780,
-      "MemFree": 29954968,
-      "MemAvailable": 42064640,
-      "Buffers": 3100,
-      "Cached": 13622508,
-      "SwapCached": 0,
-      "Active": 1607624,
-      "Inactive": 12702452,
-      "Active(anon)": 681376,
-      "Inactive(anon)": 1062764,
-      "Active(file)": 926248,
-      "Inactive(file)": 11639688,
-      "Unevictable": 12,
-      "Mlocked": 12,
-      "SwapTotal": 0,
-      "SwapFree": 0,
-      "Dirty": 2604,
-      "Writeback": 0,
-      "AnonPages": 684588,
-      "Mapped": 98000,
-      "Shmem": 1059564,
-      "KReclaimable": 169084,
-      "Slab": 286988,
-      "SReclaimable": 169084,
-      "SUnreclaim": 117904,
-      "KernelStack": 14624,
-      "PageTables": 11600,
-      "SecPageTables": 0,
-      "NFS_Unstable": 0,
-      "Bounce": 0,
-      "WritebackTmp": 0,
-      "CommitLimit": 22672768,
-      "Committed_AS": 4367776,
-      "VmallocTotal": 133143592960,
-      "VmallocUsed": 45096,
-      "VmallocChunk": 0,
-      "Percpu": 6672,
-      "HardwareCorrupted": 0,
-      "CmaTotal": 524288,
-      "CmaFree": 2752,
-      "HugePages_Total": 7380,
-      "HugePages_Free": 7365,
-      "HugePages_Rsvd": 0,
-      "HugePages_Surp": 0,
-      "Hugepagesize": 2048,
-      "Hugetlb": 15114240
-    },
-    "owners_after": [],
-    "cleanup_errors": []
-  },
-  "formal_physical_clock_coverage": {
-    "scope": "physical samples only within each formal process device-monitor interval, excludes other tasks/queue/diagnostics; gaps/unsampled arms retained explicitly",
-    "formal_arms": 22,
-    "covered_arms": 16,
-    "all_observed_GPC1530_EMC4266": true,
-    "all_device_monitor_failures_empty": true,
-    "rows": [
-      {
-        "case": "cold-8k",
-        "arm": "A",
-        "device_guard_samples": 52,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 0,
-        "physical_clock_values": {},
-        "interval_monotonic": [
-          86067.619317679,
-          86137.997597128
-        ]
-      },
-      {
-        "case": "cold-8k",
-        "arm": "B",
-        "device_guard_samples": 55,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 0,
-        "physical_clock_values": {},
-        "interval_monotonic": [
-          84188.488518163,
-          84262.665665584
-        ]
-      },
-      {
-        "case": "append-16k",
-        "arm": "B",
-        "device_guard_samples": 75,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 0,
-        "physical_clock_values": {},
-        "interval_monotonic": [
-          84265.01799013,
-          84367.023586314
-        ]
-      },
-      {
-        "case": "append-16k",
-        "arm": "A",
-        "device_guard_samples": 71,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 0,
-        "physical_clock_values": {},
-        "interval_monotonic": [
-          86139.997812906,
-          86236.941241044
-        ]
-      },
-      {
-        "case": "cold-16k",
-        "arm": "A",
-        "device_guard_samples": 66,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 28,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          86238.847503377,
-          86328.747121471
-        ]
-      },
-      {
-        "case": "cold-16k",
-        "arm": "B",
-        "device_guard_samples": 68,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 0,
-        "physical_clock_values": {},
-        "interval_monotonic": [
-          84565.717505581,
-          84658.590955517
-        ]
-      },
-      {
-        "case": "append-4k",
-        "arm": "B",
-        "device_guard_samples": 53,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 0,
-        "physical_clock_values": {},
-        "interval_monotonic": [
-          84660.317247664,
-          84732.45175016
-        ]
-      },
-      {
-        "case": "append-4k",
-        "arm": "A",
-        "device_guard_samples": 52,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 34,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          86330.976461276,
-          86401.777762392
-        ]
-      },
-      {
-        "case": "append-8k",
-        "arm": "A",
-        "device_guard_samples": 58,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 38,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          86403.496276892,
-          86482.319555728
-        ]
-      },
-      {
-        "case": "append-8k",
-        "arm": "B",
-        "device_guard_samples": 59,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 39,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          84889.943540629,
-          84970.080735577
-        ]
-      },
-      {
-        "case": "append-32k",
-        "arm": "B",
-        "device_guard_samples": 102,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 68,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          84972.057780539,
-          85111.28063541
-        ]
-      },
-      {
-        "case": "append-32k",
-        "arm": "A",
-        "device_guard_samples": 101,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 68,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          86484.400994117,
-          86623.15071233
-        ]
-      },
-      {
-        "case": "decode-4k",
-        "arm": "A",
-        "device_guard_samples": 122,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 81,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          86624.870192608,
-          86792.654473325
-        ]
-      },
-      {
-        "case": "decode-4k",
-        "arm": "B",
-        "device_guard_samples": 122,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 81,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          85422.339816156,
-          85589.771577938
-        ]
-      },
-      {
-        "case": "decode-8k",
-        "arm": "B",
-        "device_guard_samples": 131,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 87,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          85592.301190808,
-          85771.733855847
-        ]
-      },
-      {
-        "case": "decode-8k",
-        "arm": "A",
-        "device_guard_samples": 131,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 87,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          86794.785766353,
-          86974.792141799
-        ]
-      },
-      {
-        "case": "decode-16k",
-        "arm": "A",
-        "device_guard_samples": 133,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 88,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          86977.310095882,
-          87159.965577764
-        ]
-      },
-      {
-        "case": "decode-16k",
-        "arm": "B",
-        "device_guard_samples": 132,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 88,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          87162.114203272,
-          87342.867565571
-        ]
-      },
-      {
-        "case": "decode-24k",
-        "arm": "B",
-        "device_guard_samples": 161,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 107,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          87344.607073487,
-          87565.248010231
-        ]
-      },
-      {
-        "case": "decode-24k",
-        "arm": "A",
-        "device_guard_samples": 162,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 108,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          87567.004730675,
-          87789.768918669
-        ]
-      },
-      {
-        "case": "decode-32k",
-        "arm": "A",
-        "device_guard_samples": 161,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 107,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          87791.502620243,
-          88013.354143959
-        ]
-      },
-      {
-        "case": "decode-32k",
-        "arm": "B",
-        "device_guard_samples": 161,
-        "guard_frequency_values": [
-          1530000000
-        ],
-        "physical_samples": 107,
-        "physical_clock_values": {
-          "/sys/kernel/debug/clk/gpu_gpc0.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/gpu_gpc1.0/clk_rate": [
-            1530000000
-          ],
-          "/sys/kernel/debug/clk/emc.0/clk_rate": [
-            4266000000
-          ]
-        },
-        "interval_monotonic": [
-          88015.086083181,
-          88236.358532175
-        ]
-      }
-    ]
-  },
-  "hardware_clock_summary": {
-    "rows": 1719,
-    "unexpected_gpc_during_formal": [],
-    "stopped_own_passive_monitor_pids": [
-      432053
-    ],
-    "scope": "Own formal measurements complete; stopped passive monitor while optional diagnostics queue. Use physical-clock-coverage.json for exact per-arm coverage; nominaldevfreq guard monitored all22arms."
-  },
-  "protected_assets": {
-    "retention_until": "2027-01-10",
-    "files": {
-      "A-mtp": {
-        "source": "/opt/data/users/ChenxiHe231/work/zero-warm-final/run-20261208/bin/thoru_zero_qwen35_mtp_bench",
-        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/A-mtp",
-        "bytes": 47375704,
-        "inode": 1828115
-      },
-      "A-context": {
-        "source": "/opt/data/users/ChenxiHe231/work/zero-warm-final/run-20261208/bin/thoru_zero_qwen35_context_bench",
-        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/A-context",
-        "bytes": 46456184,
-        "inode": 1828116
-      },
-      "B-mtp": {
-        "source": "/opt/data/users/ChenxiHe231/work/aios-apxinf6/run-20261210/bin/qwen35_mtp_bench",
-        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/B-mtp",
-        "bytes": 47987856,
-        "inode": 1842900
-      },
-      "B-context": {
-        "source": "/opt/data/users/ChenxiHe231/work/aios-apxinf6/run-20261210/bin/qwen35_context_bench",
-        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/B-context",
-        "bytes": 47133760,
-        "inode": 1842893
-      },
-      "head-helper": {
-        "source": "/opt/data/users/ChenxiHe231/work/aios-apxinf6/run-20261210/bin/apx6_head_prepare",
-        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/head-helper",
-        "bytes": 45297096,
-        "inode": 1842886
-      },
-      "native-archive.a": {
-        "source": "/opt/data/users/ChenxiHe231/work/aios-apxinf6/run-20261210/frozen-native/libapxinf_gemm_native.a",
-        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/native-archive.a",
-        "bytes": 49298830,
-        "inode": 1843078
-      },
-      "6-runtime-source.tgz": {
-        "source": "/opt/data/users/ChenxiHe231/work/aios-apxinf6/run-20261210/final-source.tgz",
-        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/6-runtime-source.tgz",
-        "bytes": 7025084,
-        "inode": 1845012
-      }
-    }
-  },
-  "protected_A_measurement_source": {
-    "retention_until": "2027-01-10",
-    "files": {
-      "build-sm101-receipt.json": {
-        "original": "/opt/data/users/ChenxiHe231/work/zero-warm-final/run-20261208/build-sm101-receipt.json",
-        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/A-measurement-source/build-sm101-receipt.json",
-        "sha256": "d09352dd4fa2e2b9c4326b70244413e3d6fc791413fe1b1260453f757543e72e",
-        "bytes": 1741
-      },
-      "source-identity.json": {
-        "original": "/opt/data/users/ChenxiHe231/work/zero-warm-final/run-20261208/source-identity.json",
-        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/A-measurement-source/source-identity.json",
-        "sha256": "df7a1765468b9063a6f78b004ee6cb09fde4a62d0e085b87edf923aed6fba4cf",
-        "bytes": 226919
-      },
-      "thoru_zero_qwen35_mtp_bench.rs": {
-        "original": "/opt/data/users/ChenxiHe231/work/zero-warm-final/run-20261208/source/crates/apxinf-model/examples/thoru_zero_qwen35_mtp_bench.rs",
-        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/A-measurement-source/thoru_zero_qwen35_mtp_bench.rs",
-        "sha256": "8344436b27375a0bfc6353e56f122dcd6a353a5cb5a475038f44879ccc183d9f",
-        "bytes": 31303
-      },
-      "thoru_zero_qwen35_context_bench.rs": {
-        "original": "/opt/data/users/ChenxiHe231/work/zero-warm-final/run-20261208/source/crates/apxinf-model/examples/thoru_zero_qwen35_context_bench.rs",
-        "pinned": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211/pinned-assets/A-measurement-source/thoru_zero_qwen35_context_bench.rs",
-        "sha256": "a648266b34911d4c175986e79fdc520e16e0ecb5084f6fd129a4fc1633927210",
-        "bytes": 18783
-      }
-    }
-  },
-  "supplementary_nov30_control": {
-    "status": "superseded, valid completed Nov30 controls retained",
-    "reason": "Exact usertable source found:Thor2 f5163fd5 zero-warm1, replace presumedNov30baseline by actualrevision onThorU",
-    "completed_pairs": 7,
-    "fresh_B_runs_reusable": [
-      "cold-8k",
-      "append-16k",
-      "cold-16k",
-      "append-4k",
-      "append-8k",
-      "append-32k",
-      "decode-4k",
-      "decode-8k"
-    ],
-    "stopped_own_pids": [
-      404259,
-      411930,
-      418686,
-      412760
-    ],
-    "resources_restored": true
-  },
-  "raw_retention_until": "2027-01-10",
-  "raw_root_on_thor_u": "/opt/data/users/ChenxiHe231/work/aios6-ab/run-f516-20261211",
-  "D19": "paused; not resumed"
+  "second_cold8_group_order": "B->A, same direction as reusedB-before-actualA primary; not reverse-order proof. FreshA->B queued."
 }

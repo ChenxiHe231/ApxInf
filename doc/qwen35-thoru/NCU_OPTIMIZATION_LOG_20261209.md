@@ -1139,9 +1139,10 @@ hashes and fullMTPstats match. Prefill point changes−0.574%to+0.231%;Decode
 TPS+0.226%to+0.803%,generateE2E latency−0.250%to−0.593%. These small point estimates
 are not promoted as a new generalizable performance optimization.
 
-Cold8K reverse order confirms a small unresolved regression: A1186.597088,
-B1199.632694ms,vs primaryA1189.1768795/B1196.0043285. Short paired NSYS and
-bounded independent recipe probes remain queued behind another board task;
+Cold8K second B→A group observes a small unresolved difference: A1186.597088,
+B1199.632694ms,vs primaryA1189.1768795/B1196.0043285. The reused primaryB also preceded actualA; this is not reverse-order/ABBA
+evidence. A freshA→B confirmation,short paired NSYS and bounded independent
+recipe probes remain queued behind another board task;
 no kernel/host-path attribution is claimed for these7–13ms yet.
 
 110shared physical GEMM contracts have identical choices;41common small-M
@@ -1156,7 +1157,7 @@ and the first numerical divergence are not newly accepted by this diagnosis.
 
 The earlier b08Nov30 control was superseded after7completepairs when exact
 historical provenance was found; valid data retained, no unfinishedA leg mixed
-into the main table. Main/reverse resources restored, raw evidence and pinned
+into the main table. Main/second-group resources restored, raw evidence and pinned
 ELFs/recipes retained to2027-01-10. D19 remains paused; no product-code/recipe
 change or new accepted-performance commit. Full report and explicit pending
 items: [controlled A/B](AIOS6_CONTROLLED_AB_THORU_20261211.md).
