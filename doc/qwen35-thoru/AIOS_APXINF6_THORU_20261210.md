@@ -1,4 +1,6 @@
-# AIOS：Thor-U 最新 Final / ApxInf 6.0 重测（2026-12-10）
+# AIOS：Thor-U ApxInf 6.0 历史快照与理论参考（2026-12-10）
+
+最新的 5.0/6.0 同机对比见[全新 11 项反序基准](AIOS6_FRESH_ABBA_THORU_20261211.md)。下表保留 12 月 10 日的原始快照与条件 Roofline 参考，版本收益以新报告为准。
 
 实测产品源码：`a9a96786324caac4edcac07e70b526367fbb4f57`；6.0 表示本次 Final 快照。Thor-U，SM101/14SM，CUDA12.8、cuBLASLt120804，GPU固定1530MHz，CPU固定最高策略。NVFP4 MoE、静态FP8主要投影、BF16激活、动态FP8 target KV、FP8 draft KV；greedy、固定MTP depth3、CUDA Graph及full GDN。每项2轮预热＋10轮正式测量，取中位数。
 

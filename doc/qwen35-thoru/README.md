@@ -1,9 +1,11 @@
 # Qwen3.6-35B-A3B-NVFP4 on Thor-U
 
 
+Latest fully fresh Thor-U 5.0/6.0 comparison: [11-case counterordered benchmark](AIOS6_FRESH_ABBA_THORU_20261211.md).
+
 Controlled Thor-U A/B and corrected historical provenance: [AIOS6 regression diagnosis](AIOS6_CONTROLLED_AB_THORU_20261211.md).
 
-Latest AIOS benchmark snapshot and conditional roofline references: [ApxInf6.0 on Thor-U](AIOS_APXINF6_THORU_20261210.md).
+Historical AIOS snapshot and conditional roofline references: [ApxInf6.0 on Thor-U](AIOS_APXINF6_THORU_20261210.md).
 
 Current-main integration and validation limits: [Final branch rebase](REBASE_MAIN.md).
 This guide covers the `Qwen3.6-35B-A3B-NVFP4` checkpoint installed on Thor-U.

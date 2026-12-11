@@ -1209,3 +1209,34 @@ checked beforededup; finalSaved0,~366MiBkept,datafree~20.40GB/root~8.48GB.
 The earlierb08control was supersededafter7completepairs; no unfinishedAleg is
 mixedinto mainresults. D19 remains paused. Documentation/diagnosis evidence only.
 Full report:[controlled A/B](AIOS6_CONTROLLED_AB_THORU_20261211.md).
+
+## 2026-12-11 — Fully fresh Thor-U 5.0/6.0 counterordered benchmark
+
+At the user's request, remeasured all 11 cases with no timing reuse:
+44 new native processes, alternating ABBA/BAAB by case, each 2 warmups and
+10 scored iterations (528 native rows, 440 scored; 20/version/case).
+A=f5163fd5, B=official frozen 6.0 a9a96786, original stock recipe banks,
+same Thor-U, inputs, 1530MHz, NVFP4 MoE/static FP8 projections/dynamic FP8 KV,
+fixed MTP depth3 and Graph/full GDN. Private scratch-bypass recipe excluded.
+
+Prefill point estimates: -0.705% to +0.282%; cold8K regresses 0.705%, other
+five cases remain within -0.269% to +0.282%. Decode TPS improves
+0.452%–0.683%; generate-entry-to-return latency including input prefill drops
+0.284%–0.503%. All opposite-order contrasts agree in direction, with only
+two independent process blocks/version; no narrow within-process bootstrap CI
+or universal gain claim. Output digests and full MTP work match all four
+processes/case. No profiler, online autotune, fallback or recipe mutation.
+The archived A range-recipe policy bit differs from B strict mode as documented.
+
+Independently reread/hash-checked all native stdout/stderr and callback equations,
+44 distinct fresh PIDs/start times, all scored samples, process medians and
+opposite-order contrasts. Physical clock sampling covers 44/44 processes.
+Queued ~40.6min preserving the foreign capture; matrix ~103.0min. Restored clocks
+and initial 7380 HugeTLB pages, no own process/lock leak. Root process cwd/exe/
+maps/fds protection precedes dedup, final Saved0; fresh raw48MiB, feature371MiB,
+datafree20.38GB/root8.13GB. Retain raw to2027-01-10.
+
+Classification: benchmark/documentation only; no new optimization or production
+recipe change. D19 stays paused; no 48K whole-model run.
+Full table, end-to-end metrics, process blocks and compact evidence:
+[fresh counterordered benchmark](AIOS6_FRESH_ABBA_THORU_20261211.md).
