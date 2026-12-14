@@ -544,8 +544,10 @@ then reduce Decode 0.59% and paired stages 0.57%, retaining exact outputs and
 MTP work; cumulative reductions become 13.21% and 13.84% respectively.
 The [persistent verifier Q/K/V grid](results/fp16-verifier-qkv-grid-20261214.md)
 adds 0.61% Decode and 0.57% paired-stage reductions; cumulative reductions
-are 13.71% and 14.36%. Its native/NCU/state evidence is complete, while an
-additional model-level NSYS trace remains pending. The
+are 13.71% and 14.36%. Its native/NCU/state/NSYS evidence is complete. The
+[FP16 lm_head packed dequantization](results/fp16-lm-head-packed-dequant-20261214.md)
+then reduces Decode 1.16% and paired-stage latency 1.11% against a fresh C11
+baseline, with identical tokens/MTP work and frozen selected configurations. The
 [initial generic-attention prototype](results/fp16-storage-20261210.md) remains
 historical evidence. Keep this precision path opt-in; these checks do not
 qualify task quality.

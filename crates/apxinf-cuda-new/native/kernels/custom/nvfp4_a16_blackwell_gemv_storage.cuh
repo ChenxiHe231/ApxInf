@@ -335,13 +335,29 @@ void nvfp4_a16_blackwell_wmma_bf16(
         qweights + tile_row * kPackedBytesPerRowTile + k_half * 16);
     const unsigned short sf = *reinterpret_cast<const unsigned short*>(
         block_scales + tile_row * kScalesPerRowTile + k_half * 2);
+#if APXINF_STORAGE_FP16
+    const __half2 scale_pair = static_cast<__half2>(__nv_cvt_fp8x2_to_halfraw2(
+        static_cast<__nv_fp8x2_storage_t>(sf), __NV_E4M3));
+#else
     const float2 scales = fp8_pair_to_float2(sf);
+#endif
     const unsigned int words[4]{packed.x, packed.y, packed.z, packed.w};
 #pragma unroll
     for (int word = 0; word < 4; ++word) {
 #pragma unroll
       for (int byte = 0; byte < 4; ++byte) {
         const int pair = word * 4 + byte;
+#if APXINF_STORAGE_FP16
+        // Finite E2M1 * E4M3 products are exact in FP16 (including signed
+        // zero). Keep both values packed through scaling and the shared store;
+        // the WMMA accumulation and final F32 global scale stay unchanged.
+        const __half2 w = static_cast<__half2>(__nv_cvt_fp4x2_to_halfraw2(
+            static_cast<__nv_fp4x2_storage_t>((words[word] >> (byte * 8)) & 0xffU),
+            __NV_E2M1));
+        const __half scale = pair < 8 ? __low2half(scale_pair) : __high2half(scale_pair);
+        *reinterpret_cast<__half2*>(&shared_b[local_n][k_half * 32 + pair * 2]) =
+            __hmul2(w, __half2half2(scale));
+#else
         const float2 w = fp4_pair_to_float2((words[word] >> (byte * 8)) & 0xffU);
         const float scale = pair < 8 ? scales.x : scales.y;
         // Every finite FP4*E4M3 product has <=6 significant binary bits and
@@ -351,6 +367,7 @@ void nvfp4_a16_blackwell_wmma_bf16(
             Precision::round(w.x * scale);
         shared_b[local_n][k_half * 32 + pair * 2 + 1] =
             Precision::round(w.y * scale);
+#endif
       }
     }
     __syncthreads();

@@ -938,3 +938,135 @@ fn fp16_triple_projection_preserves_scalar_order() -> Result<()> {
     assert_eq!(&bytes(&ap)?[16..16 + a.len()], a.as_slice());
     Ok(())
 }
+
+#[test]
+#[ignore = "exclusive SM101; full vocabulary FP16/BF16 WMMA, finite E4M3 scales/E2M1 codes, CPU oracle and changed-input Graph"]
+fn fp16_lm_head_packed_dequant_reference_and_graph() -> Result<()> {
+    let ctx = CudaContext::new_with_autotune(0, false).map_err(apxinf_core::Error::Cuda)?;
+    assert_eq!(ctx.caps().sm, 101);
+    let n = 248320usize;
+    let k = 2048usize;
+    let mut packed = vec![0u8; n * k / 2];
+    let mut scales = vec![0u8; n * k / 16];
+    // One nonzero K component makes the complete GEMM an independent exact
+    // product oracle, without depending on Tensor Core accumulation order.
+    // The vocabulary repeats all 16 E2M1 codes and all finite signed E4M3 codes.
+    for col in 0..n {
+        let tile_row = (col / 128 * (k / 64)) * 128 + col % 128;
+        packed[tile_row * 32] = (col & 15) as u8;
+        let code = ((col / 16) % 256) as u8;
+        scales[tile_row * 4] = if code & 127 == 127 { 0 } else { code };
+    }
+    let weight = transfers::to_cuda_on_stream(
+        &ctx,
+        Tensor::from_raw(
+            apxinf_core::Shape::new(vec![n / 128, k / 64, 128, 32]),
+            DType::E2M1Pair,
+            apxinf_core::Device::Cpu,
+            packed,
+        )?,
+    )?;
+    let scale = transfers::to_cuda_on_stream(
+        &ctx,
+        Tensor::from_raw(
+            apxinf_core::Shape::new(vec![n / 128, k / 64, 128, 4]),
+            DType::F8E4M3,
+            apxinf_core::Device::Cpu,
+            scales,
+        )?,
+    )?;
+    let global = transfers::to_cuda_on_stream(&ctx, Tensor::from_f32(vec![1], &[1.0])?)?;
+    // Exercise both storage instantiations: the BF16 macro is defined as 0,
+    // so a check for macro presence would incorrectly enable FP16 packing.
+    for storage in [DType::F16, DType::BF16] {
+        let input = out(&ctx, vec![4, k], storage)?;
+        let backing = out(&ctx, vec![4 * n + 32], storage)?;
+        CudaBuffer::from_tensor(&backing)
+            .map_err(apxinf_core::Error::Cuda)?
+            .fill_async(0xa5, ctx.stream())
+            .map_err(apxinf_core::Error::Cuda)?;
+        let output = CudaBuffer::from_tensor(&backing)
+            .map_err(apxinf_core::Error::Cuda)?
+            .view(32, 4 * n * 2)
+            .map_err(apxinf_core::Error::Cuda)?
+            .as_tensor(apxinf_core::Shape::new(vec![4, n]), storage)
+            .map_err(apxinf_core::Error::Cuda)?;
+        let graph = apxinf_cuda_new::capture(&ctx, || {
+            ops::block_quantized_weight_gemv(&ctx, &input, &weight, &scale, &global, &output)
+        })?;
+        for factors in [[1.0, -1.0, 0.5, 2.0], [-0.5, 2.0, -2.0, 0.25]] {
+            let mut values = vec![0.0f32; 4 * k];
+            for row in 0..4 {
+                values[row * k] = factors[row];
+            }
+            let host = if storage == DType::F16 {
+                Tensor::from_f16(
+                    vec![4, k],
+                    &values.iter().map(|x| f16::from_f32(*x)).collect::<Vec<_>>(),
+                )?
+            } else {
+                Tensor::from_bf16(
+                    vec![4, k],
+                    &values
+                        .iter()
+                        .map(|x| half::bf16::from_f32(*x))
+                        .collect::<Vec<_>>(),
+                )?
+            };
+            let original_input = host.storage().as_cpu().unwrap().to_vec();
+            transfers::copy_cpu_to_cuda_on_stream(&ctx, host, &input)?;
+            graph.replay()?;
+            ctx.synchronize().map_err(apxinf_core::Error::Cuda)?;
+            let result = transfers::to_cpu(&output)?;
+            for row in 0..4 {
+                for col in 0..n {
+                    let code = ((col / 16) % 256) as u8;
+                    let code = if code & 127 == 127 { 0 } else { code };
+                    let exponent = ((code >> 3) & 15) as i32;
+                    let mantissa = (code & 7) as f32;
+                    let magnitude = if exponent == 0 {
+                        mantissa * 2.0f32.powi(-9)
+                    } else {
+                        (1.0 + mantissa / 8.0) * 2.0f32.powi(exponent - 7)
+                    };
+                    let block_scale = if code & 128 != 0 {
+                        -magnitude
+                    } else {
+                        magnitude
+                    };
+                    let fp4 = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0][col & 7];
+                    let fp4 = if col & 8 != 0 { -fp4 } else { fp4 };
+                    let expected = fp4 * block_scale * factors[row];
+                    let (actual, expected) = if storage == DType::F16 {
+                        (
+                            result.as_f16()?[row * n + col].to_f32(),
+                            f16::from_f32(expected).to_f32(),
+                        )
+                    } else {
+                        (
+                            result.as_bf16()?[row * n + col].to_f32(),
+                            half::bf16::from_f32(expected).to_f32(),
+                        )
+                    };
+                    assert!(actual.is_finite());
+                    // WMMA accumulation may discard a zero multiplier's sign.
+                    assert_eq!(
+                        actual, expected,
+                        "{storage:?} row={row} col={col} scale={code:#x}"
+                    );
+                }
+            }
+            let guarded = transfers::to_cpu(&backing)?;
+            let bytes = guarded.storage().as_cpu().unwrap();
+            assert!(bytes[..32]
+                .iter()
+                .chain(&bytes[32 + 4 * n * 2..])
+                .all(|x| *x == 0xa5));
+            assert_eq!(
+                transfers::to_cpu(&input)?.storage().as_cpu(),
+                Some(original_input.as_slice())
+            );
+        }
+    }
+    Ok(())
+}

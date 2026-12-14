@@ -61,8 +61,11 @@ extents remain logical `[N,K/2]` and `[N,K/16]`; their physical encoding is opaq
 The prepared candidates require SM101/SM110, N divisible by 128, K divisible by
 64, unit `alpha` and unit `output_scale`. Stage All handles M=1/N=248320/K=2048;
 WMMA handles M=4 at the same N/K; other prepared shapes use tiled SIMT with
-internal row decomposition. All retain BF16 activations and use zero launch
-workspace. Global scale is supplied live at each call. Ordinary execution,
+internal row decomposition. The BF16 baseline and FP16 storage specialization
+use zero launch workspace. FP16 WMMA keeps finite E2M1/E4M3 block
+products packed in half2 through the shared store; those products are exact
+in FP16. WMMA FP32 accumulation and final global scaling retain their order.
+Global scale is supplied live at each call. Ordinary execution,
 session and Graph leases retain the code/scale allocations, including after
 the caller drops the prepared-weight handle. Canonical mutable weights and
 scales continue to use `weight_only_block_quantized`.
