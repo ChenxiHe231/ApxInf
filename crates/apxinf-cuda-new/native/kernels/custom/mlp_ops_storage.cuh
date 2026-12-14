@@ -987,6 +987,19 @@ int add_rms_norm_bf16(const void* addend, void* residual, const void* weight,
   return static_cast<int>(cudaGetLastError());
 }
 
+#if APXINF_STORAGE_FP16
+int add_rms_norm_rows(const void* addend, void* residual, const void* weight,
+                      void* normalized, int rows, float epsilon,
+                      cudaStream_t stream) {
+  if (rows < 1 || rows > 4) return -1;
+  add_rms_norm_kernel<<<rows, kResidualNormThreads, 0, stream>>>(
+      static_cast<const Storage*>(addend), static_cast<Storage*>(residual),
+      static_cast<const Storage*>(weight), static_cast<Storage*>(normalized),
+      epsilon);
+  return static_cast<int>(cudaGetLastError());
+}
+#endif
+
 int swiglu_bf16(const void* fused_gate_up, void* output, int rows, int width,
                 cudaStream_t stream) {
   if (rows <= 0 || width <= 0) return -1;

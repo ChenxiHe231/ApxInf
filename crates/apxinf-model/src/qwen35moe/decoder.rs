@@ -910,7 +910,7 @@ impl Qwen35Decoder {
                             start_position,
                             scratch,
                         )?;
-                        run_decode_moe_tail(ctx, resident, scratch, self.rms_norm_eps)
+                        run_verify_moe_tail(ctx, resident, scratch, self.rms_norm_eps)
                     })?);
                     gdn_index += 1;
                 }
@@ -933,7 +933,7 @@ impl Qwen35Decoder {
                         scratch,
                     )?;
                     phases.push(Qwen35VerifyPhase::prepare(ctx, mode, || {
-                        run_decode_moe_tail(ctx, resident, scratch, self.rms_norm_eps)
+                        run_verify_moe_tail(ctx, resident, scratch, self.rms_norm_eps)
                     })?);
                     attention_index += 1;
                 }
@@ -991,8 +991,10 @@ impl Qwen35Decoder {
                     })?;
                 trace_hash("gdn_norm", layer.index, &scratch.normalized);
                 trace_hash("gdn_mix", layer.index, scratch.gdn.output());
-                ops::add_into(ctx, scratch.gdn.output(), &scratch.hidden)
-                    .map_err(|error| layer_error(layer.index, "GDN residual", error))?;
+                if !verify_fuses_residual_norm(scratch) {
+                    ops::add_into(ctx, scratch.gdn.output(), &scratch.hidden)
+                        .map_err(|error| layer_error(layer.index, "GDN residual", error))?;
+                }
             }
             (
                 MixerKind::FullAttention(geometry),
@@ -1017,8 +1019,10 @@ impl Qwen35Decoder {
                         cache,
                     )
                     .map_err(|error| layer_error(layer.index, "attention", error))?;
-                ops::add_into(ctx, &scratch.mixer_output, &scratch.hidden)
-                    .map_err(|error| layer_error(layer.index, "attention residual", error))?;
+                if !verify_fuses_residual_norm(scratch) {
+                    ops::add_into(ctx, &scratch.mixer_output, &scratch.hidden)
+                        .map_err(|error| layer_error(layer.index, "attention residual", error))?;
+                }
             }
             _ => {
                 return Err(invalid(format!(
@@ -1460,7 +1464,7 @@ impl Qwen35Decoder {
                     MixerKind::Gdn(_) => {
                         phases[layer_offset].run(|| {
                             run_mixer(scratch)?;
-                            run_decode_moe_tail(ctx, resident, scratch, self.rms_norm_eps)
+                            run_verify_moe_tail(ctx, resident, scratch, self.rms_norm_eps)
                         })?;
                         gdn_index += 1;
                     }
@@ -1473,7 +1477,7 @@ impl Qwen35Decoder {
                             None
                         };
                         phases[layer_offset].run(|| {
-                            run_decode_moe_tail(ctx, resident, scratch, self.rms_norm_eps)
+                            run_verify_moe_tail(ctx, resident, scratch, self.rms_norm_eps)
                         })?;
                         if let Some(mixer_ms) = mixer_ms {
                             ctx.synchronize().map_err(Error::Cuda)?;
@@ -2127,6 +2131,40 @@ pub(super) fn trace_hash(label: &str, index: usize, tensor: &Tensor) {
         "[qwen35-hash] {label}[{index}] shape={:?} = {hash:016x}",
         tensor.shape().dims()
     );
+}
+
+fn verify_fuses_residual_norm(scratch: &DecoderScratch) -> bool {
+    let dims = scratch.hidden.shape().dims();
+    scratch.hidden.dtype() == DType::F16
+        && dims.len() == 2
+        && (1..=4).contains(&dims[0])
+        && dims[1] == 2048
+}
+
+// The FP16 verifier keeps the mixer addend in persistent scratch until this
+// tail. Capture the rounded residual writeback and its normalization together.
+fn run_verify_moe_tail(
+    ctx: &CudaContext,
+    resident: &DeviceLayerWeights,
+    scratch: &mut DecoderScratch,
+    rms_norm_eps: f32,
+) -> Result<()> {
+    if !verify_fuses_residual_norm(scratch) {
+        return run_decode_moe_tail(ctx, resident, scratch, rms_norm_eps);
+    }
+    let addend = match &resident.mixer {
+        DeviceMixerWeights::Gdn(_) => scratch.gdn.output(),
+        DeviceMixerWeights::FullAttention(_) => &scratch.mixer_output,
+    };
+    ops::mlp::add_rms_norm_prefill(
+        ctx,
+        addend,
+        &scratch.hidden,
+        &resident.post_attention_layernorm,
+        &scratch.normalized,
+        rms_norm_eps,
+    )?;
+    run_moe_from_normalized(ctx, resident, scratch)
 }
 
 fn run_decode_moe_tail(

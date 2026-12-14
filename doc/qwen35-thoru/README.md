@@ -535,7 +535,10 @@ adds another 2.85% request-stage latency reduction; against the original formal
 reference, the cumulative reduction is 11.53% (TPOT 12.23%).
 The [virtual-tree RMSNorm](results/fp16-virtual-rmsnorm-20261214.md) then reduces
 Prefill 3.11% and paired request stages 0.38% relative to that extension;
-cumulative request-stage reduction is 11.87% (TPOT 12.43%). The
+cumulative request-stage reduction is 11.87% (TPOT 12.43%).
+The [FP16 verifier residual/norm fusion](results/fp16-verify-residual-norm-20261214.md)
+then reduces Decode 1.03% and paired request stages 0.96% relative to that
+result; cumulative reductions are 12.71% and 13.33% respectively. The
 [initial generic-attention prototype](results/fp16-storage-20261210.md) remains
 historical evidence. Keep this precision path opt-in; these checks do not
 qualify task quality.

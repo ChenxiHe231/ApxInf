@@ -82,6 +82,11 @@ apxinf_status_t apxinf_new_add_rms_norm_bf16_storage_f16(
     const void* addend, void* residual, const void* weight, void* normalized,
     float epsilon, apxinf_cuda_stream_t stream);
 
+/* FP16 residual writeback plus RMSNorm; width=2048, rows=1..4. */
+apxinf_status_t apxinf_new_add_rms_norm_rows_storage_f16(
+    const void* addend, void* residual, const void* weight, void* normalized,
+    int64_t rows, float epsilon, apxinf_cuda_stream_t stream);
+
 apxinf_status_t apxinf_swiglu_bf16_storage_f16(const void* fused_gate_up, void* output,
                                    int64_t rows, int64_t width,
                                    apxinf_cuda_stream_t stream);

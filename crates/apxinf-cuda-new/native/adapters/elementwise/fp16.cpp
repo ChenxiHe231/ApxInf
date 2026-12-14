@@ -50,19 +50,19 @@ extern "C" apxinf_status_t apxinf_new_rms_norm_bf16_storage_f16(const void* inpu
   });
 }
 
-extern "C" apxinf_status_t apxinf_new_add_rms_norm_bf16_storage_f16(
+static apxinf_status_t add_rms_norm_f16(
     const void* addend, void* residual, const void* weight, void* normalized,
-    float epsilon, apxinf_cuda_stream_t stream) {
+    int64_t rows, float epsilon, apxinf_cuda_stream_t stream) {
   return abi_boundary([&] {
     const auto aligned = [](const void* ptr) {
       return ptr != nullptr && reinterpret_cast<uintptr_t>(ptr) % 16 == 0;
     };
-    if (!aligned(addend) || !aligned(residual) || !aligned(weight) ||
+    if ((rows != 4096 && (rows < 1 || rows > 4)) || !aligned(addend) || !aligned(residual) || !aligned(weight) ||
         !aligned(normalized) || !std::isfinite(epsilon) || epsilon < 0.0f) {
-      throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "invalid fused BF16 residual RMSNorm binding");
+      throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "invalid fused FP16 residual RMSNorm binding");
     }
     constexpr size_t weight_bytes = 2048 * sizeof(uint16_t);
-    constexpr size_t matrix_bytes = 4096 * weight_bytes;
+    const size_t matrix_bytes = static_cast<size_t>(rows) * weight_bytes;
     const auto overlaps = [](const void* a, size_t a_bytes, const void* b, size_t b_bytes) {
       const auto first = reinterpret_cast<uintptr_t>(a);
       const auto second = reinterpret_cast<uintptr_t>(b);
@@ -73,13 +73,31 @@ extern "C" apxinf_status_t apxinf_new_add_rms_norm_bf16_storage_f16(
         overlaps(residual, matrix_bytes, weight, weight_bytes) ||
         overlaps(normalized, matrix_bytes, addend, matrix_bytes) ||
         overlaps(normalized, matrix_bytes, weight, weight_bytes)) {
-      throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "fused BF16 residual RMSNorm buffers overlap");
+      throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "fused FP16 residual RMSNorm buffers overlap");
     }
-    check(apxinf::cuda_new::mlp_ops_f16::add_rms_norm_bf16(
-              addend, residual, weight, normalized, epsilon,
-              static_cast<cudaStream_t>(stream)),
-          "fused BF16 residual RMSNorm");
+    const auto cuda_stream = static_cast<cudaStream_t>(stream);
+    check(rows == 4096
+              ? apxinf::cuda_new::mlp_ops_f16::add_rms_norm_bf16(
+                    addend, residual, weight, normalized, epsilon, cuda_stream)
+              : apxinf::cuda_new::mlp_ops_f16::add_rms_norm_rows(
+                    addend, residual, weight, normalized,
+                    static_cast<int>(rows), epsilon, cuda_stream),
+          "fused FP16 residual RMSNorm");
   });
+}
+
+
+extern "C" apxinf_status_t apxinf_new_add_rms_norm_bf16_storage_f16(
+    const void* addend, void* residual, const void* weight, void* normalized,
+    float epsilon, apxinf_cuda_stream_t stream) {
+  return add_rms_norm_f16(addend, residual, weight, normalized, 4096, epsilon, stream);
+}
+
+extern "C" apxinf_status_t apxinf_new_add_rms_norm_rows_storage_f16(
+    const void* addend, void* residual, const void* weight, void* normalized,
+    int64_t rows, float epsilon, apxinf_cuda_stream_t stream) {
+  if (rows < 1 || rows > 4) return APXINF_STATUS_INVALID_ARGUMENT;
+  return add_rms_norm_f16(addend, residual, weight, normalized, rows, epsilon, stream);
 }
 
 extern "C" apxinf_status_t apxinf_swiglu_bf16_storage_f16(const void* fused_gate_up,

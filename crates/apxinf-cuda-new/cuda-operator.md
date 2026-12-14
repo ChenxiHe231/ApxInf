@@ -245,6 +245,12 @@ value and `(1 + weight)` rounding. For width 2048, rows 1/4/4096, epsilon 1e-6
 and 16-byte-aligned bindings, 128 physical threads preserve the original
 1024-logical-thread FP32 reduction tree with vector transfers. Other cases
 retain the original launch; no persistent resource or recipe is added.
+The residual-writeback variant also accepts FP16 rows 1..4 at width 2048
+through the existing safe `add_rms_norm_prefill` operation, with the original
+4096-row ABI preserved. It retains the rounded FP16 residual, FP32 reduction
+tree and staged FP16 affine, rejects writable overlap and misalignment, and
+requires stable bindings during Graph capture. The model uses it in prepared
+verification; this is a fixed direct implementation, without tuning recipes.
 
 <!-- l3-operator:segmented_attention -->
 ### `segmented_attention`

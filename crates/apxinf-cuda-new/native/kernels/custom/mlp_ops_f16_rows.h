@@ -4,4 +4,6 @@
 namespace apxinf::cuda_new::mlp_ops_f16 {
 // Fixed small-row specialization of the scalar FP8 projection contract.
 int fp8_gemv_rows(const void*,const void*,void*,int,int,int,float,cudaStream_t);
+// Residual writeback plus zero-centered RMSNorm, width 2048 and rows 1..4.
+int add_rms_norm_rows(const void*,void*,const void*,void*,int,float,cudaStream_t);
 }

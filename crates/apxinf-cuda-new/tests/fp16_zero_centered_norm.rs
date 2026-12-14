@@ -164,3 +164,154 @@ fn fp16_vector_norm_preserves_virtual_tree() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "SM101; residual and norm bits, CPU, Graph, rejection boundaries; external lease"]
+fn fp16_verify_residual_norm_matches_unfused() -> Result<()> {
+    let ctx = CudaContext::new(0).map_err(apxinf_core::Error::Cuda)?;
+    let w: Vec<f16> = (0..2048)
+        .map(|i| f16::from_f32((hash(i + 91) % 101) as f32 / 100.0 - 0.5))
+        .collect();
+    let weight = upload(&ctx, vec![2048], &w)?;
+    for rows in [1, 2, 3, 4, 4096] {
+        let count = rows * 2048;
+        let a: Vec<f16> = (0..count)
+            .map(|i| f16::from_f32(((hash(i as u32 + 31) % 1001) as i32 - 500) as f32 / 8192.0))
+            .collect();
+        let r: Vec<f16> = (0..count)
+            .map(|i| {
+                if i / 2048 == 2 {
+                    -a[i]
+                } else {
+                    f16::from_f32(((hash(i as u32 + 731) % 1001) as i32 - 500) as f32 / 256.0)
+                }
+            })
+            .collect();
+        let addend = upload(&ctx, vec![rows, 2048], &a)?;
+        for eps in [1.0e-6, 1.0e-3] {
+            let residual = upload(&ctx, vec![rows, 2048], &r)?;
+            let old_residual = upload(&ctx, vec![rows, 2048], &r)?;
+            let normalized = output(&ctx, rows)?;
+            let old_normalized = output(&ctx, rows)?;
+            let fused = || {
+                ops::mlp::add_rms_norm_prefill(&ctx, &addend, &residual, &weight, &normalized, eps)
+            };
+            let graph = apxinf_cuda_new::capture(&ctx, fused)?;
+            for replay in 0..3 {
+                graph.replay()?;
+                ops::add_into(&ctx, &addend, &old_residual)?;
+                ops::mlp::rms_norm(&ctx, &old_residual, &weight, &old_normalized, eps)?;
+                let rb = bits(&residual)?;
+                let yb = bits(&normalized)?;
+                assert_eq!(
+                    rb,
+                    bits(&old_residual)?,
+                    "residual rows={rows} replay={replay}"
+                );
+                assert_eq!(
+                    yb,
+                    bits(&old_normalized)?,
+                    "norm rows={rows} replay={replay}"
+                );
+                assert!(rb.iter().chain(&yb).all(|&x| f16::from_bits(x).is_finite()));
+                if replay == 0 {
+                    let rounded: Vec<f16> = r
+                        .iter()
+                        .zip(&a)
+                        .map(|(r, a)| f16::from_f32(r.to_f32() + a.to_f32()))
+                        .collect();
+                    assert_eq!(rb, rounded.iter().map(|x| x.to_bits()).collect::<Vec<_>>());
+                    for row in [0, rows / 2, rows - 1] {
+                        let scale = reference_scale(&rounded[row * 2048..(row + 1) * 2048], eps);
+                        for col in [0, 31, 127, 511, 1024, 2047] {
+                            let value = f16::from_f32(rounded[row * 2048 + col].to_f32() * scale);
+                            let gain = f16::from_f32(1.0 + w[col].to_f32());
+                            let expected = f16::from_f32(value.to_f32() * gain.to_f32());
+                            assert!(
+                                (ordered(yb[row * 2048 + col]) - ordered(expected.to_bits())).abs()
+                                    <= 2
+                            );
+                        }
+                    }
+                }
+            }
+            assert_eq!(
+                bits(&addend)?,
+                a.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                bits(&weight)?,
+                w.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+            );
+        }
+    }
+    // Rejections must leave all writable bytes unchanged.
+    let rows = 4;
+    let count = rows * 2048;
+    let guard = f16::from_bits(0x3555);
+    let parent = upload(&ctx, vec![count + 16], &vec![guard; count + 16])?;
+    let aligned = CudaBuffer::from_tensor(&parent)
+        .map_err(apxinf_core::Error::Cuda)?
+        .view(16, count * 2)
+        .map_err(apxinf_core::Error::Cuda)?
+        .as_tensor(Shape::new(vec![rows, 2048]), DType::F16)
+        .map_err(apxinf_core::Error::Cuda)?;
+    let bad = offset_view(&parent, vec![rows, 2048])?;
+    let addend = upload(&ctx, vec![rows, 2048], &vec![guard; count])?;
+    let residual = upload(&ctx, vec![rows, 2048], &vec![guard; count])?;
+    let normalized = upload(&ctx, vec![rows, 2048], &vec![guard; count])?;
+    let bad_weight = offset_view(&parent, vec![2048])?;
+    let before = bits(&parent)?;
+    for (a, r, w, y) in [
+        (&bad, &residual, &weight, &normalized),
+        (&addend, &bad, &weight, &normalized),
+        (&addend, &residual, &bad_weight, &normalized),
+        (&addend, &residual, &weight, &bad),
+        (&addend, &residual, &weight, &residual),
+        (&residual, &residual, &weight, &normalized),
+        (&addend, &residual, &weight, &addend),
+    ] {
+        assert!(ops::mlp::add_rms_norm_prefill(&ctx, a, r, w, y, 1e-6).is_err());
+    }
+    for eps in [f32::NAN, f32::INFINITY, -1.0] {
+        assert!(ops::mlp::add_rms_norm_prefill(
+            &ctx,
+            &addend,
+            &residual,
+            &weight,
+            &normalized,
+            eps
+        )
+        .is_err());
+    }
+    for rows in [0, 5] {
+        let t = output(&ctx, rows)?;
+        assert!(ops::mlp::add_rms_norm_prefill(&ctx, &t, &t, &weight, &t, 1e-6).is_err());
+    }
+    let bf16 = CudaBuffer::alloc(count * 2, ctx.device_id())
+        .map_err(apxinf_core::Error::Cuda)?
+        .as_tensor(Shape::new(vec![4, 2048]), DType::BF16)
+        .map_err(apxinf_core::Error::Cuda)?;
+    assert!(ops::mlp::add_rms_norm_prefill(&ctx, &bf16, &bf16, &weight, &bf16, 1e-6).is_err());
+    assert_eq!(bits(&parent)?, before);
+    for t in [&addend, &residual, &normalized] {
+        assert_eq!(bits(t)?, vec![guard.to_bits(); count]);
+    }
+    // Aligned offset bindings exercise real guard bytes around both writes.
+    let out_parent = upload(&ctx, vec![count + 16], &vec![guard; count + 16])?;
+    let out_view = CudaBuffer::from_tensor(&out_parent)
+        .map_err(apxinf_core::Error::Cuda)?
+        .view(16, count * 2)
+        .map_err(apxinf_core::Error::Cuda)?
+        .as_tensor(Shape::new(vec![4, 2048]), DType::F16)
+        .map_err(apxinf_core::Error::Cuda)?;
+    ops::mlp::add_rms_norm_prefill(&ctx, &addend, &aligned, &weight, &out_view, 1e-6)?;
+    for t in [&parent, &out_parent] {
+        let b = bits(t)?;
+        assert!(b[..8]
+            .iter()
+            .chain(&b[count + 8..])
+            .all(|&x| x == guard.to_bits()));
+    }
+    Ok(())
+}

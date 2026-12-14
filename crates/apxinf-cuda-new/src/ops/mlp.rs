@@ -51,8 +51,8 @@ pub fn rms_norm(
         ))
     }
 }
-/// Round the sum into the BF16 residual, then normalize that rounded row.
-/// The candidate supports the 4096-token, hidden=2048 prefill shape.
+/// Round the sum into the residual storage, then normalize that rounded row.
+/// Supports width 2048 with 4096 rows, plus FP16 rows 1..4 for verification.
 pub fn add_rms_norm_prefill(
     ctx: &CudaContext,
     addend: &Tensor,
@@ -62,7 +62,16 @@ pub fn add_rms_norm_prefill(
     epsilon: f32,
 ) -> Result<()> {
     let storage = storage_dtype(addend)?;
-    let dims = [4096, 2048];
+    let dims = addend.shape().dims();
+    if dims.len() != 2
+        || dims[1] != 2048
+        || !(dims[0] == 4096 || (storage == DType::F16 && (1..=4).contains(&dims[0])))
+    {
+        return Err(invalid(
+            "residual RMSNorm requires [4096,2048], or FP16 [1..4,2048]",
+        ));
+    }
+    let rows = dims[0];
     let addend = tensor_storage(ctx, addend, storage, &dims)?;
     let residual = tensor_storage(ctx, residual, storage, &dims)?;
     let weight = tensor_storage(ctx, weight, storage, &[dims[1]])?;
@@ -70,6 +79,17 @@ pub fn add_rms_norm_prefill(
     let stream = ctx.stream().handle();
     crate::workspace::validate_capture_target(ctx.device_id(), stream as usize)?;
     unsafe {
+        if storage == DType::F16 && rows != 4096 {
+            return status::check(abi::apxinf_new_add_rms_norm_rows_storage_f16(
+                addend.ptr(),
+                residual.ptr(),
+                weight.ptr(),
+                normalized.ptr(),
+                rows as i64,
+                epsilon,
+                stream,
+            ));
+        }
         status::check((if storage == DType::F16 {
             abi::apxinf_new_add_rms_norm_bf16_storage_f16
         } else {
