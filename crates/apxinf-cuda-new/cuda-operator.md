@@ -252,6 +252,13 @@ tree and staged FP16 affine, rejects writable overlap and misalignment, and
 requires stable bindings during Graph capture. The model uses it in prepared
 verification; this is a fixed direct implementation, without tuning recipes.
 
+`ops::mlp::scaled_gemv_pair` is a fixed measured pair with one shared E4M3
+activation `[4,2048]`, E4M3 weights `[8192,2048]`/`[4096,2048]`, independent
+alpha factors, and FP16 outputs `[4,8192]`/`[4,4096]`. It keeps the scalar
+FP32 FMA/warp-reduction order, rejects writable overlap and unaligned input,
+and adds no workspace or tuning recipe. Callers own shared-input scale
+compatibility and stable Graph binding lifetimes.
+
 <!-- l3-operator:segmented_attention -->
 ### `segmented_attention`
 

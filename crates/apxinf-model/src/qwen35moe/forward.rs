@@ -1444,6 +1444,22 @@ impl GdnState {
     }
 }
 
+fn paired_gdn_input_scale(
+    storage: DType,
+    rows: usize,
+    hidden: usize,
+    first: f32,
+    second: f32,
+) -> Option<f32> {
+    (storage == DType::F16
+        && rows == 4
+        && hidden == 2048
+        && first.is_finite()
+        && first > 0.0
+        && first.to_bits() == second.to_bits())
+    .then_some(first)
+}
+
 /// Projection, core, and output buffers for one base GDN layer/profile.
 ///
 /// The `gdn_*16`/`cake_*` fields back the FlashInfer Cake prefill path and are
@@ -1717,6 +1733,15 @@ impl GdnScratch {
             &mut self.z,
             self.tokens,
         )?;
+        self.project_ab(ctx, weights, input)
+    }
+
+    fn project_ab(
+        &mut self,
+        ctx: &CudaContext,
+        weights: &DeviceGdnWeights,
+        input: &Tensor,
+    ) -> Result<()> {
         for (weight, output) in [
             (&weights.in_proj_a.weight, &mut self.a),
             (&weights.in_proj_b.weight, &mut self.b),
@@ -1796,8 +1821,28 @@ impl GdnScratch {
         weights: &DeviceGdnWeights,
         input: &Tensor,
     ) -> Result<()> {
-        self.project_decode_qkv(ctx, weights, input)?;
-        self.project_decode_zab(ctx, weights, input)
+        if let Some(scale) = paired_gdn_input_scale(
+            self.output.dtype(),
+            self.tokens,
+            self.hidden,
+            weights.in_proj_qkv.input_scale,
+            weights.in_proj_z.input_scale,
+        ) {
+            // This method is serial. The independently enqueued QKV/ZAB fork
+            // methods keep separate quantization buffers and dependencies.
+            quantize_static_fp8(ctx, input, &self.fp8_qkv_input, scale)?;
+            ops::mlp::scaled_gemv_pair(
+                ctx,
+                [&weights.in_proj_qkv.weight, &weights.in_proj_z.weight],
+                &self.fp8_qkv_input,
+                [&self.projected_qkv, &self.z],
+                [weights.in_proj_qkv.alpha, weights.in_proj_z.alpha],
+            )?;
+            self.project_ab(ctx, weights, input)
+        } else {
+            self.project_decode_qkv(ctx, weights, input)?;
+            self.project_decode_zab(ctx, weights, input)
+        }
     }
 
     fn output_projection(&mut self, ctx: &CudaContext, weights: &DeviceGdnWeights) -> Result<()> {
@@ -2100,6 +2145,32 @@ mod tests {
     use half::bf16;
 
     use super::*;
+
+    #[test]
+    fn paired_gdn_requires_exact_compatible_scale() {
+        assert_eq!(
+            paired_gdn_input_scale(DType::F16, 4, 2048, 0.125, 0.125),
+            Some(0.125)
+        );
+        for (dtype, rows, width, a, b) in [
+            (DType::BF16, 4, 2048, 0.125, 0.125),
+            (DType::F16, 3, 2048, 0.125, 0.125),
+            (DType::F16, 4, 1024, 0.125, 0.125),
+            (
+                DType::F16,
+                4,
+                2048,
+                0.125,
+                f32::from_bits(0.125f32.to_bits() + 1),
+            ),
+            (DType::F16, 4, 2048, 0.0, 0.0),
+            (DType::F16, 4, 2048, -0.125, -0.125),
+            (DType::F16, 4, 2048, f32::INFINITY, f32::INFINITY),
+            (DType::F16, 4, 2048, f32::NAN, f32::NAN),
+        ] {
+            assert!(paired_gdn_input_scale(dtype, rows, width, a, b).is_none());
+        }
+    }
 
     #[test]
     fn zero_centered_norm_matches_f32_one_plus_weight_reference() {

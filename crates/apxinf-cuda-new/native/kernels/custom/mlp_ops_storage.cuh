@@ -671,6 +671,66 @@ __global__ void fp8_gemv_rows_reuse_kernel(const uint4* __restrict__ weight,
  }
 }
 
+// One measured pair shares its E4M3 activation and fills one CTA grid.
+// M=4, K=2048, N0=8192, N1=4096; each result keeps the scalar FMA tree.
+template<int M,int R>
+__global__ void fp8_gemv_pair_rows_kernel(const uint4* __restrict__ weight0,const uint4* __restrict__ weight1,
+ const uint4* __restrict__ activation,Storage* __restrict__ output0,
+ Storage* __restrict__ output1,float alpha0,float alpha1){
+ const bool second=blockIdx.x>=512;
+ const uint4* weight=second?weight1:weight0;
+ Storage* output=second?output1:output0;
+ const int n=second?4096:8192,vectors=128;
+ const float alpha=second?alpha1:alpha0;
+ const int lane=threadIdx.x&31,warp=threadIdx.x>>5;
+ const int row=((blockIdx.x-(second?512:0))*(blockDim.x>>5)+warp)*R;
+ if(row>=n)return;
+ float sum[R][M]={};uint4 a[M],w[R];int index=lane;
+#pragma unroll
+ for(int r=0;r<R;++r)w[r]=(row+r<n&&index<vectors)?weight[(long long)(row+r)*vectors+index]:uint4{0,0,0,0};
+#pragma unroll
+ for(int m=0;m<M;++m)a[m]=index<vectors?activation[(long long)m*vectors+index]:uint4{0,0,0,0};
+ while(index<vectors){
+  const int next=index+32;uint4 wn[R],an[M];
+#pragma unroll
+  for(int r=0;r<R;++r)wn[r]=(row+r<n&&next<vectors)?weight[(long long)(row+r)*vectors+next]:uint4{0,0,0,0};
+#pragma unroll
+  for(int m=0;m<M;++m)an[m]=next<vectors?activation[(long long)m*vectors+next]:uint4{0,0,0,0};
+#pragma unroll
+  for(int pair=0;pair<8;++pair){
+   float lo[R],hi[R];
+#pragma unroll
+   for(int r=0;r<R;++r){
+    const auto* wp=reinterpret_cast<const __nv_fp8x2_storage_t*>(&w[r]);
+    const __half2 wh=__half2(__nv_cvt_fp8x2_to_halfraw2(wp[pair],__NV_E4M3));
+    lo[r]=__low2float(wh);hi[r]=__high2float(wh);
+   }
+#pragma unroll
+   for(int m=0;m<M;++m){
+    const auto* ap=reinterpret_cast<const __nv_fp8x2_storage_t*>(&a[m]);
+    const __half2 ah=__half2(__nv_cvt_fp8x2_to_halfraw2(ap[pair],__NV_E4M3));
+    float al=__low2float(ah),av=__high2float(ah);
+#pragma unroll
+    for(int r=0;r<R;++r){sum[r][m]+=lo[r]*al;sum[r][m]+=hi[r]*av;}
+   }
+  }
+#pragma unroll
+  for(int r=0;r<R;++r)w[r]=wn[r];
+#pragma unroll
+  for(int m=0;m<M;++m)a[m]=an[m];
+  index=next;
+ }
+#pragma unroll
+ for(int r=0;r<R;++r){
+#pragma unroll
+  for(int m=0;m<M;++m){
+   for(int d=16;d>0;d>>=1)sum[r][m]+=__shfl_down_sync(0xffffffffu,sum[r][m],d);
+   if(lane==0&&row+r<n)output[(long long)m*n+row+r]=Precision::round(alpha*sum[r][m]);
+  }
+ }
+}
+
+
 #endif
 
 __global__ void fp8_gemv_shared_kernel(const uint4* __restrict__ weight,
@@ -926,6 +986,16 @@ int fp8_gemv_rows(const void* weight,const void* activation,void* output,
 #undef RUN_ROWS
   return cudaGetLastError()==cudaSuccess?0:-3;
 }
+int fp8_gemv_pair_rows(const void* weight0, const void* weight1,
+                       const void* activation, void* output0, void* output1,
+                       float alpha0, float alpha1, cudaStream_t stream) {
+  fp8_gemv_pair_rows_kernel<4,4><<<768,128,0,stream>>>(
+      static_cast<const uint4*>(weight0), static_cast<const uint4*>(weight1),
+      static_cast<const uint4*>(activation), static_cast<Storage*>(output0),
+      static_cast<Storage*>(output1), alpha0, alpha1);
+  return cudaGetLastError() == cudaSuccess ? 0 : -3;
+}
+
 #endif
 
 int quantize_fp8_per_tensor(const void* input, void* output, long long count,

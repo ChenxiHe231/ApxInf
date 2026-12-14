@@ -260,3 +260,31 @@ extern "C" apxinf_status_t apxinf_fp8_gemv_rows_f16(const void* weight,
     check(apxinf::cuda_new::mlp_ops_f16::fp8_gemv_rows(weight,activation,output,int(m),int(n),int(k),alpha,static_cast<cudaStream_t>(stream)),"FP16 small-row FP8 projection");
   });
 }
+
+extern "C" apxinf_status_t apxinf_fp8_gemv_pair_rows_f16(
+    const void* weight0, const void* weight1, const void* activation,
+    void* output0, void* output1, float alpha0, float alpha1,
+    apxinf_cuda_stream_t stream) {
+  return abi_boundary([&] {
+    const auto aligned = [](const void* p, uintptr_t alignment) {
+      return p != nullptr && reinterpret_cast<uintptr_t>(p) % alignment == 0;
+    };
+    if (!aligned(weight0,16) || !aligned(weight1,16) ||
+        !aligned(activation,16) || !aligned(output0,2) || !aligned(output1,2) ||
+        !std::isfinite(alpha0) || !std::isfinite(alpha1)) {
+      throw Failure(APXINF_STATUS_INVALID_ARGUMENT,"invalid paired FP8 projection");
+    }
+    const void* pointers[] = {weight0,weight1,activation,output0,output1};
+    constexpr size_t sizes[] = {8192ULL*2048,4096ULL*2048,4*2048,
+                                4*8192*2,4*4096*2};
+    for (int out=3;out<5;++out) for (int other=0;other<out;++other) {
+      const auto a=reinterpret_cast<uintptr_t>(pointers[out]);
+      const auto b=reinterpret_cast<uintptr_t>(pointers[other]);
+      if (a<b ? b-a<sizes[out] : a-b<sizes[other])
+        throw Failure(APXINF_STATUS_INVALID_ARGUMENT,"paired FP8 projection outputs overlap");
+    }
+    check(apxinf::cuda_new::mlp_ops_f16::fp8_gemv_pair_rows(
+              weight0,weight1,activation,output0,output1,alpha0,alpha1,
+              static_cast<cudaStream_t>(stream)),"paired FP8 projection");
+  });
+}

@@ -392,6 +392,38 @@ pub fn scaled_gemv(
     }
 }
 
+/// Two FP8 projections sharing one activation, with independent alpha factors.
+/// The measured fixed profile is A=[4,2048], W0=[8192,2048], W1=[4096,2048],
+/// and FP16 outputs [4,8192]/[4,4096]. Arithmetic retains scalar FMA order.
+/// Writable bindings must be disjoint; this operation allocates no workspace.
+pub fn scaled_gemv_pair(
+    ctx: &CudaContext,
+    weights: [&Tensor; 2],
+    activation: &Tensor,
+    outputs: [&Tensor; 2],
+    alphas: [f32; 2],
+) -> Result<()> {
+    let w0 = tensor_storage(ctx, weights[0], DType::F8E4M3, &[8192, 2048])?;
+    let w1 = tensor_storage(ctx, weights[1], DType::F8E4M3, &[4096, 2048])?;
+    let a = tensor_storage(ctx, activation, DType::F8E4M3, &[4, 2048])?;
+    let o0 = tensor_storage(ctx, outputs[0], DType::F16, &[4, 8192])?;
+    let o1 = tensor_storage(ctx, outputs[1], DType::F16, &[4, 4096])?;
+    let stream = ctx.stream().handle();
+    crate::workspace::validate_capture_target(ctx.device_id(), stream as usize)?;
+    unsafe {
+        status::check(abi::apxinf_fp8_gemv_pair_rows_f16(
+            w0.ptr(),
+            w1.ptr(),
+            a.ptr(),
+            o0.ptr(),
+            o1.ptr(),
+            alphas[0],
+            alphas[1],
+            stream,
+        ))
+    }
+}
+
 /// Single-token NVFP4 projection.
 ///
 /// Scales are plain row-major `[rows, K/16]` — the layout a checkpoint stores.

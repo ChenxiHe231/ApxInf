@@ -399,9 +399,7 @@ fn fp16_small_projection_preserves_scalar_order() -> Result<()> {
     ] {
         let table = [-0.5, -0.25, -0.125, 0.0, 0.125, 0.25, 0.5, 1.0];
         let codes = table.map(ops::encode_cache_element);
-        let w: Vec<u8> = (0..n * k)
-            .map(|i| codes[(i * 3 + i / k * 5) % 8])
-            .collect();
+        let w: Vec<u8> = (0..n * k).map(|i| codes[(i * 3 + i / k * 5) % 8]).collect();
         let weight = transfers::to_cuda_on_stream(
             &ctx,
             Tensor::from_raw(
@@ -472,5 +470,195 @@ fn fp16_small_projection_preserves_scalar_order() -> Result<()> {
             Some(w.as_slice())
         );
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "SM101; paired FP8 projection bits, CPU, guards, changed-input Graph; external lease"]
+fn fp16_paired_projection_preserves_scalar_order() -> Result<()> {
+    use apxinf_core::{Device, Shape};
+    fn hash(mut x: u32) -> u32 {
+        x ^= x >> 16;
+        x = x.wrapping_mul(0x7feb352d);
+        x ^= x >> 15;
+        x = x.wrapping_mul(0x846ca68b);
+        x ^ (x >> 16)
+    }
+    fn codes(count: usize, salt: u32) -> Vec<u8> {
+        (0..count)
+            .map(|i| {
+                let b = hash(i as u32 + salt) as u8;
+                if b & 127 == 127 {
+                    0
+                } else {
+                    b
+                }
+            })
+            .collect()
+    }
+    fn bytes(t: &Tensor) -> Result<Vec<u8>> {
+        Ok(transfers::to_cpu(t)?.storage().as_cpu().unwrap().to_vec())
+    }
+    fn binding(parent: &Tensor, offset: usize, shape: Vec<usize>, dtype: DType) -> Result<Tensor> {
+        let len = shape.iter().product::<usize>() * dtype.size_in_bytes();
+        CudaBuffer::from_tensor(parent)
+            .map_err(apxinf_core::Error::Cuda)?
+            .view(offset, len)
+            .map_err(apxinf_core::Error::Cuda)?
+            .as_tensor(Shape::new(shape), dtype)
+            .map_err(apxinf_core::Error::Cuda)
+    }
+    fn padded(ctx: &CudaContext, shape: Vec<usize>, data: &[u8]) -> Result<(Tensor, Tensor)> {
+        let mut p = vec![0x35; 16];
+        p.extend_from_slice(data);
+        p.extend_from_slice(&[0x35; 16]);
+        let parent = transfers::to_cuda_on_stream(
+            ctx,
+            Tensor::from_raw(Shape::new(vec![p.len()]), DType::I8, Device::Cpu, p)?,
+        )?;
+        let t = binding(&parent, 16, shape, DType::F8E4M3)?;
+        Ok((parent, t))
+    }
+    fn oracle(w: &[u8], a: &[u8], row: usize, col: usize, alpha: f32) -> u16 {
+        let mut sums = [0f32; 32];
+        for lane in 0..32 {
+            for vector in (lane..128).step_by(32) {
+                for e in 0..16 {
+                    sums[lane] = ops::decode_cache_element(w[col * 2048 + vector * 16 + e])
+                        .mul_add(
+                            ops::decode_cache_element(a[row * 2048 + vector * 16 + e]),
+                            sums[lane],
+                        );
+                }
+            }
+        }
+        for delta in [16, 8, 4, 2, 1] {
+            let old = sums;
+            for lane in 0..32 - delta {
+                sums[lane] = old[lane] + old[lane + delta];
+            }
+        }
+        f16::from_f32(sums[0] * alpha).to_bits()
+    }
+    let ctx = CudaContext::new(0).map_err(apxinf_core::Error::Cuda)?;
+    let w0 = codes(8192 * 2048, 731);
+    let w1 = codes(4096 * 2048, 931);
+    let mut a = codes(4 * 2048, 91);
+    let (wp0, weight0) = padded(&ctx, vec![8192, 2048], &w0)?;
+    let (wp1, weight1) = padded(&ctx, vec![4096, 2048], &w1)?;
+    let (ap, activation) = padded(&ctx, vec![4, 2048], &a)?;
+    let output_parent0 = upload(
+        &ctx,
+        vec![4 * 8192 + 16],
+        &vec![f16::from_bits(0x3555); 4 * 8192 + 16],
+    )?;
+    let output_parent1 = upload(
+        &ctx,
+        vec![4 * 4096 + 16],
+        &vec![f16::from_bits(0x3555); 4 * 4096 + 16],
+    )?;
+    let output0 = binding(&output_parent0, 16, vec![4, 8192], DType::F16)?;
+    let output1 = binding(&output_parent1, 16, vec![4, 4096], DType::F16)?;
+    let old0 = out(&ctx, vec![4, 8192], DType::F16)?;
+    let old1 = out(&ctx, vec![4, 4096], DType::F16)?;
+    for alpha in [
+        [0.0001220703125, 0.000244140625],
+        [-0.00006103515625, 0.0001220703125],
+    ] {
+        let graph = apxinf_cuda_new::capture(&ctx, || {
+            ops::mlp::scaled_gemv_pair(
+                &ctx,
+                [&weight0, &weight1],
+                &activation,
+                [&output0, &output1],
+                alpha,
+            )
+        })?;
+        for replay in 0..3 {
+            if replay == 1 {
+                a = codes(4 * 2048, 101);
+                let cpu = Tensor::from_raw(
+                    Shape::new(vec![4, 2048]),
+                    DType::F8E4M3,
+                    Device::Cpu,
+                    a.clone(),
+                )?;
+                transfers::copy_cpu_to_cuda_on_stream(&ctx, cpu, &activation)?;
+            }
+            ops::scaled_gemv(&ctx, &weight0, &activation, &old0, alpha[0])?;
+            ops::scaled_gemv(&ctx, &weight1, &activation, &old1, alpha[1])?;
+            graph.replay()?;
+            assert_eq!(bytes(&output0)?, bytes(&old0)?);
+            assert_eq!(bytes(&output1)?, bytes(&old1)?);
+            for (actual, w, n, scale) in [
+                (&output0, &w0, 8192, alpha[0]),
+                (&output1, &w1, 4096, alpha[1]),
+            ] {
+                let values = vals(actual)?;
+                assert!(values.iter().all(|x| x.is_finite()));
+                for row in 0..4 {
+                    for col in [0, n / 2, n - 1] {
+                        assert_eq!(
+                            values[row * n + col].to_bits(),
+                            oracle(w, &a, row, col, scale)
+                        );
+                    }
+                }
+            }
+            for t in [&output_parent0, &output_parent1] {
+                let v = vals(t)?;
+                assert!(v[..8]
+                    .iter()
+                    .chain(&v[v.len() - 8..])
+                    .all(|x| x.to_bits() == 0x3555));
+            }
+        }
+    }
+    let before = [
+        bytes(&output_parent0)?,
+        bytes(&output_parent1)?,
+        bytes(&wp0)?,
+        bytes(&wp1)?,
+        bytes(&ap)?,
+    ];
+    let bad_w = binding(&wp0, 17, vec![8192, 2048], DType::F8E4M3)?;
+    let bad_a = binding(&ap, 17, vec![4, 2048], DType::F8E4M3)?;
+    let bad_o = binding(&output_parent0, 17, vec![4, 8192], DType::F16)?;
+    let overlap0 = binding(&wp0, 16, vec![4, 8192], DType::F16)?;
+    let overlap1 = binding(&output_parent0, 16, vec![4, 4096], DType::F16)?;
+    let wrong_a = binding(&ap, 16, vec![2, 4096], DType::F8E4M3)?;
+    let wrong_o = binding(&output_parent0, 16, vec![4, 8192], DType::BF16)?;
+    for (w, act, o0, o1, alpha) in [
+        (&bad_w, &activation, &output0, &output1, [1., 1.]),
+        (&weight0, &bad_a, &output0, &output1, [1., 1.]),
+        (&weight0, &activation, &bad_o, &output1, [1., 1.]),
+        (&weight0, &activation, &overlap0, &output1, [1., 1.]),
+        (&weight0, &activation, &output0, &overlap1, [1., 1.]),
+        (&weight0, &wrong_a, &output0, &output1, [1., 1.]),
+        (&weight0, &activation, &wrong_o, &output1, [1., 1.]),
+        (&weight0, &activation, &output0, &output1, [f32::NAN, 1.]),
+        (
+            &weight0,
+            &activation,
+            &output0,
+            &output1,
+            [1., f32::INFINITY],
+        ),
+    ] {
+        assert!(ops::mlp::scaled_gemv_pair(&ctx, [w, &weight1], act, [o0, o1], alpha).is_err());
+    }
+    assert_eq!(
+        before,
+        [
+            bytes(&output_parent0)?,
+            bytes(&output_parent1)?,
+            bytes(&wp0)?,
+            bytes(&wp1)?,
+            bytes(&ap)?
+        ]
+    );
+    assert_eq!(&bytes(&wp0)?[16..16 + w0.len()], w0.as_slice());
+    assert_eq!(&bytes(&wp1)?[16..16 + w1.len()], w1.as_slice());
+    assert_eq!(&bytes(&ap)?[16..16 + a.len()], a.as_slice());
     Ok(())
 }
