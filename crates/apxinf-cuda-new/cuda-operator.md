@@ -234,7 +234,11 @@ and batched FP16 calls; raw FP8 loading/scaling remains a separate IO policy.
 See `tests/fp16_fused_attention.rs` for reference, Graph, tail, metadata and
 read-only/boundary checks. The model's FP16 2–4-row `scaled_gemv` extension
 also preserves the scalar FP8 projection's accumulation order while sharing
-weight loads; it is a fixed operator, not a replacement for large GEMM.
+weight loads. For FP16 M=4/K=2048 and 512≤N≤8192, one warp computes four
+output channels and also shares decoded activation pairs in registers; all
+other shapes keep the original rows path. FP32 FMA/reduction order and FP16
+output rounding remain unchanged. It is a fixed operator, not a replacement
+for large GEMM.
 
 <!-- l3-operator:segmented_attention -->
 ### `segmented_attention`

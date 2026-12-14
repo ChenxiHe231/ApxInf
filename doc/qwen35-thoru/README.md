@@ -525,7 +525,11 @@ attention for target/draft, and batched FP16 MTP verification. The requested
 IDs. The existing BF16/dynamic-FP8 scalar path remains the selected reference;
 its MTP mode is excluded following the earlier parity failure.
 See [fused attention and batch verification](results/fp16-fused-attention-20261210.md)
-for formal timing, precision and exact validation scope. The
+for formal timing, precision and exact validation scope.
+The subsequent [register-reuse projection optimization](results/fp16-projection-register-reuse-20261214.md)
+reduces the same 16K+4K+1K request's measured prefill-plus-decode latency 8.93%
+and TPOT 9.47%, retaining exact output tokens and MTP work. This is affected-case
+SM101 validation; it establishes no Prefill speedup or full-matrix acceptance. The
 [initial generic-attention prototype](results/fp16-storage-20261210.md) remains
 historical evidence. Keep this precision path opt-in; these checks do not
 qualify task quality.
