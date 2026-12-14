@@ -240,6 +240,12 @@ other shapes keep the original rows path. FP32 FMA/reduction order and FP16
 output rounding remain unchanged. It is a fixed operator, not a replacement
 for large GEMM.
 
+The fixed zero-centered FP16 MLP RMSNorm retains its staged FP16 normalized
+value and `(1 + weight)` rounding. For width 2048, rows 1/4/4096, epsilon 1e-6
+and 16-byte-aligned bindings, 128 physical threads preserve the original
+1024-logical-thread FP32 reduction tree with vector transfers. Other cases
+retain the original launch; no persistent resource or recipe is added.
+
 <!-- l3-operator:segmented_attention -->
 ### `segmented_attention`
 

@@ -13,7 +13,10 @@ use crate::CudaContext;
 /// `y[r,c] = x[r,c] / sqrt(mean(x[r,:]^2) + epsilon) * (1 + weight[c])`
 ///
 /// The reduction and zero-centered affine run in f32 regardless of the BF16
-/// storage. This is the Qwen3.5/Qwen3.8 checkpoint convention; callers with a
+/// storage. FP16 additionally rounds the normalized value and `(1 + weight)`
+/// to FP16 before their product and final output rounding. The fixed vector
+/// specialization preserves the original FP32 reduction order and these stages.
+/// This is the Qwen3.5/Qwen3.8 checkpoint convention; callers with a
 /// conventional RMSNorm checkpoint must convert its multiplicative weight to
 /// a delta before calling this operator.
 pub fn rms_norm(

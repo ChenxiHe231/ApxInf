@@ -532,7 +532,10 @@ and TPOT 9.47%, retaining exact output tokens and MTP work. This is affected-cas
 SM101 validation; it establishes no Prefill speedup or full-matrix acceptance.
 The [K4096 projection extension](results/fp16-projection-k4096-20261214.md)
 adds another 2.85% request-stage latency reduction; against the original formal
-reference, the cumulative reduction is 11.53% (TPOT 12.23%). The
+reference, the cumulative reduction is 11.53% (TPOT 12.23%).
+The [virtual-tree RMSNorm](results/fp16-virtual-rmsnorm-20261214.md) then reduces
+Prefill 3.11% and paired request stages 0.38% relative to that extension;
+cumulative request-stage reduction is 11.87% (TPOT 12.43%). The
 [initial generic-attention prototype](results/fp16-storage-20261210.md) remains
 historical evidence. Keep this precision path opt-in; these checks do not
 qualify task quality.

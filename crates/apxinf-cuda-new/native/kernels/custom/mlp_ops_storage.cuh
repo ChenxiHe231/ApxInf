@@ -187,6 +187,80 @@ __global__ void add_rms_norm_kernel(
   output_vectors[tid + kResidualNormThreads] = make_uint4(high[0], high[1], high[2], high[3]);
 }
 
+#if APXINF_STORAGE_FP16
+// Preserve the original 1024-thread tree with 128 physical threads and
+// vector loads. The fused residual path already uses this virtual reduction;
+// here the packed values are the unchanged input, without a residual update.
+__global__ void rms_norm_vector_kernel(
+    const Storage* __restrict__ input,
+    const Storage* __restrict__ weight,
+    Storage* __restrict__ output, float epsilon) {
+  __shared__ float partials[kResidualNormPartials + 1];
+  const int tid = threadIdx.x;
+  const int64_t row_offset = static_cast<int64_t>(blockIdx.x) * kResidualNormWidth;
+  input += row_offset;
+  output += row_offset;
+  const auto* input_vectors = reinterpret_cast<const uint4*>(input);
+  const uint4 a0 = input_vectors[tid];
+  const uint4 a1 = input_vectors[tid + kResidualNormThreads];
+  uint32_t low[4] = {a0.x, a0.y, a0.z, a0.w};
+  uint32_t high[4] = {a1.x, a1.y, a1.z, a1.w};
+  float squares[8];
+#pragma unroll
+  for (int i = 0; i < 8; ++i) {
+    const float a = unpack_residual_bf16(low[i / 2], i % 2);
+    const float b = unpack_residual_bf16(high[i / 2], i % 2);
+    float sum = __fmaf_rn(b, b, __fmul_rn(a, a));
+    sum = __fadd_rn(sum, __shfl_down_sync(0xffffffffu, sum, 2, 4));
+    squares[i] = __fadd_rn(sum, __shfl_down_sync(0xffffffffu, sum, 1, 4));
+  }
+  if (tid % 4 == 0) {
+    const float even = __fadd_rn(__fadd_rn(squares[0], squares[4]),
+                                 __fadd_rn(squares[2], squares[6]));
+    const float odd = __fadd_rn(__fadd_rn(squares[1], squares[5]),
+                                __fadd_rn(squares[3], squares[7]));
+    partials[tid / 4] = __fadd_rn(even, odd);
+  }
+  __syncthreads();
+  if (tid < kWarpSize) {
+    const float total = residual_norm_warp_sum(partials[tid]);
+    if (tid == 0) {
+      const float mean = __fmul_rn(total, 1.0f / static_cast<float>(kResidualNormWidth));
+      partials[kResidualNormPartials] = rsqrtf(__fadd_rn(mean, epsilon));
+    }
+  }
+  __syncthreads();
+
+  const float scale = partials[kResidualNormPartials];
+  const auto* weight_vectors = reinterpret_cast<const uint4*>(weight);
+  const uint4 w0 = weight_vectors[tid];
+  const uint4 w1 = weight_vectors[tid + kResidualNormThreads];
+  const uint32_t weight_low[4] = {w0.x, w0.y, w0.z, w0.w};
+  const uint32_t weight_high[4] = {w1.x, w1.y, w1.z, w1.w};
+#pragma unroll
+  for (int word = 0; word < 4; ++word) {
+    const auto normalize_pair = [scale](uint32_t values, uint32_t weights) {
+      const auto normalize = [&](int half) {
+        float scaled = __fmul_rn(unpack_residual_bf16(values, half), scale);
+        float gain = __fadd_rn(1.0f, unpack_residual_bf16(weights, half));
+#if APXINF_STORAGE_FP16
+        scaled=Precision::load(Precision::round(scaled));
+        gain=Precision::load(Precision::round(gain));
+#endif
+        return pack_residual_bf16(__fmul_rn(scaled, gain));
+      };
+      return normalize(0) | (normalize(1) << 16);
+    };
+    low[word] = normalize_pair(low[word], weight_low[word]);
+    high[word] = normalize_pair(high[word], weight_high[word]);
+  }
+  auto* output_vectors = reinterpret_cast<uint4*>(output);
+  output_vectors[tid] = make_uint4(low[0], low[1], low[2], low[3]);
+  output_vectors[tid + kResidualNormThreads] = make_uint4(high[0], high[1], high[2], high[3]);
+}
+
+#endif
+
 __device__ __forceinline__ float silu(float value) {
   return value / (1.0f + __expf(-value));
 }
@@ -882,6 +956,18 @@ int quantize_fp8_per_tensor(const void* input, void* output, long long count,
 int rms_norm_bf16(const void* input, const void* weight, void* output,
                   int rows, int width, float epsilon, cudaStream_t stream) {
   if (rows <= 0 || width <= 0) return -1;
+#if APXINF_STORAGE_FP16
+  const uintptr_t pointer_bits = reinterpret_cast<uintptr_t>(input) |
+      reinterpret_cast<uintptr_t>(weight) | reinterpret_cast<uintptr_t>(output);
+  if (width == kResidualNormWidth && epsilon == 1.0e-6f &&
+      (rows == 1 || rows == 4 || rows == kResidualNormRows) &&
+      (pointer_bits & 15u) == 0) {
+    rms_norm_vector_kernel<<<rows, kResidualNormThreads, 0, stream>>>(
+        static_cast<const Storage*>(input), static_cast<const Storage*>(weight),
+        static_cast<Storage*>(output), epsilon);
+    return cudaGetLastError() == cudaSuccess ? 0 : -2;
+  }
+#endif
   const int threads = width >= 1024 ? 1024 : ((width + 31) / 32) * 32;
   const int warps = (threads + kWarpSize - 1) / kWarpSize;
   rms_norm_kernel<<<rows, threads, warps * sizeof(float), stream>>>(
