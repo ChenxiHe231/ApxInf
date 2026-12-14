@@ -543,7 +543,7 @@ __global__ void fp8_gemv_rows_kernel(const uint4* __restrict__ weight,
 // Reuse each decoded activation pair across four output channels in registers.
 // Each channel retains the scalar path's FMA and warp-reduction order. Unlike
 // shared activation staging, this adds no shared-memory traffic or barriers.
-// Limit dispatch to the measured M=4/K=2048 range; other shapes keep the
+// The dispatcher selects measured M=4 geometries; other shapes retain the
 // original rows kernel. Tail output channels are independently masked.
 template<int M,int R>
 __global__ void fp8_gemv_rows_reuse_kernel(const uint4* __restrict__ weight,
@@ -838,7 +838,8 @@ int fp8_gemv(const void* weight, const void* activation, void* output, int n,
 int fp8_gemv_rows(const void* weight,const void* activation,void* output,
     int m,int n,int k,float alpha,cudaStream_t stream) {
   if(m<2||m>4||n<=0||k<=0||k%16)return -1;
-  if (m == 4 && k == 2048 && n >= 512 && n <= 8192) {
+  if (m == 4 && ((k == 2048 && n >= 512 && n <= 8192) ||
+                 (k == 4096 && n == 2048))) {
     fp8_gemv_rows_reuse_kernel<4,4><<<(n+15)/16,128,0,stream>>>(
         static_cast<const uint4*>(weight),
         static_cast<const uint4*>(activation), static_cast<Storage*>(output),

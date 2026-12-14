@@ -393,11 +393,14 @@ fn fp16_small_projection_preserves_scalar_order() -> Result<()> {
         (8191, 2048),
         (8192, 2048),
         (8193, 2048),
+        (2047, 4096),
         (2048, 4096),
+        (2049, 4096),
     ] {
         let table = [-0.5, -0.25, -0.125, 0.0, 0.125, 0.25, 0.5, 1.0];
+        let codes = table.map(ops::encode_cache_element);
         let w: Vec<u8> = (0..n * k)
-            .map(|i| ops::encode_cache_element(table[(i * 3 + i / k * 5) % 8]))
+            .map(|i| codes[(i * 3 + i / k * 5) % 8])
             .collect();
         let weight = transfers::to_cuda_on_stream(
             &ctx,
@@ -411,7 +414,7 @@ fn fp16_small_projection_preserves_scalar_order() -> Result<()> {
         for m in [2, 3, 4] {
             for alpha in [1.0, 0.013875] {
                 let a: Vec<u8> = (0..m * k)
-                    .map(|i| ops::encode_cache_element(table[(i * 7 + i / k * 3 + i / 32) % 8]))
+                    .map(|i| codes[(i * 7 + i / k * 3 + i / 32) % 8])
                     .collect();
                 let input = transfers::to_cuda_on_stream(
                     &ctx,

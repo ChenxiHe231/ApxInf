@@ -1,0 +1,587 @@
+{
+  "date": "2026-12-14",
+  "classification": "validated affected-case model improvement; no fullmatrix/merge acceptance",
+  "native_comparison": {
+    "candidate": {
+      "prefill_ms": 678.402963,
+      "decode_ms": 9985.614896,
+      "sum_ms": 10660.844960999999,
+      "tpot_ms": 9.761109380254153,
+      "tokens_per_second": 102.44737160951296
+    },
+    "baseline": {
+      "prefill_ms": 677.533602,
+      "decode_ms": 10299.497683,
+      "sum_ms": 10974.153636,
+      "tpot_ms": 10.067935173998045,
+      "tokens_per_second": 99.32523230608896
+    },
+    "baseline_evidence": "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c03-formal-1796255396",
+    "baseline_model_commit": "429ef4a24a719aaac45c70885c28628b8d1e98fd",
+    "baseline_reused": true,
+    "baseline_reuse_reason": "Fresh accepted C03 native2warm5; same checkpoint/input/dtypes/fixedMTP3/recipes/hardware/1530MHz/40GiBpool/timing. Guards observed no foreign GPU owners during owned runs. No duplicate baseline collection.",
+    "warmups": 2,
+    "measurements": 5,
+    "latency_reduction_fraction": {
+      "prefill_ms": -0.0012831260286334523,
+      "decode_ms": 0.030475543241112124,
+      "sum_ms": 0.028549689150716095,
+      "tpot_ms": 0.030475543241112235
+    },
+    "token_arrays_exact": true,
+    "all_speculation_fields_exact": true,
+    "recipes_unchanged": true,
+    "timing": "native Graph host prefill and decode stage intervals, prefix construction excluded; sum is paired per iteration, not pure kernel time",
+    "candidate_identity": {
+      "binary": "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/bin/qwen36_fp16_profile_c04",
+      "binary_sha256": "b8d8ebf5be3d06902b14216f426b6fda905b37c9164a01f269d62867d0d5f4f6",
+      "baseline_model_commit": "429ef4a24a719aaac45c70885c28628b8d1e98fd",
+      "code_patch_sha256": "9cf4f174cd2f70ceb2868ce6ded4c7060b48147b9441dc4a7b6e8740dfdbfa4a",
+      "source_inputs": {
+        "baseline_model_commit": "429ef4a24a719aaac45c70885c28628b8d1e98fd",
+        "code_patch_sha256": "9cf4f174cd2f70ceb2868ce6ded4c7060b48147b9441dc4a7b6e8740dfdbfa4a",
+        "files": {
+          "crates/apxinf-cuda-new/native/kernels/custom/mlp_ops_storage.cuh": "46387cd676786eee6a0ceb4b571e5dfdeb935324ba55972580fdf130297b782a",
+          "crates/apxinf-cuda-new/tests/fp16_fused_attention.rs": "229abd5e61a5f90f5ce8e954f7f8f4cd47d1b79a5f03b63ecac9583ac1a72462"
+        },
+        "original_source_archive": "c03-source.tar.gz",
+        "runtime_source_basis": "74a922dd archive + C03 code patch + this C04 code patch; docs in RAM export may remain historical; exact input hashes recorded",
+        "baseline_binary_sha256": "c61b42889a7b2259187aeb8dd973102cd437773bed2cc972f3e1673a43176680"
+      },
+      "native_archives": {
+        "release/build/apxinf-cuda-new-d51da36b6e4a5a35/out/libapxinf_gemm_native.a": "3307b5245f890aad8038da96f316551cb0a0c9c1f0bb0710cdfda428cdb756e5"
+      },
+      "native_graph": true,
+      "driver_sha256": "46b7ec05221d5fe1a319ce1fcb56928d6f8ba7824005b7302638274219f00d42",
+      "benchmark_source_revision_field_is_base": true,
+      "real_namespace": {
+        "gemm": "gemm-kb1-fbf6726432d38dbc01093eae9c7d498d",
+        "attention": "attention-kb1-fad1ff9b294c2098e35e4fc66a5e3530"
+      }
+    },
+    "config": {
+      "schema": "apxinf.qwen35.context_benchmark.config.v1",
+      "fa2_packed_gqa": 0,
+      "checkpoint": "/opt/data/models/Qwen3.6-35B-A3B-NVFP4",
+      "device": 0,
+      "autotune": false,
+      "performance_eligible": true,
+      "profiling": false,
+      "strict_recipe_required": true,
+      "recipe_audit_required": true,
+      "tuning_dir": "/opt/data/users/ChenxiHe231/work/qwen36-fp16-fused-attention/run-20261210/recipes-candidate",
+      "qwen35_moe_activation": "nvfp4",
+      "qwen35_activation_storage": "fp16",
+      "qwen35_kv_cache": "fp16",
+      "temperature": 0.0,
+      "sampling_mode": "greedy",
+      "profile_phase": "none",
+      "source_revision": "74a922dded69624cfae41070abfdcca2f6e078a2",
+      "context_reuse": false,
+      "mtp_enabled": true,
+      "mtp_strategy": "fixed",
+      "mtp_depth": 3,
+      "draft_kv_dtype": "fp16",
+      "draft_kv_scale": null,
+      "fixed_depth": 3,
+      "allow_repeat_divergence": false,
+      "input_seed_hex": "35a3bf0440960001",
+      "input_digest_fnv1a64": "7fe005258853fb37",
+      "prefix_digest_fnv1a64": "166cf5ed8ed258a7",
+      "chunk_digest_fnv1a64": "2bfed6a1d12e42dd",
+      "timing_scope": "prefix setup excluded; prefill includes first argmax token; decode excludes first token",
+      "prefix_tokens": 16384,
+      "input_tokens": 4096,
+      "total_context_tokens": 20480,
+      "kv_capacity": 21507,
+      "output_tokens": 1024,
+      "warmups": 2,
+      "repeats": 5,
+      "mode": "mtp",
+      "load_seconds": 59.696312155
+    },
+    "iterations": [
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "mtp",
+        "iteration": 0,
+        "warmup": true,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 685.762407,
+        "prefill_tokens_per_second": 5972.914172882037,
+        "decode_ms": 10009.158258,
+        "decode_tokens_per_second": 102.20639674493596,
+        "speculation": {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        }
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "mtp",
+        "iteration": 1,
+        "warmup": true,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 674.502398,
+        "prefill_tokens_per_second": 6072.624815190056,
+        "decode_ms": 10010.285979,
+        "decode_tokens_per_second": 102.19488255840966,
+        "speculation": {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        }
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "mtp",
+        "iteration": 2,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 678.402963,
+        "prefill_tokens_per_second": 6037.709478577262,
+        "decode_ms": 9998.625711,
+        "decode_tokens_per_second": 102.31406090884522,
+        "speculation": {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        }
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "mtp",
+        "iteration": 3,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 679.546611,
+        "prefill_tokens_per_second": 6027.54827071016,
+        "decode_ms": 9995.294202000001,
+        "decode_tokens_per_second": 102.34816297806458,
+        "speculation": {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        }
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "mtp",
+        "iteration": 4,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 679.469769,
+        "prefill_tokens_per_second": 6028.229932919944,
+        "decode_ms": 9981.375192,
+        "decode_tokens_per_second": 102.49088730978944,
+        "speculation": {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        }
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "mtp",
+        "iteration": 5,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 675.9942960000001,
+        "prefill_tokens_per_second": 6059.222724565711,
+        "decode_ms": 9979.194609,
+        "decode_tokens_per_second": 102.51328289332893,
+        "speculation": {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        }
+      },
+      {
+        "schema": "apxinf.qwen35.context_benchmark.iteration.v1",
+        "mode": "mtp",
+        "iteration": 6,
+        "warmup": false,
+        "autotune": false,
+        "performance_eligible": true,
+        "profiling": false,
+        "strict_recipe_required": true,
+        "recipe_audit_required": true,
+        "prefix_tokens": 16384,
+        "initial_kv_tokens": 16384,
+        "computed_input_tokens": 4096,
+        "committed_context_tokens_after_prefill": 20480,
+        "input_tokens": 4096,
+        "total_context_tokens": 20480,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "repeat_diverged": false,
+        "token_digest_fnv1a64": "13994932f092040a",
+        "prefill_ms": 675.038611,
+        "prefill_tokens_per_second": 6067.801060938128,
+        "decode_ms": 9985.614896,
+        "decode_tokens_per_second": 102.44737160951296,
+        "speculation": {
+          "implementation": "qwen3.6_moe_adaptive_mtp",
+          "draft_steps": 3,
+          "rounds": 332,
+          "zero_accept_rounds": 48,
+          "partial_accept_rounds": 122,
+          "full_accept_rounds": 162,
+          "proposed_tokens": 996,
+          "verified_accepted_tokens": 692,
+          "committed_accepted_tokens": 692,
+          "correction_tokens": 169,
+          "bonus_tokens": 162,
+          "emitted_tokens": 1023,
+          "target_verified_rows": 1328,
+          "target_committed_rows": 1023,
+          "target_rolled_back_rows": 305,
+          "proposed_by_depth": [
+            332,
+            332,
+            332
+          ],
+          "matched_by_depth": [
+            284,
+            281,
+            217
+          ],
+          "accepted_prefix_by_depth": [
+            284,
+            246,
+            162
+          ]
+        }
+      }
+    ]
+  },
+  "cumulative_original_reference": {
+    "evidence": "c03-formal-1796255396/baseline",
+    "source_revision": "74a922dded69624cfae41070abfdcca2f6e078a2",
+    "sum_ms": 12050.70134,
+    "tpot_ms": 11.120857406647117,
+    "current_sum_ms": 10660.844960999999,
+    "current_tpot_ms": 9.761109380254153,
+    "request_latency_reduction_fraction": 0.11533406561049175,
+    "tpot_reduction_fraction": 0.12227007115298683,
+    "method": "Ratios of absolute latencies; do not add per-version percentages"
+  },
+  "core_ncu": {
+    "0": {
+      "gpu__time_duration.sum": 72928.0,
+      "sm__throughput.avg.pct_of_peak_sustained_elapsed": 77.44,
+      "gpu__compute_memory_throughput.avg.pct_of_peak_sustained_elapsed": 48.63,
+      "sm__warps_active.avg.pct_of_peak_sustained_active": 85.89,
+      "launch__registers_per_thread": 40.0,
+      "smsp__inst_executed.sum": 4663296.0,
+      "smsp__warp_issue_stalled_mio_throttle_per_warp_active.pct": 0.24,
+      "lts__t_bytes.sum.per_second": 121396665204.04
+    },
+    "3": {
+      "gpu__time_duration.sum": 45920.0,
+      "sm__throughput.avg.pct_of_peak_sustained_elapsed": 68.34,
+      "gpu__compute_memory_throughput.avg.pct_of_peak_sustained_elapsed": 34.61,
+      "sm__warps_active.avg.pct_of_peak_sustained_active": 35.3,
+      "launch__registers_per_thread": 86.0,
+      "smsp__inst_executed.sum": 2545664.0,
+      "smsp__warp_issue_stalled_mio_throttle_per_warp_active.pct": 0.05,
+      "lts__t_bytes.sum.per_second": 194675261324.04
+    }
+  },
+  "mcc_ncu": {
+    "0": {
+      "mcc__dram_throughput_srcnode_gpu_op_read.avg.pct_of_peak_sustained_elapsed": 42.99,
+      "mcc__dram_throughput_srcnode_gpu_op_write.avg.pct_of_peak_sustained_elapsed": 0.0,
+      "gpu__time_duration.sum": 71936.0
+    },
+    "3": {
+      "mcc__dram_throughput_srcnode_gpu_op_read.avg.pct_of_peak_sustained_elapsed": 67.4,
+      "mcc__dram_throughput_srcnode_gpu_op_write.avg.pct_of_peak_sustained_elapsed": 0.0,
+      "gpu__time_duration.sum": 45952.0
+    }
+  },
+  "precision": "Ignored GPU scalar-order projection test, M2/3/4; C03 dispatch bounds plusK4096N2047/2048/2049; alpha1/0.013875; CPUoracle, readonly, Graph3. Random finiteE4M3 prototype fulloutput bitmatch,guards/readonly,CPUoracle. All passed.",
+  "production_kernel_proof": {
+    "evidence": "c04-assembly-1796256538",
+    "actual_vs_ncu_and_screen_instruction_text_equal": true,
+    "instructions_per_function": 1016
+  },
+  "build_scope": {
+    "changed_objects": [
+      "apxinf_cuda_arch_check_sm_101a.o",
+      "apxinf_cuda_arch_check_sm_101.o",
+      "gemm-d280a19d647b9684-mlp_ops_f16.o",
+      "gemm-a6648b34e48a3fc6-mlp_ops.o"
+    ],
+    "all_other_native_objects_exact_sha256_unchanged": true,
+    "only_runtime_edit": "Add M4N2048K4096 toexistingR4 register-reuse dispatch",
+    "test_fixture_edit": "Preencode the same8F32 values once with the same encoder; bytes/reference/thresholds unchanged"
+  },
+  "source_inputs": {
+    "baseline_model_commit": "429ef4a24a719aaac45c70885c28628b8d1e98fd",
+    "code_patch_sha256": "9cf4f174cd2f70ceb2868ce6ded4c7060b48147b9441dc4a7b6e8740dfdbfa4a",
+    "files": {
+      "crates/apxinf-cuda-new/native/kernels/custom/mlp_ops_storage.cuh": "46387cd676786eee6a0ceb4b571e5dfdeb935324ba55972580fdf130297b782a",
+      "crates/apxinf-cuda-new/tests/fp16_fused_attention.rs": "229abd5e61a5f90f5ce8e954f7f8f4cd47d1b79a5f03b63ecac9583ac1a72462"
+    },
+    "original_source_archive": "c03-source.tar.gz",
+    "runtime_source_basis": "74a922dd archive + C03 code patch + this C04 code patch; docs in RAM export may remain historical; exact input hashes recorded",
+    "baseline_binary_sha256": "c61b42889a7b2259187aeb8dd973102cd437773bed2cc972f3e1673a43176680"
+  },
+  "raw_evidence": {
+    "local_feature_dir": "devlocal/fp16-thoru-opt",
+    "remote_run_dir": "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214",
+    "formal": "evidence/c04-formal-1796256234",
+    "core": "evidence/c04-ncu-1796256061",
+    "mcc": "evidence/c04-mcc-1796256157",
+    "precision": "evidence/c04-build-1796256161/precision-graph",
+    "raw_retention_until": "2027-01-13"
+  }
+}
