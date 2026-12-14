@@ -176,6 +176,19 @@ unsafe extern "C" {
         alpha: f32,
         stream: CudaStream,
     ) -> i32;
+    pub(crate) fn apxinf_fp8_gemv_triple_rows_f16(
+        weight0: *const c_void,
+        weight1: *const c_void,
+        weight2: *const c_void,
+        activation: *const c_void,
+        output0: *mut c_void,
+        output1: *mut c_void,
+        output2: *mut c_void,
+        alpha0: f32,
+        alpha1: f32,
+        alpha2: f32,
+        stream: CudaStream,
+    ) -> i32;
     pub(crate) fn apxinf_fp8_gemv_pair_rows_f16(
         weight0: *const c_void,
         weight1: *const c_void,

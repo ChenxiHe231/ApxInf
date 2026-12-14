@@ -9,4 +9,7 @@ int add_rms_norm_rows(const void*,void*,const void*,void*,int,float,cudaStream_t
 // Fixed two-projection grid with one shared E4M3 [4,2048] activation.
 int fp8_gemv_pair_rows(const void*,const void*,const void*,void*,void*,
                        float,float,cudaStream_t);
+// Fixed triple with one shared E4M3 [4,2048] activation.
+int fp8_gemv_triple_rows(const void*,const void*,const void*,const void*,
+                         void*,void*,void*,float,float,float,cudaStream_t);
 }

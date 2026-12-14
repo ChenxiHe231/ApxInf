@@ -541,7 +541,11 @@ then reduces Decode 1.03% and paired request stages 0.96% relative to that
 result; cumulative reductions are 12.71% and 13.33% respectively.
 The [paired GDN input projections](results/fp16-gdn-paired-projection-20261214.md)
 then reduce Decode 0.59% and paired stages 0.57%, retaining exact outputs and
-MTP work; cumulative reductions become 13.21% and 13.84% respectively. The
+MTP work; cumulative reductions become 13.21% and 13.84% respectively.
+The [persistent verifier Q/K/V grid](results/fp16-verifier-qkv-grid-20261214.md)
+adds 0.61% Decode and 0.57% paired-stage reductions; cumulative reductions
+are 13.71% and 14.36%. Its native/NCU/state evidence is complete, while an
+additional model-level NSYS trace remains pending. The
 [initial generic-attention prototype](results/fp16-storage-20261210.md) remains
 historical evidence. Keep this precision path opt-in; these checks do not
 qualify task quality.

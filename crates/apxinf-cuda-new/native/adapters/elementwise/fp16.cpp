@@ -288,3 +288,33 @@ extern "C" apxinf_status_t apxinf_fp8_gemv_pair_rows_f16(
               static_cast<cudaStream_t>(stream)),"paired FP8 projection");
   });
 }
+
+extern "C" apxinf_status_t apxinf_fp8_gemv_triple_rows_f16(
+    const void* weight0, const void* weight1, const void* weight2,
+    const void* activation, void* output0, void* output1, void* output2,
+    float alpha0, float alpha1, float alpha2, apxinf_cuda_stream_t stream) {
+  return abi_boundary([&] {
+    const auto aligned = [](const void* p, uintptr_t alignment) {
+      return p != nullptr && reinterpret_cast<uintptr_t>(p) % alignment == 0;
+    };
+    if (!aligned(weight0,16) || !aligned(weight1,16) || !aligned(weight2,16) ||
+        !aligned(activation,16) || !aligned(output0,2) || !aligned(output1,2) ||
+        !aligned(output2,2) || !std::isfinite(alpha0) || !std::isfinite(alpha1) ||
+        !std::isfinite(alpha2)) {
+      throw Failure(APXINF_STATUS_INVALID_ARGUMENT,"invalid triple FP8 projection");
+    }
+    const void* pointers[] = {weight0,weight1,weight2,activation,output0,output1,output2};
+    constexpr size_t sizes[] = {8192ULL*2048,512ULL*2048,512ULL*2048,4*2048,
+                                4*8192*2,4*512*2,4*512*2};
+    for (int out=4;out<7;++out) for (int other=0;other<out;++other) {
+      const auto a=reinterpret_cast<uintptr_t>(pointers[out]);
+      const auto b=reinterpret_cast<uintptr_t>(pointers[other]);
+      if (a<b ? b-a<sizes[out] : a-b<sizes[other])
+        throw Failure(APXINF_STATUS_INVALID_ARGUMENT,"triple FP8 projection outputs overlap");
+    }
+    check(apxinf::cuda_new::mlp_ops_f16::fp8_gemv_triple_rows(
+              weight0,weight1,weight2,activation,output0,output1,output2,
+              alpha0,alpha1,alpha2,static_cast<cudaStream_t>(stream)),
+          "triple FP8 projection");
+  });
+}

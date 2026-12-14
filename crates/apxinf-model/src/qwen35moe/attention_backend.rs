@@ -479,18 +479,45 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
                 &scratch.fp8_projection_input,
                 request.weights.q_proj.input_scale,
             )?;
-            for (linear, output) in [
-                (&request.weights.q_proj, &mut scratch.projected_query_gate),
-                (&request.weights.k_proj, &mut scratch.projected_key),
-                (&request.weights.v_proj, &mut scratch.projected_value),
-            ] {
-                project_static_fp8_prequantized(
+            if uses_triple_projection(
+                storage,
+                tokens,
+                request.persistent_projection_bindings,
+                image_prefill,
+            ) {
+                ops::mlp::scaled_gemv_triple(
                     ctx,
-                    linear,
+                    [
+                        &request.weights.q_proj.weight,
+                        &request.weights.k_proj.weight,
+                        &request.weights.v_proj.weight,
+                    ],
                     &scratch.fp8_projection_input,
-                    output,
-                    tokens,
+                    [
+                        &scratch.projected_query_gate,
+                        &scratch.projected_key,
+                        &scratch.projected_value,
+                    ],
+                    [
+                        request.weights.q_proj.alpha,
+                        request.weights.k_proj.alpha,
+                        request.weights.v_proj.alpha,
+                    ],
                 )?;
+            } else {
+                for (linear, output) in [
+                    (&request.weights.q_proj, &mut scratch.projected_query_gate),
+                    (&request.weights.k_proj, &mut scratch.projected_key),
+                    (&request.weights.v_proj, &mut scratch.projected_value),
+                ] {
+                    project_static_fp8_prequantized(
+                        ctx,
+                        linear,
+                        &scratch.fp8_projection_input,
+                        output,
+                        tokens,
+                    )?;
+                }
             }
             Ok(())
         };
@@ -1635,6 +1662,15 @@ fn validate_cache_contract(
     }
 }
 
+fn uses_triple_projection(
+    storage: DType,
+    rows: usize,
+    persistent: bool,
+    image_prefill: bool,
+) -> bool {
+    storage == DType::F16 && rows == 4 && persistent && !image_prefill
+}
+
 fn validate_full_attention_layer(layer_index: usize) -> Result<()> {
     if layer_index >= TARGET_LAYERS || (layer_index + 1) % FULL_ATTENTION_INTERVAL != 0 {
         return Err(invalid(format!(
@@ -1909,6 +1945,20 @@ mod tests {
             query_projection_width: 8_192,
             kv_projection_width: 512,
             output_gate: true,
+        }
+    }
+
+    #[test]
+    fn triple_projection_requires_persistent_fp16_text_verifier() {
+        assert!(uses_triple_projection(DType::F16, 4, true, false));
+        for (dtype, rows, persistent, image) in [
+            (DType::BF16, 4, true, false),
+            (DType::F16, 1, true, false),
+            (DType::F16, 3, true, false),
+            (DType::F16, 4, false, false),
+            (DType::F16, 4, true, true),
+        ] {
+            assert!(!uses_triple_projection(dtype, rows, persistent, image));
         }
     }
 

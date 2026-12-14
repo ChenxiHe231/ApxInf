@@ -424,6 +424,43 @@ pub fn scaled_gemv_pair(
     }
 }
 
+/// Three FP8 projections sharing A=[4,2048], with independent alpha factors.
+/// Fixed weights are [8192,2048]/[512,2048]/[512,2048] and FP16 outputs are
+/// [4,8192]/[4,512]/[4,512]. Keeps scalar FMA order, with disjoint writes and
+/// no workspace allocation. Callers retain the shared activation binding.
+pub fn scaled_gemv_triple(
+    ctx: &CudaContext,
+    weights: [&Tensor; 3],
+    activation: &Tensor,
+    outputs: [&Tensor; 3],
+    alphas: [f32; 3],
+) -> Result<()> {
+    let w0 = tensor_storage(ctx, weights[0], DType::F8E4M3, &[8192, 2048])?;
+    let w1 = tensor_storage(ctx, weights[1], DType::F8E4M3, &[512, 2048])?;
+    let w2 = tensor_storage(ctx, weights[2], DType::F8E4M3, &[512, 2048])?;
+    let a = tensor_storage(ctx, activation, DType::F8E4M3, &[4, 2048])?;
+    let o0 = tensor_storage(ctx, outputs[0], DType::F16, &[4, 8192])?;
+    let o1 = tensor_storage(ctx, outputs[1], DType::F16, &[4, 512])?;
+    let o2 = tensor_storage(ctx, outputs[2], DType::F16, &[4, 512])?;
+    let stream = ctx.stream().handle();
+    crate::workspace::validate_capture_target(ctx.device_id(), stream as usize)?;
+    unsafe {
+        status::check(abi::apxinf_fp8_gemv_triple_rows_f16(
+            w0.ptr(),
+            w1.ptr(),
+            w2.ptr(),
+            a.ptr(),
+            o0.ptr(),
+            o1.ptr(),
+            o2.ptr(),
+            alphas[0],
+            alphas[1],
+            alphas[2],
+            stream,
+        ))
+    }
+}
+
 /// Single-token NVFP4 projection.
 ///
 /// Scales are plain row-major `[rows, K/16]` — the layout a checkpoint stores.

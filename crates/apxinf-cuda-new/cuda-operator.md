@@ -259,6 +259,13 @@ FP32 FMA/warp-reduction order, rejects writable overlap and unaligned input,
 and adds no workspace or tuning recipe. Callers own shared-input scale
 compatibility and stable Graph binding lifetimes.
 
+`ops::mlp::scaled_gemv_triple` shares E4M3 `[4,2048]` across fixed E4M3
+weights `[8192,2048]`/`[512,2048]`/`[512,2048]` with three independent alpha
+factors and FP16 `[4,8192]`/`[4,512]`/`[4,512]` outputs. It retains the same
+scalar FP32 FMA/reduction order, rejects all writable overlap and invalid
+bindings before enqueue, and adds no workspace/recipe. The caller retains
+all bindings; persistent text-verifier selection belongs to the model.
+
 <!-- l3-operator:segmented_attention -->
 ### `segmented_attention`
 
