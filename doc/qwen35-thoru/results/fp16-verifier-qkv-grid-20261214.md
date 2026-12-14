@@ -94,13 +94,28 @@ not evidence that cold-memory bandwidth is unimportant. These are profiled
 range ratios, not FLOPS efficiency or native model latency; MCC ratios are
 not added.
 
-The additional native model-level NSYS B capture is **pending**. Its last
-readable state was waiting for another task's canonical/legacy board lease;
-new SSH connections subsequently timed out during banner exchange. No new
-model launch counts or profiled-duration changes are asserted. Acceptance
-above uses the completed native formal run, numerical/state checks, paired
-NCU and production/prototype proof. The frozen C10 model trace remains a
-baseline; a verified new trace will be recorded separately.
+The supplementary native model-level NSYS capture completed on the same Thor-U
+after an external board reboot. SM101/14 SM, CUDA/driver 12.8, cuBLASLt
+120804, the accepted C10/C11 ELF hashes and all 225 recipes were reverified.
+The full 1024-token output digest and every MTP speculation field match.
+Against the frozen C10 trace:
+
+| Native Decode trace count | C10 | C11 |
+| --- | ---: | ---: |
+| `cudaLaunchKernel` API calls | 80840 | 74200 |
+| Separate R4 projection kernels | 13280 | 3320 |
+| Triple projection kernels, grid 576 × block 128 | 0 | 3320 |
+| Graph API launches | 13612 | 13612 |
+| GPU Graph executions | 13607 | 13607 |
+
+This confirms that Q/K/V consolidation removes 6640 eager launches while
+preserving the prepared Graph path. Raw report/SQLite sizes and SHA256 were
+verified after transfer to the client. Profiled durations across the reboot
+are not used to attribute a timing gain; the native formal results above
+remain the performance evidence. The reboot lost only temporary compilation
+cache and terminated the earlier queued captures; its cause was not established.
+No reboot, service change or foreign-process termination was performed by
+this task.
 
 The first NCU attempt was stopped by an ownership-monitor snapshot race:
 a newly spawned replay child was absent from the earlier ancestry snapshot.
@@ -121,9 +136,10 @@ identify this implementation.
 
 Raw evidence is under `devlocal/fp16-thoru-opt/evidence/`: `c11-screen-1796263746`,
 `c11-ncu-1796264311`, `c11-build-1796264392`, `c11-formal-1796264945`,
-`c11-assembly-1796264818` with the additional model-level NSYS capture pending. Scripts and cumulative
+`c11-assembly-1796264818`, `c11-nsys-1796269315`, and
+`post-reboot-check-1796268479`. Scripts and cumulative
 exploration logs sit beside it. Raw retention is through 2027-01-13. The
 original 7380-page pool, clocks and unchanged lock inodes were restored
-after completed jobs; the queued capture state is not asserted as idle. Superseded C05/C08 ELFs were checksum-verified in the client archive
+after completed jobs. Other independent board tasks may hold the unified lease. Superseded C05/C08 ELFs were checksum-verified in the client archive
 before reclaiming their board copies; original/latest binaries and all
 models, recipes, raw evidence and active caches remain protected.

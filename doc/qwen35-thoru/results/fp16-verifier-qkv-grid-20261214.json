@@ -1006,11 +1006,35 @@
     }
   },
   "model_nsys_status": {
-    "completed": false,
-    "last_verified_state": "Queued for canonical/legacy locks held by another legitimate task; later new SSH connections time out during banner exchange. No candidate trace has been retrieved/verified.",
-    "baseline_evidence": "c10-nsys-1796263568",
-    "acceptance_evidence": "Complete native2warm5, numerical/state checks, paired NCU and actual/prototype instruction proof. Model-level NSYS is additional pending diagnostic.",
-    "no_candidate_launch_counts_or_profiled_model_duration_claimed": true
+    "status": "complete",
+    "evidence": "c11-nsys-1796269315",
+    "baseline": "c10-nsys-1796263568",
+    "post_reboot_environment": "post-reboot-check-1796268479",
+    "api_cudaLaunchKernel": [
+      80840,
+      74200
+    ],
+    "separate_R4_kernels": [
+      13280,
+      3320
+    ],
+    "triple_kernels": [
+      0,
+      3320
+    ],
+    "graph_api": [
+      13612,
+      13612
+    ],
+    "graph_gpu": [
+      13607,
+      13607
+    ],
+    "recipes_225_exact": true,
+    "output_digest_exact": true,
+    "all_speculation_fields_exact": true,
+    "raw_client_transfer_sha256_verified": true,
+    "limitation": "Across external reboot: counts and path verification only; do not attribute profiled durations to formal native gain."
   },
   "infrastructure": {
     "owner_snapshot_regression": {
