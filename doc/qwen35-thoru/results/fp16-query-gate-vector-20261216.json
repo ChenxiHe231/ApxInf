@@ -1,0 +1,1040 @@
+{
+  "candidate": "C46",
+  "base_commit": "29c9a5680f6b53ac76b1216618e273c4de718094",
+  "model": "Qwen3.6-35B-A3B-NVFP4",
+  "scene": {
+    "initial_KV": 16384,
+    "new_input": 4096,
+    "new_output": 1024,
+    "decode_intervals": 1023,
+    "logical_capacity": 21507,
+    "physical_capacity": 21632,
+    "MTPdepth": 3,
+    "activation_targetKV_draftKV_conv": "FP16",
+    "recurrent_state": "FP32",
+    "projection_weights": "unchanged FP8/NVFP4"
+  },
+  "hardware": {
+    "device": "Thor-U",
+    "SM": "101",
+    "SM_count": 14,
+    "CUDA_driver": "12.8",
+    "cuBLASLt": 120804,
+    "GPU_MHz": 1530,
+    "CPU_min_MHz": 2601,
+    "EMC": "same unlocked policy",
+    "boot_id": "058042cc-3b08-4bd0-8d49-3398ca109b47"
+  },
+  "formal": {
+    "results": {
+      "candidate": {
+        "prefill_ms": 596.718351,
+        "decode_ms": 8986.498341,
+        "paired_ms": 9582.902202
+      },
+      "baseline": {
+        "prefill_ms": 603.9712959999999,
+        "decode_ms": 8992.098341,
+        "paired_ms": 9597.210841
+      }
+    },
+    "reductions": {
+      "prefill_ms": 0.012008757780435864,
+      "decode_ms": 0.0006227689897992938,
+      "paired_ms": 0.0014909163961338567
+    },
+    "ranges": {
+      "candidate": {
+        "prefill_ms": [
+          593.948759,
+          598.16187
+        ],
+        "decode_ms": [
+          8983.964647,
+          8988.756184
+        ],
+        "paired_ms": [
+          9580.447100000001,
+          9586.918054
+        ]
+      },
+      "baseline": {
+        "prefill_ms": [
+          599.483093,
+          605.291806
+        ],
+        "decode_ms": [
+          8986.699452,
+          8997.84473
+        ],
+        "paired_ms": [
+          9588.984803000001,
+          9597.845119
+        ]
+      }
+    },
+    "warmups": 2,
+    "measurements": 5,
+    "order": [
+      "candidate",
+      "baseline"
+    ],
+    "timing": "NativehostP includes firsttoken;Decode1023intervals; pairedmedianperiterationsum;prefix/loadexcluded, noNVTX/tune/fallback; Decodevariation notattributed."
+  },
+  "short_screen": {
+    "results": {
+      "baseline": {
+        "prefill_ms": 604.774556,
+        "decode_ms": 8989.528582,
+        "paired_ms": 9594.601035000002
+      },
+      "candidate": {
+        "prefill_ms": 594.197121,
+        "decode_ms": 8995.312813,
+        "paired_ms": 9590.920378
+      }
+    },
+    "reductions": {
+      "prefill_ms": 0.01748988097310089,
+      "decode_ms": -0.0006434409710407429,
+      "paired_ms": 0.00038361751432647306
+    },
+    "warmups": 2,
+    "measurements": 3,
+    "order": [
+      "baseline",
+      "candidate"
+    ]
+  },
+  "artifact": {
+    "model_SHA256": "ac3f57f12b9570374525ea9aa041ec7c24d4ce244fa3cab29b082c2e17cdabc3",
+    "protocol_SHA256": "53e6b8db1a3eaeb8e4886c89423ca6d66780f706bb318b445845f10a28785a87",
+    "source_files": {
+      "crates/apxinf-cuda-new/native/kernels/custom/attention_gates_storage.cuh": "85accc213cb54ef27a13265a548a7454242879481111ecb061da5c8a71c3a280",
+      "crates/apxinf-cuda-new/tests/fp16_query_gate_split.rs": "3b44795eb65545694e65b9f34427f77efd1cbfe70a3e4a188b333675dff115dd",
+      "crates/apxinf-cuda-new/cuda-operator.md": "2fd7d742a206c6960d9acf2e567ca7218cdeafa9381295eab0151d68647cf1d3",
+      "crates/apxinf-cuda-new/native/kernels/custom/attention_gates_f16.cu": "b97f04c81ce9e8b8a9fcf6e18679bfabf27bba62b8d6854b37221c23a806cbf6"
+    },
+    "native_cache": {
+      "archive": "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/ram-build/c46-final-native-cache.tar.gz",
+      "bytes": 12530493,
+      "sha256": "251426e3fabb5732891ad95731a37b50c33a6428451ab0535195f624957cee21",
+      "member_count": 480,
+      "objects": {
+        "gemm-925020b1bac2eb4b-attention_gates.o": "5161b736f0fe8c699378d64b134ede486c462eccab40c6f18f34cc8152647c30",
+        "gemm-c7b2bdc96277522b-attention_gates_f16.o": "d032bab49da88b3959f53c9ee0e54c22b03d5d20b7a7732a2849e31104807013",
+        "apxinf_cuda_arch_check_sm_101a.o": "eebf67696da30a9ac96cb72837249fb07919a9cbc1c9edc7746c3d31d8ceee73",
+        "apxinf_cuda_arch_check_sm_101.o": "367c1c36372015d7611027d5aecd66b0a7bc1bff7156b0540368f5cccade8326",
+        "gemm-d280a19d647b9684-mlp_ops_f16.o": "61075836c6babb7342fb3e56c55a8714a22ea004e2c2657d7551d67d3daa4513",
+        "gemm-a6648b34e48a3fc6-mlp_ops.o": "5ddb89f0b379dc33a4ca69cc25d31caa2ce67847b62e00ea0c7551de6d628c8a",
+        "gemm-78e801cc323d4f73-moe.o": "743a114426c391f638ba8c2b1ddbc390d4dda7c7df875acb3fd7388e4663035d",
+        "gemm-b5c3c8bfc7e8b7e4-qwen35_suffix_fmha.o": "efa19f098296faedf06fcb31276a3fdd50018ebc40e4b1082340e23a9799610f",
+        "gemm-3e812d5cb09e4f39-cutlass_persistent.o": "9e52e2a049aa52d55361d46542e01d08628f2951bac2e555ac8f9ade64ceda2f",
+        "gemm-68644b16d2f58e3f-cutlass.o": "6c6ba7c1037495a9f95bf856f789f73ed6c38148b9030388e47588c35e40ce3b",
+        "gemm-e711210f14481acf-tuning_key.o": "958f7c29eabda38f7f71aad3bb8ad08a52d7cab655474391cd280a45ac06e757",
+        "gemm-161c9476c3729844-qwen35_attention.o": "96befa0cf5fa6e4b602ae12af7cbba6cda6559dab8a3aa0e070bb174b6047409",
+        "gemm-a25c815d73c99f66-qwen35_attention.o": "9471a299b2140ad04f1b0f787a23716af3713b757ea7f3fa2dd681e98e70984f",
+        "gemm-7e40d2089ffc269c-sampling_argmax.o": "0136f9b55fa5a0b72981b13c3a7d5f9898a2eeba3a2928aa55088801cfb1236f",
+        "gemm-d1c160c04561e0c5-argmax.o": "304ce8ec06023c66ed81d49bc0acff2f8da09b6301e7977b2a6ac8671514cbef",
+        "gemm-879f34099b2018de-fa2_fwd_hdim256_e4m3.o": "915511db6e1a5b1332690b2eb716a54693fd6ef63d15e6650fd75cc94ebbede5",
+        "gemm-f4d5f046ff7e9322-fa2_f16_e4m3_522.o": "3641f9cee681b1d0ad37b0850f989f523d4c1e74619b4c398837970b6660e2bf",
+        "gemm-99d0473c5adea6f9-fa2_fwd_split_hdim256_f16.o": "aa63e588244eacc52b73498decb7bbee0807f66cad7a8777b7a3c4fdf4a9354a",
+        "gemm-055cce1b2c26cef9-fa2_fwd_hdim256_extra.o": "4c22dc29541aef8d6fed4fb7abb7500f4fc56367346dd4ee2e86b38feb4373a4",
+        "gemm-cb0960b35027a279-fa2_fwd_hdim128_extra.o": "025349a1b6de0578b453247abe4afaa1fb316f1ea0a02df9b1a014f0823fd106",
+        "gemm-7db169540a000fa8-fa2_fwd_hdim96_bf16.o": "7dcb02735a281b2d518b19737c03586445c763e8349ee21d50058d0f4c7d0b9a",
+        "gemm-926596ad97f95808-fa2_fwd_hdim96_f16.o": "75fe24b649ed536b748afcb889f8e4d0e21ee82de104899e390cde4938105176",
+        "gemm-69374f9df502709f-flash_fwd_split_hdim256_bf16_sm80.o": "06317c7e0ed6ca53b818ec015da0227f87f75a82d351f9fb578df4c7b6deffca",
+        "gemm-eac586ae0380cfa2-flash_fwd_hdim256_bf16_sm80.o": "32081d31253b76706ed0ba2abc078a1ed6ff51369bce0c73abb6bcb09de3b4be",
+        "gemm-a96162166784b252-flash_fwd_hdim128_bf16_sm80.o": "c6b8743f2bba2f106e1ae2c7832a349fc24fcfac3962ebf6aa5027c134217172",
+        "gemm-758306e2e775fe74-fa2_packed_gqa.o": "645f5332461eda5099f06e460409d237dc33e0f94b419a0dcd7c3b3f1bc67984",
+        "gemm-662f2e6cbad27f2c-fa2_decode_splitkv.o": "72fb9b6e51a85e49e8e28fe98b72c8cacc38faf4bbadaa2be7737f0451ec8040",
+        "gemm-1b7531dfd8981505-fa2.o": "c804026907cfbc00f68670756e4d0bea48dd45a780a0d6f9b78002d6955f8100",
+        "gemm-2839fd5e400ae677-flashinfer_gdn_launch.o": "e997e3d12f220d7b5f7937a532bb121de7d96bfe2eaa8566b1a4235edbc6127f",
+        "gemm-e3f4ecbc917e43c0-gemm_bf16_gelu_exact_sm100.o": "a29ee734a9f95f1768a2f538f6cc262bdeb9c6ce65e7e76b579635323f85d15d",
+        "gemm-69205b0b3158f693-gemm_nvfp4_sm100.o": "72f5dcabb968c5085f87ad6fb7741f5011df2288c2a82f50224929cf15f371bb",
+        "gemm-883523cdabbf5b8d-gemm_bf16_geglu_interleaved_sm100.o": "2592fe7a6ffa89a64cfa8aea8b59d0c4fa7c8219393a373b92ae8ab2df12eabe",
+        "gemm-4a1e28f8a644496d-gemm_bf16_geglu_sm100.o": "191af4dfdc9cfa34af345f09c5a6f8e2fd4c2a60e1e10cf4abbdde61f58a4003",
+        "gemm-7178efe09f5ebfc3-gemm_e4m3_geglu_interleaved_sm100.o": "c65ae00466a0cdc1155980b7e68ce6fa8100e7cd479e4ac7688e1bd3792624c3",
+        "gemm-8d896c0299f2edc6-gemm_e4m3_f16_sm100.o": "525adfc7886ab7cff7479eb7e30c67e665aa71b1340b566efe8900c55ec39e28",
+        "gemm-ab07e0f6ea0bc63d-gemm_nvfp4_f16_sm100.o": "98d4f81e705856aabcccf995fa4373cd692be39457aaa8356e61980e8910036c",
+        "gemm-0f0ed8ec4dadef10-fa2.o": "9ec675f5c28bcf577bf3682d6b2b7eeb20b020dea03b1e33dd0cf23a300a7a33",
+        "gemm-919c242050498b7e-runner_f16.o": "d5d8e8be3ea2c54ad873dd6906d528fc500861c4a18b80faac62e6238be704f6",
+        "gemm-54b40a6b3033ed6c-runner.o": "1a418cc50438813e14203634efdbeddbf8503e922c2a591f3ea780d53e7a5bf7",
+        "gemm-625827aa37069f8b-runner_f16.o": "6cdb9c7638c938ec8feb611f6d8b4ecfad6de908aaae59719cdab693d120cd0b",
+        "gemm-7a8f4bfb81a59d25-runner.o": "ee287e695eb1adfd64e714ed62d3357de7d64c4d50a03c0661a0315656b3c6a9",
+        "gemm-c242fd2a69c8009c-framework_backend.o": "f4e1a3383299cd0a0b57afd843bf6f2cb0bccf6f277f52dfafa5ad054652c92c",
+        "gemm-3a09f4574238c7df-gather_embedding.o": "7acf99c6cdb5b670c66cd46ca9ac67721048b3210b420354f9d434be3ca64c75",
+        "gemm-437e45a72cf5760f-norm_head.o": "991ad7c124b5050573887c82786d583722f700890fc33fb9e6b3f92275e68e7c",
+        "gemm-d990a9834a915c3a-rope_partial.o": "529df7b0ec59adfeb0e27ff02243646d15fad52a322074e23f37f13c6cd822d6",
+        "gemm-e6773ad3d7d329b5-flashinfer_gdn_tma.o": "0473f0e7adee28506ae607900ad5ce802614887cc5443697e010c86450716e90",
+        "gemm-81fa885e11ea7db4-gdn_ops.o": "f6abec0f0a2f6621b996e1f3a2c036f6f83c7730764bbb80c79699d90bbf8d8a",
+        "gemm-5021da4ce1a33863-preprocess_ops.o": "fe8e4d2a346374aba9687fc6b05f193ea3ca68d2dd8107ceb509d9af04e95e0c",
+        "gemm-551696f7b4d774d9-multimodal.o": "a93b86f9621363019ddb9edcc18375417d27ca8236d6bc506b4d6e15da27cc7b",
+        "gemm-e3ad97bd64a63e5c-quant_ops.o": "53abd1ce60e055a5f1e1db57aed20573f2b9e75a9bd5cd0cdf934a3d49d73dde",
+        "gemm-a86a7c2b289bb153-cache_ops.o": "42ecc957b61faa7f675a66bc390b47a9a84f51c1eea77779fdbafce5cdcf00d7",
+        "gemm-6698f20da9c66fad-elementwise_ops.o": "e80f1bf063d7cea706c9d799716b01c147cb3710b621f737640b7e058e76bbfd",
+        "gemm-7e3197c05b3b5b1b-nvfp4_weight_gemv_f16.o": "b08bbe4578b081d689c019acb4167d3fd251119233cb62b3accee6a076840cc4",
+        "gemm-4d4f95ff5117c7d5-nvfp4_weight_gemv.o": "aff05cbe1ba6e2bc0699f2e50ec1cce910f5ab901942f7425de782fed9765b26",
+        "gemm-ff566c436c35eba9-gemv.o": "f3075955a316de7d4e96feb054e92dc2d79c49c1080f2a9bc861c061040a6b7a",
+        "gemm-b4bbd58e7ddfce1a-quantization_ops.o": "703ffdf902854d35b019dc698a39b043295895265910050f45a1f5eee3de5f33",
+        "gemm-128f137a5a78295f-pointwise_ops.o": "ce95aabbda47b46b93962e7aa878365a483eb876720d5610bbaae351e53732b7",
+        "gemm-29171dced41f34f5-norm_weight_offset.o": "fc9b65b8cc156723fea438531efa023072423214d33005fc9cb1cc9f54375f25",
+        "gemm-81eff186f4ff66ab-qwen35_mtp.o": "5bd30c8973e36b3f2fad4ba773bab60b9b9f9490049a417337b70fe9c8444126",
+        "gemm-bb2731129393eb41-qwen35_mtp.o": "a5c0623335c0fb761cfa2d65d0819efade484cf87352b574c80eea50dd0ea75b",
+        "gemm-b9234eaf7c3ff969-moe.o": "9640dbae2bcb0040a6a090c9f4701d7785afda437f374d41b767b9e4ed449d1b",
+        "gemm-fc78a7c72ba2cb30-gdn_ops_f16.o": "43630cba27a8a6e0809757f3ef289d5be1a39c93c79aa950db85aea75eb5bad0",
+        "gemm-405b009a63b0e674-fp16.o": "7cc3d886ea29fff483cd52fe36d849ce0ffb2e1d4de8ca232911e86d14495cfe",
+        "gemm-918a609938a1b511-fp16.o": "49c614e6e69faaf52561124f641a6e0c248e47b4048537d5c88b2b04095840c3",
+        "gemm-6f7bf8e4c6223f04-execution.o": "88eb7aefa2013daca4979ee3479baa4ded54ddc216f3af7b1b56ad17b42f9264",
+        "gemm-b34125af43b8d860-model_ops.o": "a18c6816692d9eb82d9629d56ca523788017d6d289cd2abfd489c8d0db68cb31",
+        "gemm-597dc97e85ff7c22-attn_ops.o": "9a47841eacb5e3f7cff708e501797129e7dfa4577c747433c59cab5a343d34db",
+        "gemm-9b61db41b20a91a9-execution.o": "d1c14492acd47814014fd00cefb792a613859e45bc45db43a2831b5c8d8e50d0",
+        "gemm-f261bb81ed2cc75b-reduction.o": "f3a40432622794f0c1b5e704ff8745e42d4c7b7f20fba9b940859c95e996a6f3",
+        "gemm-9c9d5e0ca1b95fe6-recurrence.o": "c0b537918826d83eb5c02261bc4d74297a81d7ef8c0108babaa50ce6496bf61c",
+        "gemm-d396bf1b62e8fc5a-volume.o": "3199a5518e2ca7fe57be057ae314aece5fbd74ce28e81f85a34e4ba2de609fa3",
+        "gemm-d19839a85d1bd673-launch.o": "8bccb93b39d3b91ee540859301f86170d49f5f9336beab9b8b57f1ae27cefe51",
+        "gemm-d4d9c81a340cfff5-launch.o": "7e5ef40984b432ee85610069dd8b50909f143c45fbe7cd18b79d0c87e1d73954",
+        "gemm-4f669c81014a1765-staged_fp32.o": "ffa8c1ca17bde79db477e52b0fe4182d0f9210344adf2e9ace4b09c544f9a751",
+        "gemm-6502ee787e965022-launch.o": "cdff3cd5a32cfd30fc9966921ded1e222c003c3bef5f3058291ec8ce3965734a",
+        "gemm-bfa77c278120f5e6-gelu_tanh_exp2.o": "c9b439a11ee5c045811f2b632ab5cca52c4342fef020a6059dad9e05087390c1",
+        "gemm-5628fe8fe6711e34-launch.o": "008471400d74ca64d245f79c32b75b785968ee4ffd9fda5af1fb33bd3d9d1d88",
+        "gemm-a46a80dd710a88a0-welford4.o": "024f939d64fcc1da0d1573f879c8096a6df31e2c9a8dec378f1890fd0529eb42",
+        "gemm-09dd268ca276c804-launch.o": "3732279ed86eb865dfea9889c462266368a90f1fa162637ea752a73cefcb1b2e",
+        "gemm-72656e9236cc4c0b-launch.o": "0e2963f002e2921c998a2a12c6c80f730de668f8e8c5da99cbe7875442b0b5fb",
+        "gemm-c392aae9ce8535cb-suppress_bf16.o": "0141256c3f0cb655bb5013c9593816313dd6dd844730416ec31973f537bc4bbf",
+        "gemm-78dd1323a1e0b024-verify.o": "cfbb0f5cd98cb6cdb85e918b393e04d34844d38246ca15eb3002c0f9b1a32ba1",
+        "gemm-abf8e782d5dc4503-execution.o": "5f2381afa6a3a2e559d65606263b40fa3efedad66af08dfa01ccf50d0706f661",
+        "gemm-a4438f0461dcd68f-quantize_f16.o": "3f5ae671977cd4802992e1004fa6b60ad959ba5e815ca7ba50279a1c9e8e695e",
+        "gemm-9137e9bbb6c98308-ops.o": "3f4ae447f888173ec0dc1b978f4f5b1cf106c46810181ca5a36cd890dc607d9d",
+        "gemm-13a36db6705fe6b2-rope_partial_f16.o": "ed1ae48adda85b2ff31f25a4fe394411122295870b851c46ec8f53d5713c1154",
+        "gemm-8d7638729d3b6479-partial_f16.o": "4c4bc7891bac062134e8f0e0dc537730b4eb956520eb024b59d5a5167c3278be",
+        "gemm-e75abffa3d942a77-partial.o": "d14f6891da8680467d746ad1f8624e591ea8c719a676a1799a4f17321865ffc9",
+        "gemm-d7484a3f69cb9617-qkv_bf16.o": "96e30c2dee647a94f2eae71cf27c5ab14cbace3b93343ca90a348cca0b090ed5",
+        "gemm-b3922a2975f73705-fixed_f16.o": "2c4adb4ecae2055955484ebead0c18150dd66855b75b77694acdf48ff4cf6359",
+        "gemm-290584d6ab1f7094-fixed_decode.o": "9dbdb7099371211d93d49e832dcde8d9785670d3df7a18e0d61e78ec7fe3710d",
+        "gemm-3c6fe25a684c290b-fixed_bf16.o": "467579b007276b6eac8ee4638f15062a42b9f6cde234db366fd9634954379661",
+        "gemm-18c21861cf421942-per_tensor.o": "f6300dcbd90153a690354d9722add15824913a92cfacc8a13397b61b12a0b71f",
+        "gemm-056d48f970ad5b42-fixed_bf16.o": "6f394b5f4fec08f62f397fd9f62d72fb5315135d9404b66336a497b70d570247",
+        "gemm-381cd6080ac3ad78-planning_bf16.o": "897db52008112fdbf21ad56b4f868f3d364cece79c607312fa03a8329dba2946",
+        "gemm-797f08da23d91787-fixed_f16.o": "2c8bbcba5b0c487513d6e8962da362af2cdf2af9fc3165557bda521554a9e4e8",
+        "gemm-cd29aca0e8fef1a5-fixed_bf16.o": "0525d10640d4b87763f7b175a64189ee5c24d4a367534cd672f78463717bc783",
+        "gemm-7c52ff723059589c-fused_bf16.o": "15f0dc4bc7e24828240c458edce53e938a2a2e574dfb893c3c3960a1bd269e35",
+        "gemm-23780838ebd1540b-fixed_gated_bf16.o": "0e2c761bd3e153859ff70d80912729b7cfae124f0b948461f97ad6d3366b7245",
+        "gemm-f3973e2ba4bae773-fixed_f16.o": "acbe519457d2faefaf60b4ca60b358614c300843327f1b48b07e0a550c438c6f",
+        "gemm-37703f239e0cd91e-fixed_decode.o": "7d1a881ebdc459381218d42b1512d8b2bf45862d8bb4a93a7eedf2ddd3cc49c1",
+        "gemm-5f1c1ce8335377c9-fixed_bf16.o": "1b63edacecfb87f7ab7b12491b2922a031acd55305d984d6ae6ca101f60c362f",
+        "gemm-6d7c963f15ac47de-fixed.o": "98501c614150eccca8ee30ff3f744abb12fe86f8f50c30e3834757b7f8d38e51",
+        "gemm-965b13c6b2c7e991-gemv.o": "438607daffd805b1852ca1a13b2b379110d41ca90a5c4c3f9c9cb495c08d6c6b",
+        "gemm-e35c07b4abba2671-fixed_decode.o": "1b0b2dc0dee2aab04b26c9c41657cfe1c691dd6bb8e786721d8ec2c70e123f16",
+        "gemm-5a83e3b784af88ae-fixed_bf16.o": "464e5274a18766ea2b6f1aded826132abb1d5aff6e9fd8f9862b71cf9ede7c37",
+        "gemm-588c70b3a2e82a69-gates_rounded_bf16.o": "bce0fdfcada42a651d85562840da87908e24cd6226701fabe6c939ae3eb52618",
+        "gemm-e47815ca064c6e49-fixed_f16.o": "19518aa3d6127bd111caf12a7bf7a31e65c9549381808267d87933fa9591213d",
+        "gemm-fe7d4e3aa2ceb2f8-fixed_decode.o": "36f914e15565b21e587df42e85a9d0dd913b5382b620a4a7b757ddac2522d131",
+        "gemm-102b5227a94004a7-fixed_bf16.o": "fd1e8deeb8e98eb377d12ada1a598f8d61c3efe1cd825cf4dabb9064e4da57bf",
+        "gemm-1dea423fb0a76a0a-fixed_decode.o": "7a5010e922a9b655ab1e24c4791903706143e8100cb5a308dfd1253c470b9547",
+        "gemm-fc27f7ad07f1b6cf-fixed_f16.o": "c8b9e30c818777fae849a1b46f7d7c789c8bbaebbf9cac1b74794c6844fdb9b8",
+        "gemm-11abccad5062b35a-fixed_decode.o": "e194ccc5e0d24f671f05b5519af9280dd9d140224d9279e4ee46a9b7625aa0a1",
+        "gemm-9b8e168f7e42ce7d-fixed_bf16.o": "0e2a031a7aebe5bd105046cf53f1a39c3db7321aac0b75d9a30064b002f1b788",
+        "gemm-d8c04a9ce673d0ad-fixed_swiglu_bf16.o": "dc2cafa063022980a4c8bb719d35d9f5ca4694ed670e99873efd1424f1bb6445",
+        "gemm-9b66fd149219fb19-fixed_f16.o": "728f8f8d27cdd74935a81ebc036a274bacf9d4e5434b5a0a6fb7e95c98bfc9ea",
+        "gemm-63146f92d2151a28-fixed_decode.o": "554a3649bfc751dc170277d3ebdf0897eacf5c17b1a6a982d3d57217a0b65d94",
+        "gemm-ceb773ca25d03997-fixed_bf16.o": "1d6000f2c6d9c8c62ebb5132f4098577687b0c3508be9eb86e08337eeef061e7",
+        "gemm-4c39482f9e459a59-fixed_bf16.o": "1d3287af41f7dcd2b7bc94ceb35d7230fa501ae9b544722bafc2566fd73e3313",
+        "gemm-0767b5406fe7ebb0-ops.o": "4e28e12933885262a9cfa76a02fd4c5163358b3cf95ef39cdceb681d7b09fc25",
+        "gemm-a0f8bbb5ff3ed3a6-ops.o": "32c4bed16e98f06340de1c06054684adffbddffe44cd91bf53429349c0f15d10",
+        "gemm-ae6ce1e392ff35e5-wide_bf16.o": "f5b2a1b945326e33ae4619dd27ee274fd58ecf767b29645e2538c9aef5495f50",
+        "gemm-c1690d9695de2450-staged_tiled_bf16.o": "e54df5d6de4bc2dbb9e65287cb82139db217f88d848300572019ade34cd54653",
+        "gemm-bb7825c997ef84ff-staged_bf16.o": "52b49e8cd7e74911b1c57a5b5ded543583d75961b672d62852da43a25303a8f7",
+        "gemm-45cae51f66b16015-custom.o": "f67fd1a9e28e496b1cd5ef2609d2bbca44f79fed1adb0d087434951973b339ba",
+        "gemm-590eeb112d322108-gates.o": "bdf3f597622fa2dd8a79a437b0c6fbe87c343273ef7b598b11bd74b01b9a0d66",
+        "gemm-7078bbdc57cc79fa-execution.o": "9f44b47c2042d1d3bc6c62e56f6826ea9fdb31fbc34882f7f5e0314aecc84f3d",
+        "gemm-f45c9f8f948b3267-autotune.o": "79e2047d9e12d5445742319a8a3bc4946449ca5e28582ec10f8e29572a11b92b",
+        "gemm-728f6742041ceb48-candidates.o": "4e18a31321e67355d4196aeccea79c1ae6c5a2f2cecdf44960950e484860404b",
+        "gemm-ff8369d2cd0f4afe-weight_only.o": "fd663cca757d70255bc202bd373da2f3fc661a27d33490ae42db1672b3210170",
+        "gemm-48d1e7f2b0ec4d6e-pairwise_bf16.o": "dd8c1e4e669db4cf79b2218680cecc1bdb9972ca4f76835e2e86140b127c2e84",
+        "gemm-3ee65437101992a1-custom.o": "ec57af25a7e487f1bbd07b50d8cc5bf3aafd2e652411d3b0e5c245520eb9880b",
+        "gemm-ae5c34aeefae7ccb-cutlass.o": "4376c31cbcdcd21c9e21804c39df5e41db23e2ba26499d1e4bcd947a5082dad8",
+        "gemm-656a230a777b62f2-cublaslt.o": "1a8bce9cf098ac65f894c030ddedb4d5de64452571d95921c5edd132faa5b192",
+        "gemm-11cf4d60828334d2-cublas.o": "3e47fa6195d0d39ad6f51b6ae78a9f2916dcee51329f5658f27bebfade4668ee",
+        "gemm-9e4a97e422165396-execution.o": "7a57f48f864c581da514d4ee303d5aadfc0caaee25e4cff9c4e70df25abed3bf",
+        "gemm-44a5c7c215731415-reference.o": "e9005190abc48fe9fa570d4def01196d66802ca3bf5f56ae96e217d8d1085819",
+        "gemm-9a80bfe22416e9c3-autotune.o": "f4f326e754f4d4c60739e4aacb7dab4b5120e79a392be127fb2c5f77b315b666",
+        "gemm-ffcc2eea15ccd00d-tuning_db.o": "c3c3e922b71d9c622546c21c8cdea53a0a4041726c981a08c862d9731c63f30f",
+        "gemm-3551ded8bbc5fbf4-candidates.o": "211278fdb1542e802511602a604053cc6de5ed13d039c3c3e7cc0a34c3c63648",
+        "gemm-060c0b85253b623d-frontier.o": "797bfb1f73507c6ebcb7d58a9b5f92c44d04536371fb1b68f21a325ba24988d0",
+        "gemm-ea1de2214b8de329-runtime.o": "cdac005d38c3f7728c7259b1bf8a0b2a963cc52545562d521119d99439fc70f1",
+        "gemm-9a996f016fa11b8b-tuning_key.o": "7defebf2e8173c7356e4e9814a468a03e8e24086bd4223030bd68312517f31d4",
+        "gemm-2ca8c12b7c34ce43-conv3d.o": "3d0aa8b1dbe491a4b5ec8b6f4bccc86d3ebd6fa4328604451f34d1e02d7b34a2",
+        "gemm-6b9e472f433094bf-nvfp4_a16_blackwell_gemv.o": "994b28f284c7c1239da49010b7c5334fe02f563c26102e57863b7d92c7badee0",
+        "gemm-3faf393a9ead95c1-nvfp4_a16_blackwell_gemv_f16.o": "64365dec18dd7627d6c4ff482013024d8473aeb4dca7b060193c834217834f54"
+      },
+      "inference_objects": 144,
+      "compile_only_unlinked_checks": 2,
+      "source_overlay": {
+        "files": {
+          "crates/apxinf-cuda-new/native/kernels/custom/attention_gates_storage.cuh": "85accc213cb54ef27a13265a548a7454242879481111ecb061da5c8a71c3a280",
+          "crates/apxinf-cuda-new/tests/fp16_query_gate_split.rs": "3b44795eb65545694e65b9f34427f77efd1cbfe70a3e4a188b333675dff115dd",
+          "crates/apxinf-cuda-new/cuda-operator.md": "2fd7d742a206c6960d9acf2e567ca7218cdeafa9381295eab0151d68647cf1d3",
+          "crates/apxinf-cuda-new/native/kernels/custom/attention_gates_f16.cu": "b97f04c81ce9e8b8a9fcf6e18679bfabf27bba62b8d6854b37221c23a806cbf6"
+        },
+        "previous_files": {
+          "crates/apxinf-cuda-new/native/kernels/custom/attention_gates_storage.cuh": "85accc213cb54ef27a13265a548a7454242879481111ecb061da5c8a71c3a280",
+          "crates/apxinf-cuda-new/tests/fp16_query_gate_split.rs": "3b44795eb65545694e65b9f34427f77efd1cbfe70a3e4a188b333675dff115dd",
+          "crates/apxinf-cuda-new/cuda-operator.md": "2fd7d742a206c6960d9acf2e567ca7218cdeafa9381295eab0151d68647cf1d3",
+          "crates/apxinf-cuda-new/native/kernels/custom/attention_gates_f16.cu": "82d83d22ba0280657951c3e8dff296a85512434a0ca518e5b253d166f4d60dad"
+        },
+        "new_files": [],
+        "archive_sha256": "c383b2e23107f2a68c9b719121e6e936d65796387bf3b759298996d27831c212",
+        "scope": "OnlyF16query/gatesplitM4096h16d256SM10114aligned16B defaultvector;0fallback;noGPUmath/dtype/weights/cachepolicychanges",
+        "accepted_original_files": {
+          "crates/apxinf-cuda-new/native/kernels/custom/attention_gates_storage.cuh": "fe433d08950dc74de6f149ca961bd67cd2af4247769945dcbc43afb4ec09b581",
+          "crates/apxinf-cuda-new/cuda-operator.md": "1240ff4cdbb82e69ae2fd221eabcf6ac18c22d2a7c260a5183fa6c8feaa8457f",
+          "crates/apxinf-cuda-new/native/kernels/custom/attention_gates_f16.cu": "82d83d22ba0280657951c3e8dff296a85512434a0ca518e5b253d166f4d60dad"
+        },
+        "documentation_snapshot_note": "RemoteRAMdocpredatesC34/C36documentation; nativeheaderfe433...matchesC36exact. UpdatingdocstomaintainedC36+newC46paragraphonly. No GPUcode/binarychangeorretestdueonlydocs.",
+        "implementation_correction": "F16attentionTUdidnotdefineAPXINF_STORAGE_FP16;v1containedonlyoldkernels andwasstoppedbydevicewordauditbeforemodeltiming. AddexplicitprecisionmacroconsistentwithMLPF16entry. RebuildnewELF; gates/sourceclockunchanged.",
+        "introduced_files": [
+          "crates/apxinf-cuda-new/tests/fp16_query_gate_split.rs"
+        ]
+      },
+      "GEMM": "gemm-kb1-75baa00a288980c143dc1d2443bd30dd",
+      "attention": "attention-kb1-d3eb8db60bd49aef935b7b279258f1f8",
+      "policy": "Preserve latest accepted candidate cache onclient; RAM archiveonly, no modelcopy. Recreate native.a from144sorted inferenceobjects;2archchecks neverlinked. AcceptedC36baselinecachekeptseparately.",
+      "retention": "untilsuperseded orrequiredrecovery; rawreports through2027-01-15"
+    },
+    "device_word_audit": {
+      "all_old_gate_GPU_functions_exact": true,
+      "old_function_count": 4,
+      "new_function": [
+        "_ZN6apxinf8cuda_new13attention_fANON34split_query_and_gate_vector_kernelEPK5uint4PS3_S6_i",
+        {
+          "word_count": 80,
+          "sha256": "4803d5421a0d08b6e7f160fd0138d1b2a730e5a5a3925dfb5c55af0c7f09da8e"
+        }
+      ],
+      "private_fast": {
+        "word_count": 80,
+        "sha256": "4803d5421a0d08b6e7f160fd0138d1b2a730e5a5a3925dfb5c55af0c7f09da8e"
+      },
+      "private_fast_device_words_exact": true,
+      "actual_model_linked_device_words_exact": true,
+      "scope": "Selectedonlygatesfunctions,streamdiscardunrelatedSASS,no broadfiledump. AlloldBF16andF16split/gateswords exact;new16Bcopywordsexactprivate80words. No source-levelassumedELFequivalence."
+    },
+    "GEMM_namespace": "gemm-kb1-75baa00a288980c143dc1d2443bd30dd",
+    "attention_namespace": "attention-kb1-d3eb8db60bd49aef935b7b279258f1f8"
+  },
+  "precision": {
+    "all24_full1024IDs_everyMTP_exact": true,
+    "raw18_entire_rows_exact_to_C29": true,
+    "public_default_and_optout_42_changed_input_Graph_cases": true,
+    "private21_finite_plus1_rawF16_case": true,
+    "weight_KV_quantization_unchanged": true
+  },
+  "private_NCU": {
+    "metrics": [
+      {
+        "gpu__time_duration.sum": "1029952",
+        "launch__registers_per_thread": "28",
+        "launch__registers_per_thread_allocated": "32",
+        "lts__t_sector_hit_rate.pct": "18.67",
+        "mcc__dram_throughput_srcnode_gpu_op_read.avg.pct_of_peak_sustained_elapsed": "23.93",
+        "mcc__dram_throughput_srcnode_gpu_op_read.max.pct_of_peak_sustained_elapsed": "24.02",
+        "mcc__dram_throughput_srcnode_gpu_op_read.min.pct_of_peak_sustained_elapsed": "23.93",
+        "mcc__dram_throughput_srcnode_gpu_op_read.sum.pct_of_peak_sustained_elapsed": "23.93",
+        "mcc__dram_throughput_srcnode_gpu_op_write.avg.pct_of_peak_sustained_elapsed": "21.20",
+        "mcc__dram_throughput_srcnode_gpu_op_write.max.pct_of_peak_sustained_elapsed": "21.22",
+        "mcc__dram_throughput_srcnode_gpu_op_write.min.pct_of_peak_sustained_elapsed": "21.19",
+        "mcc__dram_throughput_srcnode_gpu_op_write.sum.pct_of_peak_sustained_elapsed": "21.20",
+        "sm__throughput.avg.pct_of_peak_sustained_elapsed": "62.98",
+        "smsp__inst_executed.sum": "55574528"
+      },
+      {
+        "gpu__time_duration.sum": "494720",
+        "launch__registers_per_thread": "20",
+        "launch__registers_per_thread_allocated": "24",
+        "lts__t_sector_hit_rate.pct": "0.00",
+        "mcc__dram_throughput_srcnode_gpu_op_read.avg.pct_of_peak_sustained_elapsed": "49.82",
+        "mcc__dram_throughput_srcnode_gpu_op_read.max.pct_of_peak_sustained_elapsed": "49.87",
+        "mcc__dram_throughput_srcnode_gpu_op_read.min.pct_of_peak_sustained_elapsed": "49.80",
+        "mcc__dram_throughput_srcnode_gpu_op_read.sum.pct_of_peak_sustained_elapsed": "49.82",
+        "mcc__dram_throughput_srcnode_gpu_op_write.avg.pct_of_peak_sustained_elapsed": "43.49",
+        "mcc__dram_throughput_srcnode_gpu_op_write.max.pct_of_peak_sustained_elapsed": "43.51",
+        "mcc__dram_throughput_srcnode_gpu_op_write.min.pct_of_peak_sustained_elapsed": "43.45",
+        "mcc__dram_throughput_srcnode_gpu_op_write.sum.pct_of_peak_sustained_elapsed": "43.49",
+        "sm__throughput.avg.pct_of_peak_sustained_elapsed": "7.43",
+        "smsp__inst_executed.sum": "1572864"
+      }
+    ],
+    "nsys": [
+      [
+        [
+          "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_kernel(const __half *, __half *, __half *, int, int, int)",
+          1111.232,
+          65536,
+          256
+        ]
+      ],
+      [
+        [
+          "c46::split16(const uint4 *, uint4 *, uint4 *, int)",
+          495.136,
+          8192,
+          256
+        ]
+      ]
+    ],
+    "raw8_clientSHAverified": true,
+    "lease_clean": true,
+    "device": {
+      "native": [
+        {
+          "name": "_ZN6apxinf8cuda_new13attention_f1655_GLOBAL__N__b13e558b_22_attention_gates_f16_cu_b2b819c927split_query_and_gate_kernelEPK6__halfPS3_S6_iii",
+          "words": 480,
+          "sha256": "e61d1841a10fec3ba444b301e31a86899387f29c6e2c96c2cad41f4956b3e5a2"
+        }
+      ],
+      "linked": [
+        {
+          "name": "_ZN3c467split16EPK5uint4PS0_S3_i",
+          "words": 80,
+          "sha256": "4803d5421a0d08b6e7f160fd0138d1b2a730e5a5a3925dfb5c55af0c7f09da8e"
+        },
+        {
+          "name": "_ZN6apxinf8cuda_new13attention_f1655_GLOBAL__N__b13e558b_22_attention_gates_f16_cu_b2b819c927split_query_and_gate_kernelEPK6__halfPS3_S6_iii",
+          "words": 480,
+          "sha256": "e61d1841a10fec3ba444b301e31a86899387f29c6e2c96c2cad41f4956b3e5a2"
+        }
+      ],
+      "baseline_instruction_control_words_exact": true
+    },
+    "scope": "PrivatecopykernelM4096h16d256;nativeintervaldifferentfromprofilerperkernel;counterpercentagesnotMFU."
+  },
+  "actual_Prefill_NSYS": {
+    "classification": "actual completePrefill graph-level NSYS pair; counts/resources/coverage, nativeformal gives performance",
+    "baseline": {
+      "source": "devlocal/qwen36-fp16-opt/checkout/devlocal/fp16-thoru-opt/evidence/c46-nsys-1796392343/c46-nsys-1796392343-baseline.sqlite",
+      "sha256": "3b7a0299a9ed039cf64d2d50c7b1aeaabcf3c4f15f6f54ae02671b838010aad5",
+      "visible_kernels": 1382,
+      "unaffected_visible_kernels": 1372,
+      "unaffected_launch_configurations": 45,
+      "splitcopy_calls": 10,
+      "splitcopy_details": [
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_kernel(const __half *, __half *, __half *, int, int, int)",
+          "gridX": 65536,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 28,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 1102.624
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_kernel(const __half *, __half *, __half *, int, int, int)",
+          "gridX": 65536,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 28,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 1100.96
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_kernel(const __half *, __half *, __half *, int, int, int)",
+          "gridX": 65536,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 28,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 1100.512
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_kernel(const __half *, __half *, __half *, int, int, int)",
+          "gridX": 65536,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 28,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 1101.184
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_kernel(const __half *, __half *, __half *, int, int, int)",
+          "gridX": 65536,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 28,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 1101.344
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_kernel(const __half *, __half *, __half *, int, int, int)",
+          "gridX": 65536,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 28,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 1100.96
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_kernel(const __half *, __half *, __half *, int, int, int)",
+          "gridX": 65536,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 28,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 1100.992
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_kernel(const __half *, __half *, __half *, int, int, int)",
+          "gridX": 65536,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 28,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 1100.64
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_kernel(const __half *, __half *, __half *, int, int, int)",
+          "gridX": 65536,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 28,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 1100.96
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_kernel(const __half *, __half *, __half *, int, int, int)",
+          "gridX": 65536,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 28,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 1100.992
+        }
+      ],
+      "splitcopy_kernel_sum_ms": 11.011168,
+      "splitcopy_interval_union_ms": 11.011168,
+      "CUDA_API_counts": {
+        "cuFuncGetName": 80,
+        "cuKernelGetAttribute": 552,
+        "cuKernelGetFunction": 80,
+        "cuKernelSetAttribute": 10,
+        "cuLaunchKernelEx": 276,
+        "cuLibraryGetKernel": 5,
+        "cuLibraryLoadData": 5,
+        "cuProfilerStart": 1,
+        "cuTensorMapEncodeTiled": 1290,
+        "cudaDeviceSynchronize_v3020": 276,
+        "cudaFree_v3020": 65,
+        "cudaGetDeviceProperties_v2_v12000": 1251,
+        "cudaGetDriverEntryPoint_v11030": 1170,
+        "cudaLaunchKernelExC_v11060": 210,
+        "cudaLaunchKernel_v7000": 896,
+        "cudaMalloc_v3020": 65,
+        "cudaMemcpy2DAsync_v3020": 4,
+        "cudaMemcpyAsync_v3020": 143,
+        "cudaMemcpy_v3020": 1,
+        "cudaMemsetAsync_v3020": 209,
+        "cudaStreamIsCapturing_v10000": 433,
+        "cudaStreamSynchronize_v3020": 442
+      },
+      "NVTX_counts": {
+        "qwen35.bench.generate_with_prompt_prefill": 1,
+        "qwen35.bench.prefill_entry_to_first_token_callback": 1
+      },
+      "GPU_graph_events": 0,
+      "GPU_graph_table_present": false
+    },
+    "candidate": {
+      "source": "devlocal/qwen36-fp16-opt/checkout/devlocal/fp16-thoru-opt/evidence/c46-nsys-1796392343/c46-nsys-1796392343-candidate.sqlite",
+      "sha256": "b684dc759d6dd0bfc4ec3fb0c5ac2df519ed9332c15147486efdc88d5ee04b4d",
+      "visible_kernels": 1382,
+      "unaffected_visible_kernels": 1372,
+      "unaffected_launch_configurations": 45,
+      "splitcopy_calls": 10,
+      "splitcopy_details": [
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_vector_kernel(const uint4 *, uint4 *, uint4 *, int)",
+          "gridX": 8192,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 20,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 473.92
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_vector_kernel(const uint4 *, uint4 *, uint4 *, int)",
+          "gridX": 8192,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 20,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 509.6
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_vector_kernel(const uint4 *, uint4 *, uint4 *, int)",
+          "gridX": 8192,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 20,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 512.64
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_vector_kernel(const uint4 *, uint4 *, uint4 *, int)",
+          "gridX": 8192,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 20,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 507.072
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_vector_kernel(const uint4 *, uint4 *, uint4 *, int)",
+          "gridX": 8192,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 20,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 511.328
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_vector_kernel(const uint4 *, uint4 *, uint4 *, int)",
+          "gridX": 8192,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 20,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 506.272
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_vector_kernel(const uint4 *, uint4 *, uint4 *, int)",
+          "gridX": 8192,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 20,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 507.392
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_vector_kernel(const uint4 *, uint4 *, uint4 *, int)",
+          "gridX": 8192,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 20,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 507.648
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_vector_kernel(const uint4 *, uint4 *, uint4 *, int)",
+          "gridX": 8192,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 20,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 506.688
+        },
+        {
+          "name": "apxinf::cuda_new::attention_f16::<unnamed>::split_query_and_gate_vector_kernel(const uint4 *, uint4 *, uint4 *, int)",
+          "gridX": 8192,
+          "gridY": 1,
+          "gridZ": 1,
+          "blockX": 256,
+          "blockY": 1,
+          "blockZ": 1,
+          "registersPerThread": 20,
+          "staticSharedMemory": 0,
+          "dynamicSharedMemory": 0,
+          "duration_us": 507.456
+        }
+      ],
+      "splitcopy_kernel_sum_ms": 5.050015999999999,
+      "splitcopy_interval_union_ms": 5.050016,
+      "CUDA_API_counts": {
+        "cuFuncGetName": 80,
+        "cuKernelGetAttribute": 552,
+        "cuKernelGetFunction": 80,
+        "cuKernelSetAttribute": 10,
+        "cuLaunchKernelEx": 276,
+        "cuLibraryGetKernel": 5,
+        "cuLibraryLoadData": 5,
+        "cuProfilerStart": 1,
+        "cuTensorMapEncodeTiled": 1290,
+        "cudaDeviceSynchronize_v3020": 276,
+        "cudaFree_v3020": 65,
+        "cudaGetDeviceProperties_v2_v12000": 1261,
+        "cudaGetDriverEntryPoint_v11030": 1170,
+        "cudaLaunchKernelExC_v11060": 210,
+        "cudaLaunchKernel_v7000": 896,
+        "cudaMalloc_v3020": 65,
+        "cudaMemcpy2DAsync_v3020": 4,
+        "cudaMemcpyAsync_v3020": 143,
+        "cudaMemcpy_v3020": 1,
+        "cudaMemsetAsync_v3020": 209,
+        "cudaStreamIsCapturing_v10000": 433,
+        "cudaStreamSynchronize_v3020": 442
+      },
+      "NVTX_counts": {
+        "qwen35.bench.generate_with_prompt_prefill": 1,
+        "qwen35.bench.prefill_entry_to_first_token_callback": 1
+      },
+      "GPU_graph_events": 0,
+      "GPU_graph_table_present": false
+    },
+    "unaffected_kernel_names_XYZ_resources_counts_exact": true,
+    "NVTX_counts_exact": true,
+    "scope": "Exactly10F16querygatesplitsvectorized. Allothernames/XYZ/resources/counts exact. Graphtrace hidesnodes, noteliminatedcompute;142otherinferenceobjects+4oldgatefunctionswordsexact/new80wordseq/privatepairNCU/fullmodelIDs/MTP qualifyunchangedmath."
+  },
+  "resource_closeout": {
+    "at": "2026-12-16T02:54:05.211024+08:00",
+    "candidate": "C46",
+    "all_resource_leases_clean": true,
+    "lease_count": 12,
+    "final_identity": {
+      "native146_current_cache_byteexact": true,
+      "recipes": {
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/recipes-c17-fixed-model": {
+          "files": 131,
+          "allbytes_exact": true
+        },
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/recipes-c17-fixed-protocol": {
+          "files": 74,
+          "allbytes_exact": true
+        }
+      },
+      "source_files_C46_exact": true,
+      "LLM_MTP_C36_byteexact": true,
+      "model_ELF_SHA256": "ac3f57f12b9570374525ea9aa041ec7c24d4ce244fa3cab29b082c2e17cdabc3",
+      "protocol_ELF_SHA256": "53e6b8db1a3eaeb8e4886c89423ca6d66780f706bb318b445845f10a28785a87",
+      "C36_baseline_ELF_untouched": true,
+      "native_cache_SHA256": "251426e3fabb5732891ad95731a37b50c33a6428451ab0535195f624957cee21",
+      "boot_id": "058042cc-3b08-4bd0-8d49-3398ca109b47",
+      "pool_pages": 7380,
+      "RAM_free_bytes": 286646272,
+      "space": {
+        "work": {
+          "path": "/opt/data/users/ChenxiHe231",
+          "free_bytes": 20054106112,
+          "device": 7404704
+        },
+        "root": {
+          "path": "/",
+          "free_bytes": 7692922880,
+          "device": 64512
+        }
+      },
+      "GPUowners": [],
+      "compilers": [],
+      "all_resource_leases_clean": true,
+      "leases": {
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-nsys-1796392343": {
+          "clocks_restored": true,
+          "pool_restored": true,
+          "no_foreign_owners": true,
+          "cleanup_errors": []
+        },
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-build-1796390891": {
+          "clocks_restored": true,
+          "pool_restored": true,
+          "no_foreign_owners": true,
+          "cleanup_errors": []
+        },
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-split-vector-screen-1796390317": {
+          "clocks_restored": true,
+          "pool_restored": true,
+          "no_foreign_owners": true,
+          "cleanup_errors": []
+        },
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-split-vector-profile-1796390550": {
+          "clocks_restored": true,
+          "pool_restored": true,
+          "no_foreign_owners": true,
+          "cleanup_errors": []
+        },
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-split-vector-screen-1796390414": {
+          "clocks_restored": true,
+          "pool_restored": true,
+          "no_foreign_owners": true,
+          "cleanup_errors": []
+        },
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-native-cache-1796392612": {
+          "clocks_restored": true,
+          "pool_restored": true,
+          "no_foreign_owners": true,
+          "cleanup_errors": []
+        },
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-build-1796391206": {
+          "clocks_restored": true,
+          "pool_restored": true,
+          "no_foreign_owners": true,
+          "cleanup_errors": []
+        },
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-build-1796391357": {
+          "clocks_restored": true,
+          "pool_restored": true,
+          "no_foreign_owners": true,
+          "cleanup_errors": []
+        },
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-build-1796390818": {
+          "clocks_restored": true,
+          "pool_restored": true,
+          "no_foreign_owners": true,
+          "cleanup_errors": []
+        },
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-split-vector-screen-1796390499": {
+          "clocks_restored": true,
+          "pool_restored": true,
+          "no_foreign_owners": true,
+          "cleanup_errors": []
+        },
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-formal-1796391975": {
+          "clocks_restored": true,
+          "pool_restored": true,
+          "no_foreign_owners": true,
+          "cleanup_errors": []
+        },
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-model-screen-1796391613": {
+          "clocks_restored": true,
+          "pool_restored": true,
+          "no_foreign_owners": true,
+          "cleanup_errors": []
+        }
+      },
+      "footprint_bytes": {
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214": 209637376,
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/ram-build": 2934579200
+      },
+      "staging": [],
+      "retention": "raw evidence through2027-01-15; acceptednativecache/ELFs untilsuperseded; no checkpointcopy"
+    },
+    "raw12_client_SHAverified": true,
+    "raw_files": {
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/ram-build/c46-split-vector-profile-1796390550-v0.nsys-rep": {
+        "bytes": 34227,
+        "sha256": "89d7db49b4f26faecc28db87bd2ded69715ec964be684fd4e87a195e00f3ceb7"
+      },
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/ram-build/c46-split-vector-profile-1796390550-v0.sqlite": {
+        "bytes": 253952,
+        "sha256": "2291e6d2ed68111deb6313cd58c28ea2aab41d0764d864b2dc7b8102d0b9920f"
+      },
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-split-vector-profile-1796390550/v0.csv": {
+        "bytes": 13465,
+        "sha256": "beb2f7244cae91e830cf8093d8015e161bb2798faaf937af6cad5c17ac650f3e"
+      },
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-split-vector-profile-1796390550/v0.ncu-rep": {
+        "bytes": 152117,
+        "sha256": "7e917535a0270e71e6a4657519cfeaad34084a8e55b6521f2ddc018dea3a7cca"
+      },
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/ram-build/c46-split-vector-profile-1796390550-v1.nsys-rep": {
+        "bytes": 34099,
+        "sha256": "b0fb661c93c5746983d4f6fd9c545d041361c95d94fb0ba3752dcdcdc5c9c7ab"
+      },
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/ram-build/c46-split-vector-profile-1796390550-v1.sqlite": {
+        "bytes": 253952,
+        "sha256": "432b4113cb8051e83033e3bd47a906f2eacba8796292d4b9f558432ba6a7741f"
+      },
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-split-vector-profile-1796390550/v1.csv": {
+        "bytes": 13403,
+        "sha256": "b94087056fd09047d0872fb103950169807d691e3398842449647b1296fbe12e"
+      },
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-split-vector-profile-1796390550/v1.ncu-rep": {
+        "bytes": 143377,
+        "sha256": "d560c4d9de2fbc08076b192adef88efc1f40b10663db16f4c416284581347e76"
+      },
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/ram-build/c46-nsys-1796392343-baseline.sqlite": {
+        "bytes": 798720,
+        "sha256": "3b7a0299a9ed039cf64d2d50c7b1aeaabcf3c4f15f6f54ae02671b838010aad5"
+      },
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/ram-build/c46-nsys-1796392343-baseline.nsys-rep": {
+        "bytes": 278357,
+        "sha256": "9564c222d1dac053387a377dc52f7ad04296ad667a59737c5470e0bda68adb5e"
+      },
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/ram-build/c46-nsys-1796392343-candidate.sqlite": {
+        "bytes": 798720,
+        "sha256": "b684dc759d6dd0bfc4ec3fb0c5ac2df519ed9332c15147486efdc88d5ee04b4d"
+      },
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/ram-build/c46-nsys-1796392343-candidate.nsys-rep": {
+        "bytes": 278737,
+        "sha256": "6cd6c9a6aa96e87d7a14592766c51290ce064ebc947bd95223bb2ee8d8295c0a"
+      }
+    },
+    "accepted_local_ELFs_archive_SHAverified": true,
+    "local_copies": {
+      "all_SHAverified": true,
+      "files": {
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/ram-build/c46-final-native-cache.tar.gz": "251426e3fabb5732891ad95731a37b50c33a6428451ab0535195f624957cee21",
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/ram-build/bin/qwen36_fp16_profile_c46_final_v2": "ac3f57f12b9570374525ea9aa041ec7c24d4ce244fa3cab29b082c2e17cdabc3",
+        "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/ram-build/bin/c46-default-tests-v2": "53e6b8db1a3eaeb8e4886c89423ca6d66780f706bb318b445845f10a28785a87"
+      }
+    },
+    "reclaimed": {
+      "no_vector_private_RAM": 109819136,
+      "rebuildable_closed_C39_test_cache_RAM": 102578224,
+      "root_process_occupancy_audits": [
+        597,
+        595
+      ],
+      "records": [
+        "reports/c46-no-vector-RAM-reclaim.json",
+        "reports/c46-cache-RAM-reclaim.json"
+      ]
+    },
+    "product_scope": "NativeF16macro+16Bcopy+unchangedL3publicAPI/regression/doc; nocheckpointcopy",
+    "elapsed_minutes_including5_source": 55.01102356666667,
+    "retention": "Rawreports through2027-01-15; acceptedELF/nativecacheuntilsuperseded",
+    "remaining": "Curatedreport/gitcommit; no furtherGPUtestrequired"
+  },
+  "reproduction_commands": {
+    "baseline": [
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/ram-build/bin/qwen36_fp16_profile_c36_final",
+      "/opt/data/models/Qwen3.6-35B-A3B-NVFP4",
+      "--qwen35-activation-storage",
+      "fp16",
+      "--qwen35-kv-cache",
+      "fp16",
+      "--qwen35-draft-kv-cache",
+      "fp16",
+      "--qwen35-moe-activation",
+      "nvfp4",
+      "--tuning-dir",
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/recipes-c17-fixed-model",
+      "--prefix-tokens",
+      "16384",
+      "--input-tokens",
+      "4096",
+      "--max-new",
+      "1024",
+      "--kv-capacity",
+      "21507",
+      "--mode",
+      "mtp",
+      "--warmups",
+      "2",
+      "--repeats",
+      "5",
+      "--profile-phase",
+      "none",
+      "--tokens-output",
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-formal-1796391975/baseline-tokens.json"
+    ],
+    "candidate": [
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/ram-build/bin/qwen36_fp16_profile_c46_final_v2",
+      "/opt/data/models/Qwen3.6-35B-A3B-NVFP4",
+      "--qwen35-activation-storage",
+      "fp16",
+      "--qwen35-kv-cache",
+      "fp16",
+      "--qwen35-draft-kv-cache",
+      "fp16",
+      "--qwen35-moe-activation",
+      "nvfp4",
+      "--tuning-dir",
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/recipes-c17-fixed-model",
+      "--prefix-tokens",
+      "16384",
+      "--input-tokens",
+      "4096",
+      "--max-new",
+      "1024",
+      "--kv-capacity",
+      "21507",
+      "--mode",
+      "mtp",
+      "--warmups",
+      "2",
+      "--repeats",
+      "5",
+      "--profile-phase",
+      "none",
+      "--tokens-output",
+      "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/c46-formal-1796391975/candidate-tokens.json"
+    ]
+  },
+  "reproduction_environment": {
+    "APXINF_NVTX": "0",
+    "APXINF_FP16_FUSED_PREPARE": "0",
+    "APXINF_QWEN35_PROTOCOL_GRAPHS": "1",
+    "APXINF_QWEN35_VERIFY_GRAPHS": "0",
+    "APXINF_FP16_QUERY_GATE_VECTOR": "unset(default)",
+    "APXINF_FP16_FUSED_RECIPES": "/opt/data/users/ChenxiHe231/work/fp16-thoru-opt/run-20261214/recipes-c17-fixed-model"
+  },
+  "limits": [
+    "Single Thor-U16K+4K+1024case; no complete15-case/final2warm10matrix ornewTRTqualityclaim",
+    "Dvariationnotattributed;shortDsignoppositeformal. Pairednative medianobserved. No crossversionpercentageaddition.",
+    "NCUper-copyapplicationreplay isnotfullphaseutilization/MFU. Profiledurationsnotnativeformalmodeltiming."
+  ]
+}

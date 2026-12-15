@@ -4,6 +4,9 @@
 #include "attention_gates.h"
 
 #include <cuda_bf16.h>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
 
 namespace apxinf::cuda_new::APXINF_STORAGE_NAMESPACE {
 using Storage=APXINF_STORAGE_TYPE;
@@ -28,6 +31,20 @@ __global__ void split_query_and_gate_kernel(
   query[index] = fused[slot];
   gate[index] = fused[slot + head_dim];
 }
+
+#if APXINF_STORAGE_FP16
+// Copy eight unchanged FP16 elements per thread. A head contains 32 vectors,
+// and each projected head slot stores query followed by its gate.
+__global__ void split_query_and_gate_vector_kernel(
+    const uint4* __restrict__ fused, uint4* __restrict__ query,
+    uint4* __restrict__ gate, int vectors) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= vectors) return;
+  int head = i / 32, offset = i % 32;
+  query[i] = fused[head * 64 + offset];
+  gate[i] = fused[head * 64 + 32 + offset];
+}
+#endif
 
 // data *= sigmoid(gate), elementwise.
 //
@@ -60,6 +77,28 @@ int split_query_and_gate(const void* fused, void* query, void* gate,
                          int tokens, int heads, int head_dim,
                          cudaStream_t stream) {
   if (tokens <= 0 || heads <= 0 || head_dim <= 0) return -1;
+#if APXINF_STORAGE_FP16
+  if (tokens == 4096 && heads == 16 && head_dim == 256 &&
+      ((reinterpret_cast<uintptr_t>(fused) |
+        reinterpret_cast<uintptr_t>(query) |
+        reinterpret_cast<uintptr_t>(gate)) & 15u) == 0) {
+    const char* enabled = std::getenv("APXINF_FP16_QUERY_GATE_VECTOR");
+    if (enabled == nullptr || std::strcmp(enabled, "0") != 0) {
+      int device;
+      cudaDeviceProp properties{};
+      if (cudaGetDevice(&device) != cudaSuccess ||
+          cudaGetDeviceProperties(&properties, device) != cudaSuccess) return -2;
+      if (properties.major == 10 && properties.minor == 1 &&
+          properties.multiProcessorCount == 14) {
+        const int vectors = 4096 * 16 * 256 / 8;
+        split_query_and_gate_vector_kernel<<<(vectors + 255) / 256, 256, 0, stream>>>(
+            static_cast<const uint4*>(fused), static_cast<uint4*>(query),
+            static_cast<uint4*>(gate), vectors);
+        return cudaGetLastError() == cudaSuccess ? 0 : -2;
+      }
+    }
+  }
+#endif
   const long long total = (long long)tokens * heads * head_dim;
   const int threads = 256;
   const long long blocks = (total + threads - 1) / threads;

@@ -688,3 +688,11 @@ storage. Qwen's FP16 verification profiles and draft scratch own separate
 workspaces, with graphs destroyed first. Qwen FP16 speculative execution prepares it by default;
 `APXINF_QWEN35_FP16_PARALLEL_ARGMAX=0` retains the original path for comparison. The public GPU regression is
 `fp16_argmax_workspace_exact_semantics_and_graph`.
+
+FP16 query/gate splitting uses 16-byte copies on SM101/14 SM for
+`[4096,16,512]` projections with 16-byte-aligned input and output bindings.
+It copies every FP16 bit pattern unchanged into two `[4096,16,256]` tensors.
+`APXINF_FP16_QUERY_GATE_VECTOR=0` selects the original scalar launch; other
+shapes, devices, BF16 storage and minimally aligned views keep that launch.
+The safe `ops::split_query_and_gate` API and its Graph/storage ownership
+contract are unchanged. Regression: `fp16_query_gate_vector_copy_and_fallbacks`.
