@@ -275,8 +275,14 @@ for large GEMM.
 The fixed zero-centered FP16 MLP RMSNorm retains its staged FP16 normalized
 value and `(1 + weight)` rounding. For width 2048, rows 1/4/4096, epsilon 1e-6
 and 16-byte-aligned bindings, 128 physical threads preserve the original
-1024-logical-thread FP32 reduction tree with vector transfers. Other cases
-retain the original launch; no persistent resource or recipe is added.
+1024-logical-thread FP32 reduction tree with vector transfers. On SM101/14 SM,
+width 256, rows 65536/8192 and epsilon 1e-6 use four warp rows per CTA, retaining
+the original eight-warp partial sums and final FP32 reduction tree. Both
+separate output and exact in-place head normalization are supported, including
+minimally aligned FP16 views. `APXINF_FP16_HEAD_NORM_WARP=0` selects the original
+head launch; other geometries/devices keep their previous dispatch. The GPU
+regression is `fp16_head_norm_warp_matches_old_tree`. No persistent resource
+or recipe is added.
 The residual-writeback variant also accepts FP16 rows 1..4 at width 2048
 through the existing safe `add_rms_norm_prefill` operation, with the original
 4096-row ABI preserved. It retains the rounded FP16 residual, FP32 reduction

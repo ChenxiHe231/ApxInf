@@ -188,6 +188,43 @@ __global__ void add_rms_norm_kernel(
 }
 
 #if APXINF_STORAGE_FP16
+// Each physical warp owns one 256-column row. Its eight register values
+// represent the original eight logical warps, preserving their separate
+// 32-lane sums and the final eight-partial tree. Load every input before
+// writing so the existing head_rms_norm in-place contract remains valid.
+__global__ void rms_norm_head_warp_kernel(
+    const __half* input, const __half* __restrict__ weight, __half* output,
+    int rows, float epsilon) {
+  const int lane = threadIdx.x % 32;
+  const int row = blockIdx.x * 4 + threadIdx.x / 32;
+  if (row >= rows) return;
+  float values[8], sums[8];
+#pragma unroll
+  for (int i = 0; i < 8; ++i) {
+    values[i] = __half2float(input[static_cast<size_t>(row) * 256 + i * 32 + lane]);
+    sums[i] = values[i] * values[i];
+  }
+#pragma unroll
+  for (int i = 0; i < 8; ++i) sums[i] = warp_sum(sums[i]);
+  float total = 0;
+#pragma unroll
+  for (int i = 0; i < 8; ++i) {
+    const float partial = __shfl_sync(0xffffffff, sums[i], 0);
+    if (lane == i) total = partial;
+  }
+  total = warp_sum(total);
+  total = __shfl_sync(0xffffffff, total, 0);
+  const float scale = rsqrtf(total / 256.0f + epsilon);
+#pragma unroll
+  for (int i = 0; i < 8; ++i) {
+    const float normalized = __half2float(__float2half_rn(values[i] * scale));
+    const float gain = __half2float(__float2half_rn(
+        1.0f + __half2float(weight[i * 32 + lane])));
+    output[static_cast<size_t>(row) * 256 + i * 32 + lane] =
+        __float2half_rn(normalized * gain);
+  }
+}
+
 // Preserve the original 1024-thread tree with 128 physical threads and
 // vector loads. The fused residual path already uses this virtual reduction;
 // here the packed values are the unchanged input, without a residual update.
@@ -1098,6 +1135,23 @@ int rms_norm_bf16(const void* input, const void* weight, void* output,
                   int rows, int width, float epsilon, cudaStream_t stream) {
   if (rows <= 0 || width <= 0) return -1;
 #if APXINF_STORAGE_FP16
+  if (width == 256 && (rows == 65536 || rows == 8192) && epsilon == 1.0e-6f) {
+    const char* enabled = std::getenv("APXINF_FP16_HEAD_NORM_WARP");
+    if (enabled == nullptr || std::strcmp(enabled, "0") != 0) {
+      int device;
+      cudaDeviceProp properties{};
+      if (cudaGetDevice(&device) != cudaSuccess ||
+          cudaGetDeviceProperties(&properties, device) != cudaSuccess) return -2;
+      if (properties.major == 10 && properties.minor == 1 &&
+          properties.multiProcessorCount == 14) {
+        rms_norm_head_warp_kernel<<<(rows + 3) / 4, 128, 0, stream>>>(
+            static_cast<const __half*>(input),
+            static_cast<const __half*>(weight), static_cast<__half*>(output),
+            rows, epsilon);
+        return cudaGetLastError() == cudaSuccess ? 0 : -2;
+      }
+    }
+  }
   const uintptr_t pointer_bits = reinterpret_cast<uintptr_t>(input) |
       reinterpret_cast<uintptr_t>(weight) | reinterpret_cast<uintptr_t>(output);
   if (width == kResidualNormWidth && epsilon == 1.0e-6f &&
