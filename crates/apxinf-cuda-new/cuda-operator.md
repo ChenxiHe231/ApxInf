@@ -696,3 +696,12 @@ It copies every FP16 bit pattern unchanged into two `[4096,16,256]` tensors.
 shapes, devices, BF16 storage and minimally aligned views keep that launch.
 The safe `ops::split_query_and_gate` API and its Graph/storage ownership
 contract are unchanged. Regression: `fp16_query_gate_vector_copy_and_fallbacks`.
+
+FP16 output gating uses 16-byte transfers on SM101/14 SM for 16777216
+dense elements with 16-byte-aligned data/gate bindings. Eight independent
+FP32 `data / (1 + exp(-gate))` expressions retain their original FP16 output
+rounding; the result is still written in place.
+`APXINF_FP16_OUTPUT_GATE_VECTOR=0` keeps the scalar launcher. Other sizes,
+devices, BF16 and minimally aligned views retain their previous dispatch.
+The regression is `fp16_output_gate_vector_matches_scalar_and_fallbacks`;
+there is no new allocation, resource owner, API or recipe.

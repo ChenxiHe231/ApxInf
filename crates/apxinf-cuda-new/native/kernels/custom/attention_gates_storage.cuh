@@ -71,6 +71,29 @@ __global__ void apply_output_gate_kernel(Storage* __restrict__ data,
       Precision::round(Precision::load(data[index]) / (1.0f + __expf(-z)));
 }
 
+#if APXINF_STORAGE_FP16
+// Vector transfers keep eight independent FP32 sigmoid/divide expressions
+// and their original FP16 rounding, then write the in-place result once.
+__device__ __forceinline__ __half output_gate_value(__half data,__half gate){float z=__half2float(gate);return __float2half_rn(__half2float(data)/(1.0f+__expf(-z)));}
+__global__ void apply_output_gate_vector_kernel(uint4* __restrict__ data,const uint4* __restrict__ gate,int count){
+ int index=blockIdx.x*blockDim.x+threadIdx.x;
+ if(index>=(count+7)/8)return;
+ if(index<count/8){
+  uint4 a=data[index],b=gate[index];unsigned dw[4]={a.x,a.y,a.z,a.w},gw[4]={b.x,b.y,b.z,b.w};
+#pragma unroll
+  for(int part=0;part<4;++part){
+   __half lo=output_gate_value(__ushort_as_half(static_cast<unsigned short>(dw[part])),__ushort_as_half(static_cast<unsigned short>(gw[part])));
+   __half hi=output_gate_value(__ushort_as_half(static_cast<unsigned short>(dw[part]>>16)),__ushort_as_half(static_cast<unsigned short>(gw[part]>>16)));
+   dw[part]=unsigned(__half_as_ushort(lo))|(unsigned(__half_as_ushort(hi))<<16);
+  }
+  data[index]=make_uint4(dw[0],dw[1],dw[2],dw[3]);
+ }else{
+  auto* d=reinterpret_cast<__half*>(data);const auto* g=reinterpret_cast<const __half*>(gate);
+  for(int i=index*8;i<count;++i)d[i]=output_gate_value(d[i],g[i]);
+ }
+}
+#endif
+
 }  // namespace
 
 int split_query_and_gate(const void* fused, void* query, void* gate,
@@ -112,6 +135,26 @@ int split_query_and_gate(const void* fused, void* query, void* gate,
 int apply_output_gate(void* data, const void* gate, long long count,
                       cudaStream_t stream) {
   if (count <= 0) return -1;
+#if APXINF_STORAGE_FP16
+  if (count == 4096LL * 16 * 256 &&
+      ((reinterpret_cast<uintptr_t>(data) |
+        reinterpret_cast<uintptr_t>(gate)) & 15u) == 0) {
+    const char* enabled = std::getenv("APXINF_FP16_OUTPUT_GATE_VECTOR");
+    if (enabled == nullptr || std::strcmp(enabled, "0") != 0) {
+      int device;
+      cudaDeviceProp properties{};
+      if (cudaGetDevice(&device) != cudaSuccess ||
+          cudaGetDeviceProperties(&properties, device) != cudaSuccess) return -2;
+      if (properties.major == 10 && properties.minor == 1 &&
+          properties.multiProcessorCount == 14) {
+        const int elements = 4096 * 16 * 256;
+        apply_output_gate_vector_kernel<<<((elements + 7) / 8 + 255) / 256, 256, 0, stream>>>(
+            static_cast<uint4*>(data), static_cast<const uint4*>(gate), elements);
+        return cudaGetLastError() == cudaSuccess ? 0 : -2;
+      }
+    }
+  }
+#endif
   const int threads = 256;
   const long long blocks = (count + threads - 1) / threads;
   apply_output_gate_kernel<<<static_cast<int>(blocks), threads, 0, stream>>>(
