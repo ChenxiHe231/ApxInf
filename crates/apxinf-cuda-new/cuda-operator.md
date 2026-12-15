@@ -226,6 +226,12 @@ phase rather than a separate tunable attention execution. `qwen35_suffix_fmha`
 accepts homogeneous BF16 or FP16 contiguous Q `[1,Tq,16,256]` and K/V
 `[1,Tk,2,256]`, with `4<Tq<=Tk<=262144`, and returns the same dtype/shape as Q.
 The compiled Thor specialization requires device zero and 16-byte alignment.
+On SM101/14 SM, FP16 `(Tq,Tk)=(4096,20480)` and `(16384,16384)` use an
+eight-slot KV load pipeline by default; `APXINF_QWEN35_FP16_SUFFIX_KV8=0`
+retains the four-slot pipeline. It retains
+the same tile and floating-point reduction order, requires 131440 bytes of
+shared memory per CTA, and owns no persistent workspace. Other shapes and
+BF16 retain the existing pipeline. The flag is initialized before capture.
 `qwen35_decode_attention` accepts FP16 Q/output and optional gate
 `[rows,16,256]` for rows 1–4, plus FP16 K/V `[capacity,2,256]` (or equivalent
 128-row blocked storage). Caller-owned FP32 partial max/sum/output buffers

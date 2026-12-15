@@ -1238,3 +1238,45 @@ fn fp16_lm_head_packed_dequant_reference_and_graph() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "SM101/14SM; large suffix uniform-attention CPU oracle and changed-input Graph; external lease"]
+fn fp16_suffix_deep_pipeline_large_graph() -> Result<()> {
+    let ctx = CudaContext::new(0).map_err(apxinf_core::Error::Cuda)?;
+    assert_eq!((ctx.caps().sm, ctx.caps().multiprocessor_count), (101, 14));
+    for (rows, keys) in [(4096, 20480), (16384, 16384)] {
+        let qh = vec![f16::ZERO; rows * 4096];
+        let kh = vec![f16::ZERO; keys * 512];
+        let q = upload(&ctx, vec![1, rows, 16, 256], &qh)?;
+        let k = upload(&ctx, vec![1, keys, 2, 256], &kh)?;
+        let vh = vec![f16::from_f32(0.25); keys * 512];
+        let v = upload(&ctx, vec![1, keys, 2, 256], &vh)?;
+        let mut o = out(&ctx, vec![1, rows, 16, 256], DType::F16)?;
+        ops::qwen35_suffix_fmha(&ctx, &q, &k, &v, &mut o)?;
+        ctx.synchronize().map_err(apxinf_core::Error::Cuda)?;
+        assert!(vals(&o)?
+            .iter()
+            .all(|x| x.to_bits() == f16::from_f32(0.25).to_bits()));
+        let graph =
+            apxinf_cuda_new::capture(&ctx, || ops::qwen35_suffix_fmha(&ctx, &q, &k, &v, &mut o))?;
+        for value in [0.5_f32, -0.25, 0.25] {
+            let bits = f16::from_f32(value).to_bits().to_ne_bytes();
+            let raw: Vec<u8> = (0..keys * 512).flat_map(|_| bits).collect();
+            CudaBuffer::from_tensor(&v)
+                .map_err(apxinf_core::Error::Cuda)?
+                .copy_from_host_on(&raw, ctx.stream())
+                .map_err(apxinf_core::Error::Cuda)?;
+            graph.replay()?;
+            ctx.synchronize().map_err(apxinf_core::Error::Cuda)?;
+            assert!(vals(&o)?
+                .iter()
+                .all(|x| x.to_bits() == f16::from_f32(value).to_bits()));
+            assert!(vals(&v)?
+                .iter()
+                .all(|x| x.to_bits() == f16::from_f32(value).to_bits()));
+        }
+        assert_eq!(vals(&q)?, qh);
+        assert_eq!(vals(&k)?, kh);
+    }
+    Ok(())
+}

@@ -6,6 +6,8 @@
 #include "../framework/runtime_internal.h"
 
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <mutex>
 
 #define APXINF_D256_NS apxinf_qwen_suffix_fmha
@@ -19,6 +21,9 @@ namespace {
 // The vendored mask handles bottom-right causal coordinates, including the
 // exact prefix offset. Distinct mask type keeps this TU's numerics separate.
 struct SuffixMask : cutlass::fmha::collective::CausalMask<false> {};
+struct Fp16DeepSuffixMask : SuffixMask {
+  static constexpr int kKvPipelineStages = 8;
+};
 using SuffixTile = Shape<_256, _64, _256>;
 using apxinf::framework::Failure;
 using apxinf::framework::check_cuda;
@@ -27,12 +32,12 @@ bool aligned(const void* ptr) {
   return ptr != nullptr && reinterpret_cast<uintptr_t>(ptr) % 16 == 0;
 }
 
-template<class T>
+template<class T, class Mask = SuffixMask>
 void run(const apxinf_qwen35_suffix_fmha_spec_t& spec,
          const apxinf_qwen35_suffix_fmha_bindings_t& bindings) {
   using Element = T;
 using Mainloop = cutlass::fmha::collective::Sm100FmhaFwdMainloopTmaWarpspecialized<
-    Element, float, float, SuffixTile, StrideQ, StrideK, StrideV, SuffixMask,
+    Element, float, float, SuffixTile, StrideQ, StrideK, StrideV, Mask,
     ThreadShape, ClusterShape>;
 using Epilogue = cutlass::fmha::collective::Sm100FmhaFwdEpilogueTmaWarpspecialized<
     Element, float, typename Mainloop::CtaShapePV, StrideO, StrideLSE,
@@ -133,6 +138,21 @@ extern "C" apxinf_status_t apxinf_qwen35_suffix_fmha_f16(
                                        "suffix FMHA requires the Thor GPU at device 0");
     }
     apxinf::framework::check_cuda(cudaSetDevice(runtime->device));
-    APXINF_D256_NS::run<cutlass::half_t>(*spec, *bindings);
+    // Qualified Thor-U Prefill shapes. Other shapes/devices keep their current
+    // pipeline. The flag is read once before capture; no device-side branching.
+    static const bool deep_enabled = [] {
+      const char* value = std::getenv("APXINF_QWEN35_FP16_SUFFIX_KV8");
+      return value == nullptr || std::strcmp(value, "0") != 0;
+    }();
+    const bool qualified = runtime->compute_major == 10 &&
+        runtime->compute_minor == 1 && runtime->multiprocessor_count == 14 &&
+        ((spec->query_tokens == 4096 && spec->key_tokens == 20480) ||
+         (spec->query_tokens == 16384 && spec->key_tokens == 16384));
+    if (deep_enabled && qualified) {
+      APXINF_D256_NS::run<cutlass::half_t,
+          APXINF_D256_NS::Fp16DeepSuffixMask>(*spec, *bindings);
+    } else {
+      APXINF_D256_NS::run<cutlass::half_t>(*spec, *bindings);
+    }
   });
 }
