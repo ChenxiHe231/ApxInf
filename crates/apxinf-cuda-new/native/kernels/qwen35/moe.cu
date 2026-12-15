@@ -158,6 +158,134 @@ __global__ void route_topk_kernel(const T* __restrict__ logits,
   }
 }
 
+// One warp selects the eight experts for one FP16 row. Keep the original
+// expert-order softmax sum and slot-order renormalization. Only the ordering
+// algorithm changes; comparisons retain the ascending expert-ID tie break.
+// Nonfinite rows retain the original bitonic comparison sequence.
+__device__ bool route_key_better(float a, int ai, float b, int bi) {
+  return a > b || (a == b && ai < bi);
+}
+
+__global__ void route_top8_warp_kernel(
+    const __half* __restrict__ x, int* __restrict__ ids,
+    float* __restrict__ weights, int rows, bool renormalize) {
+  const int warp = threadIdx.x / 32;
+  const int lane = threadIdx.x % 32;
+  const int row = blockIdx.x * 8 + warp;
+  if (row >= rows) return;
+  __shared__ float probabilities[8][256];
+  __shared__ int fallback_indices[8][256];
+  float values[8];
+#pragma unroll
+  for (int i = 0; i < 8; ++i) {
+    values[i] = __half2float(x[row * 256 + i * 32 + lane]);
+  }
+  float maximum = -FLT_MAX;
+#pragma unroll
+  for (int i = 0; i < 8; ++i) maximum = fmaxf(maximum, values[i]);
+  for (int offset = 16; offset; offset /= 2) {
+    maximum = fmaxf(maximum, __shfl_down_sync(0xffffffff, maximum, offset));
+  }
+  maximum = __shfl_sync(0xffffffff, maximum, 0);
+#pragma unroll
+  for (int i = 0; i < 8; ++i) {
+    probabilities[warp][i * 32 + lane] = expf(values[i] - maximum);
+  }
+  __syncwarp();
+  float denominator = 0;
+  if (lane == 0) {
+    for (int i = 0; i < 256; ++i) denominator += probabilities[warp][i];
+  }
+  denominator = __shfl_sync(0xffffffff, denominator, 0);
+  // Preserve the original bitonic comparison sequence for nonfinite logits.
+  // The common finite path never performs a full sort.
+  if (__any_sync(0xffffffff,
+                 !isfinite(values[0]) || !isfinite(values[1]) ||
+                 !isfinite(values[2]) || !isfinite(values[3]) ||
+                 !isfinite(values[4]) || !isfinite(values[5]) ||
+                 !isfinite(values[6]) || !isfinite(values[7]))) {
+#pragma unroll
+    for (int i = 0; i < 8; ++i) {
+      probabilities[warp][i * 32 + lane] = values[i];
+      fallback_indices[warp][i * 32 + lane] = i * 32 + lane;
+    }
+    __syncwarp();
+    if (lane == 0) {
+      for (int width = 2; width <= 256; width <<= 1) {
+        for (int stride = width >> 1; stride; stride >>= 1) {
+          for (int expert = 0; expert < 256; ++expert) {
+            const int other = expert ^ stride;
+            if (other <= expert) continue;
+            const float left = probabilities[warp][expert];
+            const float right = probabilities[warp][other];
+            const int li = fallback_indices[warp][expert];
+            const int ri = fallback_indices[warp][other];
+            const bool swap = (expert & width) == 0
+                                  ? route_key_better(right, ri, left, li)
+                                  : route_key_better(left, li, right, ri);
+            if (swap) {
+              probabilities[warp][expert] = right;
+              fallback_indices[warp][expert] = ri;
+              probabilities[warp][other] = left;
+              fallback_indices[warp][other] = li;
+            }
+          }
+        }
+      }
+      float w[8], sum = 0;
+      for (int i = 0; i < 8; ++i) {
+        const int id = fallback_indices[warp][i];
+        w[i] = expf(__half2float(x[row * 256 + id]) - maximum) / denominator;
+        sum += w[i];
+      }
+      for (int i = 0; i < 8; ++i) {
+        ids[row * 8 + i] = fallback_indices[warp][i];
+        weights[row * 8 + i] = renormalize ? w[i] / sum : w[i];
+      }
+    }
+    return;
+  }
+  unsigned removed = 0;
+  int selected[8];
+#pragma unroll
+  for (int slot = 0; slot < 8; ++slot) {
+    float v = -FLT_MAX;
+    int id = INT_MAX;
+#pragma unroll
+    for (int i = 0; i < 8; ++i) {
+      const int candidate = i * 32 + lane;
+      if (!(removed & (1u << i)) && route_key_better(values[i], candidate, v, id)) {
+        v = values[i];
+        id = candidate;
+      }
+    }
+    for (int offset = 16; offset; offset /= 2) {
+      const float other = __shfl_down_sync(0xffffffff, v, offset);
+      const int oi = __shfl_down_sync(0xffffffff, id, offset);
+      if (lane + offset < 32 && route_key_better(other, oi, v, id)) {
+        v = other;
+        id = oi;
+      }
+    }
+    id = __shfl_sync(0xffffffff, id, 0);
+    selected[slot] = id;
+    if (id % 32 == lane) removed |= 1u << (id / 32);
+  }
+  if (lane == 0) {
+    float w[8], sum = 0;
+#pragma unroll
+    for (int slot = 0; slot < 8; ++slot) {
+      w[slot] = probabilities[warp][selected[slot]] / denominator;
+      sum += w[slot];
+    }
+#pragma unroll
+    for (int slot = 0; slot < 8; ++slot) {
+      ids[row * 8 + slot] = selected[slot];
+      weights[row * 8 + slot] = renormalize ? w[slot] / sum : w[slot];
+    }
+  }
+}
+
 __global__ void build_assignments_kernel(
     const int32_t* __restrict__ expert_ids,
     const float* __restrict__ expert_weights,
@@ -533,8 +661,15 @@ int blocks_for_output_tiles(int rows, int outputs) {
 
 template <class T>
 cudaError_t launch_route_topk(const apxinf_moe_route_spec_t& spec,
-                              const apxinf_moe_route_bindings_t& bindings) {
+                              const apxinf_moe_route_bindings_t& bindings,
+                              bool warp_top8 = false) {
   auto stream = static_cast<cudaStream_t>(bindings.stream);
+  if (warp_top8) {
+    route_top8_warp_kernel<<<512, kThreads, 0, stream>>>(
+        static_cast<const __half*>(bindings.logits), bindings.expert_ids,
+        bindings.expert_weights, 4096, spec.renormalize != 0);
+    return cudaGetLastError();
+  }
   route_topk_kernel<T><<<static_cast<int>(spec.tokens), kThreads, 0, stream>>>(
       static_cast<const T*>(bindings.logits), bindings.expert_ids,
       bindings.expert_weights, static_cast<int>(spec.tokens),
@@ -717,7 +852,13 @@ apxinf_status_t moe_route_topk_only(
     } else if (spec->logits_dtype == APXINF_DTYPE_BF16) {
       status = launch_route_topk<__nv_bfloat16>(*spec, *bindings);
     } else {
-      status = launch_route_topk<__half>(*spec, *bindings);
+      // The large FP16 row group was qualified on the 14-SM Thor-U.
+      // Other sizes/devices and the assignment-building API keep the baseline.
+      const bool warp_top8 =
+          runtime->compute_major == 10 && runtime->compute_minor == 1 &&
+          runtime->multiprocessor_count == 14 && spec->tokens == 4096 &&
+          spec->experts == 256 && spec->top_k == 8;
+      status = launch_route_topk<__half>(*spec, *bindings, warp_top8);
     }
     apxinf::framework::check_cuda(status);
   });

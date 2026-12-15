@@ -330,6 +330,12 @@ logits to token-major I32 IDs and F32 weights with deterministic lower-ID tie
 breaks and selected-weight renormalization. `routed_moe_add_shared` computes
 `routed + sigmoid(shared_gate) * shared` in BF16.
 
+FP16 top-k retains the expert-order FP32 softmax sum and selected-slot-order
+renormalization when using warp row selection. The fixed Prefill regression
+`fp16_prefill_top8_bits_and_graph` compares every ID and weight bit against the
+adjacent-size baseline, including ties, nonfinite inputs, changed-input Graph
+replay and guarded, minimally aligned tensor views.
+
 `edge_bf16_decode_moe(ctx, EdgeBf16DecodeMoeArgs)` is the fixed one-token
 BF16 routed-expert building block used by Qwen3.5 MTP on Thor. It accepts
 `input=[1,H]`, IDs/weights `[1,K]`, BF16 FC1 `[E,2I,H]` in 64-row
