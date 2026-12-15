@@ -411,6 +411,14 @@ The real-request A/B below records the existing MTP state settings used equally
 by both versions. Select `--enable-context-reuse` to retain request prefixes and pass
 the recipe directory for the chosen KV mode.
 
+With FP16 activation storage and FP16 target/draft KV, a fully accepted MTP
+bonus row also defaults to K/V-only materialization. Its FC/K/V projections,
+normalization, RoPE and cache publication are retained; the discarded query,
+attention, output projection, MoE and final hidden scratch are skipped.
+Set `APXINF_QWEN35_MTP_KV_ONLY_MATERIALIZE=0` before model construction to
+select full materialization for this FP16 configuration. Explicit `1` selects
+the existing K/V-only path. See the [Thor-U FP16 comparison](results/fp16-bonus-kv-only-20261215.md).
+
 The checkpoint-native W4A16 MTP draft head automatically uses the vocabulary
 views `[0, 131072)` and `[247808, 248320)` for text requests while the prompt and committed tokens
 remain in that set. An excluded token selects the full draft head for that

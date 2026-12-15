@@ -501,6 +501,12 @@ pub struct Qwen35MtpRuntime {
 impl Qwen35MtpRuntime {
     pub(super) fn with_storage(mut self, storage: DType) -> Self {
         self.storage = storage;
+        // A bonus input is committed only through this layer's K/V. Its
+        // attention, MoE and final hidden scratch are discarded before the
+        // next draft receives a fresh target hidden state.
+        self.kv_only_materialization |= storage == DType::F16
+            && self.draft_kv_cache == Qwen35DraftKvCacheDType::Fp16
+            && std::env::var("APXINF_QWEN35_MTP_KV_ONLY_MATERIALIZE").as_deref() != Ok("0");
         self
     }
 
@@ -3932,6 +3938,138 @@ pub(super) mod gpu_raw_protocol {
         Qwen35KvCacheDType, Qwen35MoeActivation,
     };
     use std::path::PathBuf;
+
+    #[test]
+    #[ignore = "exclusive GPU; actual checkpoint full/KV-only FP16 bonus cache comparison"]
+    fn fp16_bonus_materialization_kv_only_matches_full(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let f = Fixture::load_with_storage(
+            false,
+            Qwen35DraftKvCacheDType::Fp16,
+            true,
+            crate::qwen35moe::Qwen35ActivationStorage::Fp16,
+        )?;
+        let mut runtime = Qwen35MtpRuntime::with_execution_and_draft_kv(
+            &f.config,
+            false,
+            Qwen35DraftKvCacheDType::Fp16,
+        )?
+        .with_storage(DType::F16);
+        assert!(
+            runtime.kv_only_materialization,
+            "FP16 bonus KV-only policy must be enabled"
+        );
+        let mut banks = [
+            runtime.allocate_state(&f.ctx, 21507)?,
+            runtime.allocate_state(&f.ctx, 21507)?,
+        ];
+        assert!(banks.iter().all(|x| x.capacity == 21632));
+        let mut work = [
+            MtpScratch::with_storage(
+                &f.ctx,
+                runtime.geometry,
+                21632,
+                false,
+                Qwen35DraftKvCacheDType::Fp16,
+                DType::F16,
+            )?,
+            MtpScratch::with_storage(
+                &f.ctx,
+                runtime.geometry,
+                21632,
+                false,
+                Qwen35DraftKvCacheDType::Fp16,
+                DType::F16,
+            )?,
+        ];
+        for &row in &[20483usize, 21503] {
+            for seed in 0..3usize {
+                let data: Vec<half::f16> = (0..HIDDEN)
+                    .map(|i| half::f16::from_f32(((i * 17 + seed * 11) % 63) as f32 / 128.0 - 0.25))
+                    .collect();
+                let hidden = transfers::to_cuda_on_stream(
+                    &f.ctx,
+                    Tensor::from_f16(vec![1, HIDDEN], &data)?,
+                )?;
+                let token = transfers::to_cuda_on_stream(
+                    &f.ctx,
+                    Tensor::from_i32(vec![1], &[f.prompt[seed] as i32])?,
+                )?;
+                // Materialization accepts the existing 3x1 T/H/W representation.
+                let p = row as i32 + 1;
+                let positions = transfers::to_cuda_on_stream(
+                    &f.ctx,
+                    Tensor::from_i32(vec![3, 1], &[p, p + seed as i32, p + seed as i32 * 2])?,
+                )?;
+                let readonly = [raw(&hidden)?, raw(&token)?, raw(&positions)?];
+                for bank in &banks {
+                    for cache in [&bank.key, &bank.value] {
+                        CudaBuffer::from_tensor(cache)
+                            .map_err(Error::Cuda)?
+                            .fill_async(0x2a, f.ctx.stream())
+                            .map_err(Error::Cuda)?;
+                    }
+                }
+                let mut results = Vec::new();
+                for variant in 0..2 {
+                    let metadata = (
+                        banks[variant].position,
+                        banks[variant].generation,
+                        banks[variant].cache_revision,
+                    );
+                    materialize_final_proposal(
+                        &f.ctx,
+                        &f.weights,
+                        &mut banks[variant],
+                        &mut work[variant],
+                        runtime.geometry,
+                        runtime.rms_norm_eps,
+                        runtime.rope_theta,
+                        &hidden,
+                        &token,
+                        &positions,
+                        row,
+                        3,
+                        variant == 1,
+                    )?;
+                    f.ctx.synchronize().map_err(Error::Cuda)?;
+                    assert_eq!(
+                        metadata,
+                        (
+                            banks[variant].position,
+                            banks[variant].generation,
+                            banks[variant].cache_revision
+                        )
+                    );
+                    let bytes = image(&banks[variant])?;
+                    let start = row * 2 * 256 * 2;
+                    let end = start + 2 * 256 * 2;
+                    for cache in [&bytes.0, &bytes.1] {
+                        assert!(
+                            cache[..start]
+                                .iter()
+                                .chain(&cache[end..])
+                                .all(|&b| b == 0x2a),
+                            "unwritten cache rows changed"
+                        );
+                    }
+                    results.push(bytes);
+                }
+                assert_eq!(results[0], results[1], "full versus KV-only cache mismatch");
+                for (tensor, before) in [&hidden, &token, &positions].into_iter().zip(&readonly) {
+                    exact("bonus inputs readonly", &raw(tensor)?, before);
+                }
+                println!(
+                    "{}",
+                    serde_json::json!({"event":"correctness","row":row,"seed":seed,
+                    "full_cache_bits_exact":true,"unwritten_poison_preserved":true,"metadata_unchanged":true,
+                    "inputs_readonly":true,"finite":true,"oracle":"existing full bonus materialization; CPU poison ledger; no independent full model math"})
+                );
+            }
+        }
+        println!("FP16_BONUS_KV_ONLY_CHECKS_PASSED");
+        Ok(())
+    }
 
     fn parse_protocol_graphs(
         value: Option<&std::ffi::OsStr>,
