@@ -15,6 +15,8 @@
 #include <cuda_fp8.h>
 #include <cuda_runtime.h>
 #include <mma.h>
+#include <cstdlib>
+#include <cstring>
 
 namespace apxinf::cuda_new::APXINF_STORAGE_NAMESPACE {
 using Storage = APXINF_STORAGE_TYPE;
@@ -395,6 +397,123 @@ void nvfp4_a16_blackwell_wmma_bf16(
   }
 }
 
+#if APXINF_STORAGE_FP16 && defined(APXINF_THOR_NVFP4_LM_HEAD)
+// The supported Thor path keeps exactly one future K64 code/scale tile in
+// registers. No new storage, quantization or accumulation ordering is used.
+bool fp16_lm_head_read_ahead_enabled() {
+  static const bool enabled = [] {
+    const char* value = std::getenv("APXINF_FP16_LM_HEAD_READ_AHEAD");
+    return value == nullptr || std::strcmp(value, "0") != 0;
+  }();
+  if (!enabled) return false;
+  int device = -1;
+  if (cudaGetDevice(&device) != cudaSuccess) return false;
+  struct DeviceSupport { int device = -1; bool supported = false; };
+  static thread_local DeviceSupport cached;
+  if (cached.device != device) {
+    cudaDeviceProp properties{};
+    if (cudaGetDeviceProperties(&properties, device) != cudaSuccess) return false;
+    cached = {device, properties.major == 10 && properties.minor == 1 &&
+                        properties.multiProcessorCount == 14};
+  }
+  return cached.supported;
+}
+
+template <int kRows, int kTileN, int kStaticKBlocks>
+__global__ __launch_bounds__(kTileN * 2, 1)
+void nvfp4_a16_blackwell_wmma_read_ahead_f16(
+    const Storage* __restrict__ activation,
+    const unsigned char* __restrict__ qweights,
+    const unsigned char* __restrict__ block_scales,
+    const float* __restrict__ global_scale,
+    Storage* __restrict__ output, int n, int runtime_k_blocks) {
+  constexpr int kBlockThreads = kTileN * 2;
+  constexpr int kWmmaStride = kKTile + 8; // multiple8, rotate shared-memory banks
+  __shared__ __align__(32) Storage shared_a[16][kWmmaStride];
+  __shared__ __align__(32) Storage shared_b[kTileN][kWmmaStride];
+  __shared__ __align__(32) float shared_output[16][kTileN];
+  const int tid = threadIdx.x;
+  const int warp = tid / 32;
+  const int local_n = tid / 2;
+  const int k_half = tid & 1;
+  const int column = static_cast<int>(blockIdx.x) * kTileN + local_n;
+  const int k_blocks = kStaticKBlocks == 0 ? runtime_k_blocks : kStaticKBlocks;
+  const int k = k_blocks * kKTile;
+  // Inactive M rows stay zero throughout all K tiles. Initialization is
+  // outside the K loop and fenced before active-row stores/WMMA reads.
+  for (int i = tid; i < 16 * kKTile; i += kBlockThreads)
+    shared_a[i / kKTile][i % kKTile] = Precision::round(0.0F);
+  __syncthreads();
+  using namespace nvcuda;
+  wmma::fragment<wmma::accumulator, 16, 16, 16, float> accumulator;
+  wmma::fill_fragment(accumulator, 0.0F);
+  const long long first_tile_row =
+      (static_cast<long long>(column / kNTile) * k_blocks) * kNTile + column % kNTile;
+  Uint4 staged_packed = load_global_128_no_allocate(qweights + first_tile_row * kPackedBytesPerRowTile + k_half * 16);
+  unsigned short staged_sf = *reinterpret_cast<const unsigned short*>(block_scales + first_tile_row * kScalesPerRowTile + k_half * 2);
+#pragma unroll 1
+  for (int kb = 0; kb < k_blocks; ++kb) {
+    for (int i = tid; i < kRows * kKTile; i += kBlockThreads) {
+      const int row = i / kKTile;
+      const int component = i % kKTile;
+      shared_a[row][component] = activation[
+          static_cast<long long>(row) * k + kb * kKTile + component];
+    }
+    const long long tile_row =
+        (static_cast<long long>(column / kNTile) * k_blocks + kb) *
+            kNTile + column % kNTile;
+    const Uint4 packed = staged_packed;
+    const unsigned short sf = staged_sf;
+    if (kb + 1 < k_blocks) {
+      const long long next_row = tile_row + kNTile;
+      staged_packed = load_global_128_no_allocate(qweights + next_row * kPackedBytesPerRowTile + k_half * 16);
+      staged_sf = *reinterpret_cast<const unsigned short*>(block_scales + next_row * kScalesPerRowTile + k_half * 2);
+    }
+    const __half2 scale_pair = static_cast<__half2>(__nv_cvt_fp8x2_to_halfraw2(
+        static_cast<__nv_fp8x2_storage_t>(sf), __NV_E4M3));
+    const unsigned int words[4]{packed.x, packed.y, packed.z, packed.w};
+#pragma unroll
+    for (int word = 0; word < 4; ++word) {
+#pragma unroll
+      for (int byte = 0; byte < 4; ++byte) {
+        const int pair = word * 4 + byte;
+        // Finite E2M1 * E4M3 products are exact in FP16 (including signed
+        // zero). Keep both values packed through scaling and the shared store;
+        // the WMMA accumulation and final F32 global scale stay unchanged.
+        const __half2 w = static_cast<__half2>(__nv_cvt_fp4x2_to_halfraw2(
+            static_cast<__nv_fp4x2_storage_t>((words[word] >> (byte * 8)) & 0xffU),
+            __NV_E2M1));
+        const __half scale = pair < 8 ? __low2half(scale_pair) : __high2half(scale_pair);
+        *reinterpret_cast<__half2*>(&shared_b[local_n][k_half * 32 + pair * 2]) =
+            __hmul2(w, __half2half2(scale));
+      }
+    }
+    __syncthreads();
+#pragma unroll
+    for (int component = 0; component < kKTile; component += 16) {
+      wmma::fragment<wmma::matrix_a, 16, 16, 16, Storage,
+                     wmma::row_major> a_fragment;
+      wmma::fragment<wmma::matrix_b, 16, 16, 16, Storage,
+                     wmma::col_major> b_fragment;
+      wmma::load_matrix_sync(a_fragment, &shared_a[0][component], kWmmaStride);
+      wmma::load_matrix_sync(b_fragment, &shared_b[warp * 16][component], kWmmaStride);
+      wmma::mma_sync(accumulator, a_fragment, b_fragment, accumulator);
+    }
+    __syncthreads(); // all WMMA reads finish before next tile overwrites sharedB/A
+  }
+  wmma::store_matrix_sync(&shared_output[0][warp * 16], accumulator,
+                          kTileN, wmma::mem_row_major);
+  __syncthreads();
+  for (int i = tid; i < kRows * kTileN; i += kBlockThreads) {
+    const int row = i / kTileN;
+    const int col = i % kTileN;
+    output[static_cast<long long>(row) * n +
+           static_cast<long long>(blockIdx.x) * kTileN + col] =
+        Precision::round(shared_output[row][col] * global_scale[0]);
+  }
+}
+#endif
+
 }  // namespace
 
 int nvfp4_a16_blackwell_gemv(const void* activation, const void* qweights,
@@ -422,6 +541,13 @@ int nvfp4_a16_blackwell_gemv(const void* activation, const void* qweights,
       return cudaGetLastError() == cudaSuccess ? 0 : -2;
     }
     if (rows == 4) {
+#if APXINF_STORAGE_FP16
+      if (fp16_lm_head_read_ahead_enabled()) {
+        nvfp4_a16_blackwell_wmma_read_ahead_f16<4, kNTile, kLmHeadKTiles>
+            <<<n / kNTile, kNTile * 2, 0, stream>>>(a, w, s, g, o, n, kLmHeadKTiles);
+        return cudaGetLastError() == cudaSuccess ? 0 : -2;
+      }
+#endif
       nvfp4_a16_blackwell_wmma_bf16<4, kNTile, kLmHeadKTiles>
           <<<n / kNTile, kNTile * 2, 0, stream>>>(a, w, s, g, o, n, kLmHeadKTiles);
       return cudaGetLastError() == cudaSuccess ? 0 : -2;
@@ -461,6 +587,15 @@ int nvfp4_a16_stage_all(const void* a, const void* w, const void* s,
 }
 int nvfp4_a16_wmma(const void* a, const void* w, const void* s,
                    const void* g, void* o, int n, cudaStream_t stream) {
+#if APXINF_STORAGE_FP16 && defined(APXINF_THOR_NVFP4_LM_HEAD)
+  if (n == 248320 && fp16_lm_head_read_ahead_enabled()) {
+    nvfp4_a16_blackwell_wmma_read_ahead_f16<4, 128, 32><<<n / 128, 256, 0, stream>>>(
+        static_cast<const Storage*>(a), static_cast<const unsigned char*>(w),
+        static_cast<const unsigned char*>(s), static_cast<const float*>(g),
+        static_cast<Storage*>(o), n, 32);
+    return cudaGetLastError() == cudaSuccess ? 0 : -2;
+  }
+#endif
   nvfp4_a16_blackwell_wmma_bf16<4, 128, 32><<<n / 128, 256, 0, stream>>>(
       static_cast<const Storage*>(a), static_cast<const unsigned char*>(w),
       static_cast<const unsigned char*>(s), static_cast<const float*>(g),

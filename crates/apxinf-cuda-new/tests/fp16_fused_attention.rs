@@ -1114,16 +1114,22 @@ fn fp16_lm_head_packed_dequant_reference_and_graph() -> Result<()> {
     assert_eq!(ctx.caps().sm, 101);
     let n = 248320usize;
     let k = 2048usize;
+    let anchors = [0, 63, 64, 2047];
     let mut packed = vec![0u8; n * k / 2];
     let mut scales = vec![0u8; n * k / 16];
     // One nonzero K component makes the complete GEMM an independent exact
     // product oracle, without depending on Tensor Core accumulation order.
-    // The vocabulary repeats all 16 E2M1 codes and all finite signed E4M3 codes.
+    // Distinct rows cover the first tile, its last component, the next tile,
+    // and the final component (no read-ahead past K). The vocabulary repeats all 16 E2M1 codes and all finite signed E4M3 codes.
     for col in 0..n {
-        let tile_row = (col / 128 * (k / 64)) * 128 + col % 128;
-        packed[tile_row * 32] = (col & 15) as u8;
         let code = ((col / 16) % 256) as u8;
-        scales[tile_row * 4] = if code & 127 == 127 { 0 } else { code };
+        for inner in anchors {
+            let tile_row = (col / 128 * (k / 64) + inner / 64) * 128 + col % 128;
+            packed[tile_row * 32 + inner % 64 / 2] |=
+                ((col & 15) as u8) << ((inner % 2) * 4);
+            scales[tile_row * 4 + inner % 64 / 16] =
+                if code & 127 == 127 { 0 } else { code };
+        }
     }
     let weight = transfers::to_cuda_on_stream(
         &ctx,
@@ -1165,7 +1171,7 @@ fn fp16_lm_head_packed_dequant_reference_and_graph() -> Result<()> {
         for factors in [[1.0, -1.0, 0.5, 2.0], [-0.5, 2.0, -2.0, 0.25]] {
             let mut values = vec![0.0f32; 4 * k];
             for row in 0..4 {
-                values[row * k] = factors[row];
+                values[row * k + anchors[row]] = factors[row];
             }
             let host = if storage == DType::F16 {
                 Tensor::from_f16(

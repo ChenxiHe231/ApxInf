@@ -65,6 +65,12 @@ internal row decomposition. The BF16 baseline and FP16 storage specialization
 use zero launch workspace. FP16 WMMA keeps finite E2M1/E4M3 block
 products packed in half2 through the shared store; those products are exact
 in FP16. WMMA FP32 accumulation and final global scaling retain their order.
+On SM101 with 14 SMs, the FP16 M4/N248320/K2048 path reads the next K64
+packed-weight and block-scale tile into registers while decoding and computing
+the current tile. It retains the original shared-memory layout, WMMA sequence,
+and allocation lifetime. Set `APXINF_FP16_LM_HEAD_READ_AHEAD=0` before the first
+call to use the original loader. Other shapes, BF16 and other devices retain
+their existing dispatch.
 Global scale is supplied live at each call. Ordinary execution,
 session and Graph leases retain the code/scale allocations, including after
 the caller drops the prepared-weight handle. Canonical mutable weights and
