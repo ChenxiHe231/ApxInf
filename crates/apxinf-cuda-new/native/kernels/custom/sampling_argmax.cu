@@ -68,6 +68,67 @@ __global__ void argmax_kernel(const T* __restrict__ logits,
   }
 }
 
+
+// Compare original column indices before remapping, including equal infinities
+// and signed zero. Each scan block writes one pair; the caller owns storage.
+struct Pair { float value; int index; };
+__device__ __forceinline__ bool better(float value,int index,Pair best) {
+  return value>best.value||(value==best.value&&index<best.index);
+}
+__device__ __forceinline__ Pair scan8(const __half* logits,int count,
+                                     unsigned int first,unsigned int stride) {
+  Pair best{-INFINITY,INT_MAX};
+  for(unsigned int base=first;base<static_cast<unsigned int>(count);base+=stride) {
+    if(base+7<static_cast<unsigned int>(count)) {
+      const uint4 packed=reinterpret_cast<const uint4*>(logits)[base/8];
+      const __half* values=reinterpret_cast<const __half*>(&packed);
+#pragma unroll
+      for(int j=0;j<8;++j) {
+        const float value=__half2float(values[j]);const int index=int(base)+j;
+        if(better(value,index,best))best={value,index};
+      }
+    } else {
+#pragma unroll
+      for(int j=0;j<8;++j)if(base+j<static_cast<unsigned int>(count)) {
+        const float value=__half2float(logits[base+j]);const int index=int(base)+j;
+        if(better(value,index,best))best={value,index};
+      }
+    }
+  }
+  return best;
+}
+__device__ __forceinline__ Pair block_reduce(Pair best) {
+  __shared__ float values[32];__shared__ int indices[32];
+  for(int d=16;d;d>>=1) {
+    const float v=__shfl_down_sync(0xffffffffu,best.value,d);
+    const int i=__shfl_down_sync(0xffffffffu,best.index,d);
+    if(better(v,i,best))best={v,i};
+  }
+  int warp=threadIdx.x>>5;
+  if((threadIdx.x&31)==0){values[warp]=best.value;indices[warp]=best.index;}
+  __syncthreads();
+  if(threadIdx.x==0) {
+    best={values[0],indices[0]};
+    for(int i=1;i<int(blockDim.x)/32;++i)
+      if(better(values[i],indices[i],best))best={values[i],indices[i]};
+  }
+  return best;
+}
+__global__ void parallel_scan(const __half* logits,Pair* partial,int count) {
+  Pair best=block_reduce(scan8(logits,count,(blockIdx.x*blockDim.x+threadIdx.x)*8,
+                              gridDim.x*blockDim.x*8));
+  if(threadIdx.x==0)partial[blockIdx.x]=best;
+}
+__global__ void parallel_finish(const Pair* partial,int blocks,int* output,const int* remap) {
+  Pair best=threadIdx.x<static_cast<unsigned int>(blocks)?partial[threadIdx.x]:Pair{-INFINITY,INT_MAX};
+  for(int d=16;d;d>>=1) {
+    const float v=__shfl_down_sync(0xffffffffu,best.value,d);
+    const int i=__shfl_down_sync(0xffffffffu,best.index,d);
+    if(better(v,i,best))best={v,i};
+  }
+  if(threadIdx.x==0){int index=best.index==INT_MAX?0:best.index;*output=remap?remap[index]:index;}
+}
+
 }  // namespace
 
 int argmax_bf16(const void* logits, int32_t* index, int count,
@@ -83,4 +144,16 @@ int argmax_f16(const void* logits, int32_t* index, int count, const int32_t* rem
   argmax_kernel<<<1,1024,0,stream>>>(static_cast<const __half*>(logits),index,count,remap);
   return cudaGetLastError() == cudaSuccess ? 0 : -2;
 }
+
+constexpr int kArgmaxScanBlocks = 14;
+uint64_t argmax_f16_workspace_bytes() { return kArgmaxScanBlocks * sizeof(Pair); }
+int argmax_f16_parallel(const void* logits, int32_t* index, int count,
+                        const int32_t* remap, void* workspace, cudaStream_t stream) {
+  parallel_scan<<<kArgmaxScanBlocks,256,0,stream>>>(static_cast<const __half*>(logits), static_cast<Pair*>(workspace), count);
+  auto error = cudaGetLastError();
+  if (error != cudaSuccess) return -2;
+  parallel_finish<<<1,32,0,stream>>>(static_cast<const Pair*>(workspace),kArgmaxScanBlocks,index,remap);
+  return cudaGetLastError() == cudaSuccess ? 0 : -2;
+}
+
 }  // namespace apxinf::cuda_new::sampling

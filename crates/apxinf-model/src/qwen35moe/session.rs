@@ -282,6 +282,8 @@ struct VerifyProfile {
     shadow_phases: Option<Vec<Qwen35VerifyPhase>>,
     predictions: Tensor,
     acceptance: Tensor,
+    // All phase graphs are declared first and drop before this storage.
+    argmax_workspace: Option<ops::ArgmaxWorkspace>,
 }
 
 impl PreparedTargetPrefill {
@@ -413,6 +415,7 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
                 shadow_phases: None,
                 predictions: transfers::to_cuda_on_stream(ctx, prediction_zeros)?,
                 acceptance: transfers::to_cuda_on_stream(ctx, acceptance_zeros)?,
+                argmax_workspace: super::decoder::argmax_workspace(ctx, weights.embedding.dtype())?,
             });
         }
         let mut session = Self {
@@ -1079,7 +1082,12 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
                 profile.shadow_phases.as_deref(),
             )?
         };
-        final_output.enqueue_greedy_token_ids(ctx, &profile.predictions, 0)?;
+        final_output.enqueue_greedy_token_ids_with_workspace(
+            ctx,
+            &profile.predictions,
+            0,
+            profile.argmax_workspace.as_ref(),
+        )?;
         Ok(TargetVerification {
             epoch: self.epoch,
             shadow_generation: self.shadow_generation,

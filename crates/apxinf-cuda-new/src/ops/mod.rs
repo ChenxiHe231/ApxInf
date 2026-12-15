@@ -143,7 +143,7 @@ pub use rope::{
     DecodeRotationPosition, GroupedQkvRopeArgs, MropeCacheArgs, MultimodalRopeArgs,
     QkvCacheRopeArgs, RopeArgs, RopeSemantic,
 };
-pub use sampling::{argmax, ArgmaxArgs};
+pub use sampling::{argmax, ArgmaxArgs, ArgmaxWorkspace};
 pub use volume::{Conv3dArgs, Conv3dPolicy, PreparedConv3d, Unfold3dGeometry};
 
 /// Run a fixed-shape forward pass that may tune and create native executions.

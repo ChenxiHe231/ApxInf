@@ -627,3 +627,23 @@ Other legal sizes and alignments use the staged pointwise update followed by the
 existing channel normalization kernel. No scratch allocation or persistent
 state is required. CUDA Graph callers retain all bound storage through replay.
 The Norm Spec version is 10; its layout and the GEMM recipe contract are unchanged.
+
+
+### Exact FP16 argmax workspace
+
+`ops::argmax(ctx, ArgmaxArgs)` retains its original BF16/FP16 selection and
+remap semantics. `ArgmaxWorkspace::new(ctx)` queries native support once and
+owns its temporary storage; `ArgmaxArgs::with_workspace` borrows it for repeated
+calls. Current native selection enables a 14-CTA FP16 scan and one-warp finish
+on SM101/14-SM devices for 248320 or 131712 logits with 16-byte alignment.
+Other shapes, alignments and devices keep the original fixed launcher.
+Ties use the lowest original column before remap; NaNs are ignored and an
+all-NaN row returns column zero. Signed-zero and infinity comparisons retain
+these rules. BF16 remapped selection keeps its existing legacy tie policy.
+
+The supported path needs 112 bytes. Enqueue does not allocate or synchronize;
+callers serialize use of each workspace. Capture retains workspace and binding
+storage. Qwen's FP16 verification profiles and draft scratch own separate
+workspaces, with graphs destroyed first. Qwen FP16 speculative execution prepares it by default;
+`APXINF_QWEN35_FP16_PARALLEL_ARGMAX=0` retains the original path for comparison. The public GPU regression is
+`fp16_argmax_workspace_exact_semantics_and_graph`.

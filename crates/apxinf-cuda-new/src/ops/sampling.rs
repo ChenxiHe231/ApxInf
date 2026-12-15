@@ -4,10 +4,45 @@ use apxinf_core::{DType, Device, Error, Result, Tensor};
 
 use crate::ffi::abi::{elementwise as elementwise_abi, sampling as sampling_abi, status};
 use crate::{CudaBuffer, CudaContext};
+use std::rc::Rc;
 
 mod suppress;
 
 pub use suppress::suppress_logits;
+
+/// Caller-owned temporary storage for repeated argmax calls. Retain it until
+/// queued work and any graph using it have finished; serialize its users.
+/// Preparation queries native capabilities. Unsupported devices need no storage
+/// and keep the original fixed launcher.
+pub struct ArgmaxWorkspace {
+    device: usize,
+    storage: Option<Rc<CudaBuffer>>,
+}
+
+impl ArgmaxWorkspace {
+    pub fn new(ctx: &CudaContext) -> Result<Self> {
+        let mut bytes = 0;
+        unsafe {
+            status::check(sampling_abi::apxinf_sampling_argmax_f16_workspace_bytes(
+                ctx.device_id() as i32,
+                &mut bytes,
+            ))?;
+        }
+        let bytes = usize::try_from(bytes)
+            .map_err(|_| Error::Other("argmax workspace size overflow".into()))?;
+        let storage = if bytes == 0 {
+            None
+        } else {
+            Some(Rc::new(
+                CudaBuffer::alloc(bytes, ctx.device_id()).map_err(Error::Cuda)?,
+            ))
+        };
+        Ok(Self {
+            device: ctx.device_id(),
+            storage,
+        })
+    }
+}
 
 /// Device argmax. `remap`, when present, maps the winning local column to the
 /// token id written to `index`; without it, `index` receives the column index.
@@ -19,6 +54,7 @@ pub struct ArgmaxArgs<'a> {
     pub logits: &'a Tensor,
     pub index: &'a Tensor,
     pub remap: Option<&'a Tensor>,
+    pub workspace: Option<&'a ArgmaxWorkspace>,
 }
 
 impl<'a> ArgmaxArgs<'a> {
@@ -27,11 +63,17 @@ impl<'a> ArgmaxArgs<'a> {
             logits,
             index,
             remap: None,
+            workspace: None,
         }
     }
 
     pub fn with_remap(mut self, remap: &'a Tensor) -> Self {
         self.remap = Some(remap);
+        self
+    }
+
+    pub fn with_workspace(mut self, workspace: &'a ArgmaxWorkspace) -> Self {
+        self.workspace = Some(workspace);
         self
     }
 }
@@ -143,6 +185,32 @@ pub fn argmax(ctx: &CudaContext, args: ArgmaxArgs<'_>) -> Result<()> {
             .remap
             .map(|t| tensor_buffer(ctx, t, DType::I32, count, "remap"))
             .transpose()?;
+        if let Some(workspace) = args.workspace {
+            if workspace.device != ctx.device_id() {
+                return Err(Error::Other("argmax workspace is on another device".into()));
+            }
+            if let Some(storage) = &workspace.storage {
+                crate::workspace::retain_resource(storage);
+                if crate::workspace::is_capturing() {
+                    crate::workspace::retain_resource(&Rc::new((
+                        logits.clone(),
+                        index.clone(),
+                        remap.clone(),
+                    )));
+                }
+                return unsafe {
+                    status::check(sampling_abi::apxinf_sampling_argmax_f16_with_workspace(
+                        logits.ptr(),
+                        index.ptr(),
+                        count as i64,
+                        remap.as_ref().map_or(std::ptr::null(), |b| b.ptr()),
+                        storage.ptr(),
+                        storage.len() as u64,
+                        ctx.stream().handle(),
+                    ))
+                };
+            }
+        }
         return unsafe {
             status::check(sampling_abi::apxinf_sampling_argmax_f16(
                 logits.ptr(),

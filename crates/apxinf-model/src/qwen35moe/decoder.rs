@@ -286,6 +286,21 @@ pub trait FullAttentionBackend {
     ) -> Result<()>;
 }
 
+pub(super) fn argmax_workspace(
+    ctx: &CudaContext,
+    storage: DType,
+) -> Result<Option<ops::ArgmaxWorkspace>> {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let enabled = *ENABLED.get_or_init(|| {
+        std::env::var("APXINF_QWEN35_FP16_PARALLEL_ARGMAX").as_deref() != Ok("0")
+    });
+    if storage == DType::F16 && enabled {
+        ops::ArgmaxWorkspace::new(ctx).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
 /// Result of one target-decoder transaction. Variable-size prefill owns its
 /// returned CUDA storage. Session decode results are views of persistent
 /// one-row scratch and remain stable only until the next decode on that same
@@ -394,6 +409,16 @@ impl DecoderOutput {
         indices: &Tensor,
         offset: usize,
     ) -> Result<()> {
+        self.enqueue_greedy_token_ids_with_workspace(ctx, indices, offset, None)
+    }
+
+    pub(super) fn enqueue_greedy_token_ids_with_workspace(
+        &self,
+        ctx: &CudaContext,
+        indices: &Tensor,
+        offset: usize,
+        workspace: Option<&ops::ArgmaxWorkspace>,
+    ) -> Result<()> {
         let dims = self.logits.shape().dims();
         if dims.len() != 2 || dims[0] != self.rows {
             return Err(invalid("Qwen3.5 logits must be rank-2"));
@@ -417,7 +442,11 @@ impl DecoderOutput {
         for row in 0..self.rows {
             let logits = row_view(&self.logits, row, vocab)?;
             let index = element_view(indices, offset + row)?;
-            ops::argmax(ctx, ops::ArgmaxArgs::new(&logits, &index))?;
+            let mut args = ops::ArgmaxArgs::new(&logits, &index);
+            if let Some(workspace) = workspace {
+                args = args.with_workspace(workspace);
+            }
+            ops::argmax(ctx, args)?;
         }
         Ok(())
     }

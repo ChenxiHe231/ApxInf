@@ -90,6 +90,11 @@ L1: owns selection    L0: no recipe/fallback/model logic
 Not every GPU primitive is a public L3 semantic. Fixed model-building blocks
 may remain direct stream enqueues and are captured by the model/phase graph.
 Only operators with persistent native state use `ExecutionSession`.
+Fixed argmax may borrow caller-owned `ArgmaxWorkspace` storage prepared before
+capture. Native capability/shape/alignment selection stays below L3; the model
+only owns and serializes the workspace. Captures retain that storage and the
+bindings, without adding an operator family or a persistent native execution.
+
 
 ## Call Chain
 

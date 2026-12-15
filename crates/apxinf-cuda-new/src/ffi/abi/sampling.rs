@@ -36,3 +36,16 @@ unsafe extern "C" {
         stream: CudaStream,
     ) -> i32;
 }
+
+unsafe extern "C" {
+    pub(crate) fn apxinf_sampling_argmax_f16_workspace_bytes(device: i32, bytes: *mut u64) -> i32;
+    pub(crate) fn apxinf_sampling_argmax_f16_with_workspace(
+        logits: *const c_void,
+        index: *mut c_void,
+        count: i64,
+        remap: *const c_void,
+        workspace: *mut c_void,
+        bytes: u64,
+        stream: CudaStream,
+    ) -> i32;
+}

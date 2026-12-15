@@ -268,7 +268,13 @@ impl MtpShortlistHead {
         Ok(())
     }
 
-    fn project(&self, ctx: &CudaContext, hidden: &Tensor, next: &Tensor) -> Result<()> {
+    fn project(
+        &self,
+        ctx: &CudaContext,
+        hidden: &Tensor,
+        next: &Tensor,
+        workspace: Option<&ops::ArgmaxWorkspace>,
+    ) -> Result<()> {
         if let Some(prepared) = &self.prepared_prefix {
             ops::gemm(
                 ctx,
@@ -313,10 +319,11 @@ impl MtpShortlistHead {
         )?;
         // This existing remapped argmax has its documented legacy tie rule;
         // the main verifier retains the canonical lowest-index full argmax.
-        ops::argmax(
-            ctx,
-            ops::ArgmaxArgs::new(&self.logits, next).with_remap(&self.remap),
-        )
+        let mut args = ops::ArgmaxArgs::new(&self.logits, next).with_remap(&self.remap);
+        if let Some(workspace) = workspace {
+            args = args.with_workspace(workspace);
+        }
+        ops::argmax(ctx, args)
     }
 }
 
@@ -2430,6 +2437,8 @@ struct MtpScratch {
     /// prepared operator sequence changes when BF16 draft support is unused.
     bf16_draft_sessions: Vec<Bf16DraftSessionBank>,
     materialize_session: Option<MtpMaterializeSession>,
+    // Captured draft/materialization sessions above must drop first.
+    argmax_workspace: Option<ops::ArgmaxWorkspace>,
 }
 
 impl MtpScratch {
@@ -2612,6 +2621,7 @@ impl MtpScratch {
             draft_head_binding: None,
             bf16_draft_sessions: Vec::new(),
             materialize_session: None,
+            argmax_workspace: super::decoder::argmax_workspace(ctx, storage)?,
         })
     }
 }
@@ -3199,14 +3209,20 @@ fn forward_one(
             .shortlist_head
             .as_ref()
             .expect("prepared shortlist")
-            .project(ctx, &scratch.final_hidden, &scratch.next_token)?;
+            .project(
+                ctx,
+                &scratch.final_hidden,
+                &scratch.next_token,
+                scratch.argmax_workspace.as_ref(),
+            )?;
     } else if produce_logits {
         let mut logits = scratch.logits.clone();
         super::forward::project_lm_head(ctx, &weights.lm_head, &scratch.final_hidden, &mut logits)?;
-        ops::argmax(
-            ctx,
-            ops::ArgmaxArgs::new(&scratch.logits, &scratch.next_token),
-        )?;
+        let mut args = ops::ArgmaxArgs::new(&scratch.logits, &scratch.next_token);
+        if let Some(workspace) = &scratch.argmax_workspace {
+            args = args.with_workspace(workspace);
+        }
+        ops::argmax(ctx, args)?;
     }
     Ok(())
 }
@@ -4898,10 +4914,10 @@ pub(super) mod gpu_raw_protocol {
                 transfers::to_cuda_on_stream(&f.ctx, Tensor::from_i32(vec![3], &[0x5a5a5a5a; 3])?)?;
             let next = element_view(&next_storage, 1)?;
             let head_session = ExecutionSession::with_capacity(16, f.ctx.device_id())?;
-            head_session.prepare(|| shortlist.project(&f.ctx, &input, &next))?;
+            head_session.prepare(|| shortlist.project(&f.ctx, &input, &next, None))?;
             f.ctx.synchronize().map_err(Error::Cuda)?;
             let graph = apxinf_cuda_new::capture(&f.ctx, || {
-                head_session.run(|| shortlist.project(&f.ctx, &input, &next))
+                head_session.run(|| shortlist.project(&f.ctx, &input, &next, None))
             })?;
             drop(head_session);
             let mut minimum = 1f64;
@@ -5680,9 +5696,9 @@ mod head_gemm_tests {
         )?;
         let next = zeros(&ctx, vec![1], DType::I32)?;
         let session = ops::ExecutionSession::with_capacity(16, ctx.device_id())?;
-        ops::prepare_with_session(&session, || head.project(&ctx, &hidden, &next))?;
+        ops::prepare_with_session(&session, || head.project(&ctx, &hidden, &next, None))?;
         let graph = apxinf_cuda_new::capture(&ctx, || {
-            ops::with_session(&session, || head.project(&ctx, &hidden, &next))
+            ops::with_session(&session, || head.project(&ctx, &hidden, &next, None))
         })?;
         drop(session);
         graph.replay()?;
