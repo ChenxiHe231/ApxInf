@@ -1217,76 +1217,100 @@ impl MtpBackend for Qwen35MtpRuntime {
         // persistent execution session can retain those resources and leave
         // the chain asynchronous until the compact proposal readback below.
         // Full vocabulary/shortlist and transactional cache banks need distinct tapes.
-        let session_index = (draft_steps - 1) * 2 + usize::from(shortlist_active);
-        let (draft_session, session_prepared, bf16_bank_index) = if draft_kv_cache.is_half() {
-            let binding = bf16_draft_bank_binding(shadow)?;
-            let bank_index = match scratch
-                .bf16_draft_sessions
-                .iter()
-                .position(|bank| bank.matches(binding))
-            {
-                Some(index) => index,
-                None => {
-                    if scratch.bf16_draft_sessions.len() >= 2 {
-                        return Err(invalid(
-                            "BF16 draft session saw more than two transactional KV banks",
-                        ));
+        if fp16_draft_post_graph_enabled()
+            && draft_kv_cache == Qwen35DraftKvCacheDType::Fp16
+            && scratch.hidden.dtype() == DType::F16
+            && matches!(
+                &weights.mtp.layer.moe.routed_experts,
+                DeviceDenseRoutedExperts::Edge(_)
+            )
+            && ExecutionSession::can_start()
+        {
+            run_fp16_draft_graph_chain(
+                ctx,
+                weights,
+                shadow,
+                scratch,
+                geometry,
+                eps,
+                theta,
+                target_hidden,
+                &draft_positions,
+                start,
+                draft_steps,
+            )?;
+        } else {
+            let session_index = (draft_steps - 1) * 2 + usize::from(shortlist_active);
+            let (draft_session, session_prepared, bf16_bank_index) = if draft_kv_cache.is_half() {
+                let binding = bf16_draft_bank_binding(shadow)?;
+                let bank_index = match scratch
+                    .bf16_draft_sessions
+                    .iter()
+                    .position(|bank| bank.matches(binding))
+                {
+                    Some(index) => index,
+                    None => {
+                        if scratch.bf16_draft_sessions.len() >= 2 {
+                            return Err(invalid(
+                                "BF16 draft session saw more than two transactional KV banks",
+                            ));
+                        }
+                        scratch
+                            .bf16_draft_sessions
+                            .push(Bf16DraftSessionBank::new(ctx, shadow)?);
+                        scratch.bf16_draft_sessions.len() - 1
                     }
-                    scratch
-                        .bf16_draft_sessions
-                        .push(Bf16DraftSessionBank::new(ctx, shadow)?);
-                    scratch.bf16_draft_sessions.len() - 1
-                }
-            };
-            let bank = &scratch.bf16_draft_sessions[bank_index];
-            (
-                bank.sessions[session_index].clone(),
-                bank.prepared[session_index],
-                Some(bank_index),
-            )
-        } else {
-            (
-                scratch.draft_sessions[session_index].clone(),
-                scratch.draft_sessions_prepared[session_index],
-                None,
-            )
-        };
-        if session_prepared {
-            draft_session.run(|| {
-                run_draft_chain(
-                    ctx,
-                    weights,
-                    shadow,
-                    scratch,
-                    geometry,
-                    eps,
-                    theta,
-                    target_hidden,
-                    &draft_positions,
-                    start,
-                    draft_steps,
+                };
+                let bank = &scratch.bf16_draft_sessions[bank_index];
+                (
+                    bank.sessions[session_index].clone(),
+                    bank.prepared[session_index],
+                    Some(bank_index),
                 )
-            })?;
-        } else {
-            draft_session.prepare(|| {
-                run_draft_chain(
-                    ctx,
-                    weights,
-                    shadow,
-                    scratch,
-                    geometry,
-                    eps,
-                    theta,
-                    target_hidden,
-                    &draft_positions,
-                    start,
-                    draft_steps,
-                )
-            })?;
-            if let Some(bank_index) = bf16_bank_index {
-                scratch.bf16_draft_sessions[bank_index].prepared[session_index] = true;
             } else {
-                scratch.draft_sessions_prepared[session_index] = true;
+                (
+                    scratch.draft_sessions[session_index].clone(),
+                    scratch.draft_sessions_prepared[session_index],
+                    None,
+                )
+            };
+            if session_prepared {
+                draft_session.run(|| {
+                    run_draft_chain(
+                        ctx,
+                        weights,
+                        shadow,
+                        scratch,
+                        geometry,
+                        eps,
+                        theta,
+                        target_hidden,
+                        &draft_positions,
+                        start,
+                        draft_steps,
+                    )
+                })?;
+            } else {
+                draft_session.prepare(|| {
+                    run_draft_chain(
+                        ctx,
+                        weights,
+                        shadow,
+                        scratch,
+                        geometry,
+                        eps,
+                        theta,
+                        target_hidden,
+                        &draft_positions,
+                        start,
+                        draft_steps,
+                    )
+                })?;
+                if let Some(bank_index) = bf16_bank_index {
+                    scratch.bf16_draft_sessions[bank_index].prepared[session_index] = true;
+                } else {
+                    scratch.draft_sessions_prepared[session_index] = true;
+                }
             }
         }
         let draft = MtpDraft::new(
@@ -2386,7 +2410,210 @@ impl Bf16DraftSessionBank {
     }
 }
 
+// The graph contains only scratch-local work after attention. Cache-bank and
+// row addresses remain live inputs of the ordinary pre-attention traversal.
+struct Fp16DraftPostGraph {
+    graph: apxinf_cuda_new::CapturedGraph,
+    key: [usize; 18],
+    _bindings: Vec<Tensor>,
+    _head: Option<Rc<MtpShortlistHead>>,
+    _edge_workspace: CudaBuffer,
+}
+struct Fp16DraftPostCache {
+    graphs: [Option<Fp16DraftPostGraph>; 2],
+    pre: ExecutionSession,
+}
+impl Fp16DraftPostCache {
+    fn new(ctx: &CudaContext) -> Result<Self> {
+        Ok(Self {
+            graphs: [None, None],
+            pre: ExecutionSession::with_capacity(MTP_DRAFT_WORKSPACE, ctx.device_id())?
+                .retire_stale_bindings(),
+        })
+    }
+    fn post(
+        &mut self,
+        ctx: &CudaContext,
+        weights: &Qwen35DeviceWeights,
+        scratch: &mut MtpScratch,
+        eps: f32,
+        row: usize,
+        depth: usize,
+    ) -> Result<()> {
+        let mtp = &weights.mtp;
+        let moe = &mtp.layer.moe;
+        let DeviceDenseRoutedExperts::Edge(edge) = &moe.routed_experts else {
+            return Err(invalid("FP16 draft post graph requires Edge MoE"));
+        };
+        let head = weights
+            .lm_head
+            .a16
+            .as_ref()
+            .ok_or_else(|| invalid("missing W4A16 head"))?;
+        let tensors = [
+            &mtp.layer.attention.o_proj.weight,
+            &moe.router.weight,
+            &moe.shared_gate.weight,
+            &moe.shared_up.weight,
+            &moe.shared_down.weight,
+            &moe.shared_expert_gate.weight,
+            &edge.fc1_weight,
+            &edge.fc2_weight,
+            &mtp.layer.post_attention_layernorm,
+            &mtp.norm,
+            &head.qweight,
+            &head.block_scales,
+            &head.global_scale,
+        ];
+        let mut key = [0usize; 18];
+        key[0] = ctx.device_id();
+        key[1] = ctx.stream().handle() as usize;
+        key[2] = usize::from(std::env::var_os("APXINF_GEMM_DETERMINISTIC").is_some());
+        for (slot, t) in key[3..16].iter_mut().zip(tensors) {
+            *slot = t
+                .storage()
+                .as_gpu()
+                .ok_or_else(|| invalid("draft post weight has no CUDA storage"))?
+                .ptr();
+        }
+        key[16] = if scratch.shortlist_active {
+            Rc::as_ptr(
+                scratch
+                    .shortlist_head
+                    .as_ref()
+                    .ok_or_else(|| invalid("missing shortlist head"))?,
+            ) as usize
+        } else {
+            0
+        };
+        key[17] = eps.to_bits() as usize;
+        let index = usize::from(scratch.shortlist_active);
+        if let Some(entry) = &self.graphs[index] {
+            if entry.key == key {
+                return entry.graph.replay();
+            }
+            // Retire old raw norm/head bindings only after preceding work drains.
+            ctx.synchronize().map_err(Error::Cuda)?;
+            self.graphs[index] = None;
+        }
+        let session = ExecutionSession::with_capacity(MTP_DRAFT_WORKSPACE, ctx.device_id())?;
+        session
+            .prepare(|| forward_one_post_attention(ctx, weights, scratch, eps, row, depth, true))?;
+        ctx.synchronize().map_err(Error::Cuda)?;
+        let graph = apxinf_cuda_new::capture(ctx, || {
+            session.run(|| forward_one_post_attention(ctx, weights, scratch, eps, row, depth, true))
+        })?;
+        let mut bindings: Vec<Tensor> = tensors.into_iter().cloned().collect();
+        bindings.extend(
+            [
+                &scratch.attention_out,
+                &scratch.projected,
+                &scratch.hidden,
+                &scratch.normalized,
+                &scratch.router_logits,
+                &scratch.expert_ids,
+                &scratch.expert_weights,
+                &scratch.route_intermediate,
+                &scratch.route_output,
+                &scratch.shared_intermediate,
+                &scratch.shared_output,
+                &scratch.shared_gate_logit,
+                &scratch.final_hidden,
+                &scratch.logits,
+                &scratch.next_token,
+            ]
+            .into_iter()
+            .cloned(),
+        );
+        self.graphs[index] = Some(Fp16DraftPostGraph {
+            graph,
+            key,
+            _bindings: bindings,
+            _head: scratch
+                .shortlist_active
+                .then(|| scratch.shortlist_head.as_ref().unwrap().clone()),
+            _edge_workspace: scratch.edge_workspace.as_ref().unwrap().clone(),
+        });
+        // Preparation executed the first real row once; capture did not replay it.
+        Ok(())
+    }
+}
+fn fp16_draft_post_graph_enabled() -> bool {
+    std::env::var("APXINF_QWEN35_CUDA_GRAPHS").as_deref() == Ok("1")
+        && std::env::var("APXINF_QWEN35_FP16_DRAFT_POST_GRAPH").as_deref() != Ok("0")
+}
+#[allow(clippy::too_many_arguments)]
+fn run_fp16_draft_graph_chain(
+    ctx: &CudaContext,
+    weights: &Qwen35DeviceWeights,
+    state: &mut Qwen35MtpState,
+    scratch: &mut MtpScratch,
+    geometry: AttentionGeometry,
+    eps: f32,
+    theta: f32,
+    hidden: &Tensor,
+    positions: &Tensor,
+    start: MtpPositionContract,
+    steps: usize,
+) -> Result<()> {
+    let mut cache = match scratch.fp16_post_graphs.take() {
+        Some(cache) => cache,
+        None => Fp16DraftPostCache::new(ctx)?,
+    };
+    let result = (|| {
+        let mut base_hidden = hidden.clone();
+        for depth in 0..steps {
+            let token = scratch.token.clone();
+            let position = rows_view(positions, depth, 1, 3)?;
+            let position = reshape(&position, vec![3, 1], DType::I32)?;
+            let row = start.physical_row_for_draft(depth)?;
+            // Preparing traverses the real four GEMMs once and reuses matching
+            // executions. Native keys include all A/output, weight and policy
+            // bindings; stale weight bindings retire after two traversals.
+            cache.pre.prepare(|| {
+                forward_one_pre_attention(
+                    ctx,
+                    weights,
+                    state,
+                    scratch,
+                    geometry,
+                    eps,
+                    theta,
+                    &base_hidden,
+                    &token,
+                    &position,
+                    row,
+                    depth,
+                    true,
+                )
+            })?;
+            cache.post(ctx, weights, scratch, eps, row, depth)?;
+            let proposal = element_view(&scratch.proposals, depth)?;
+            transfers::copy_cuda_to_cuda(ctx, &scratch.next_token, &proposal)?;
+            let verification = element_view(&scratch.verification_inputs, depth + 1)?;
+            transfers::copy_cuda_to_cuda(ctx, &scratch.next_token, &verification)?;
+            if depth + 1 < steps {
+                transfers::copy_cuda_to_cuda(ctx, &scratch.next_token, &scratch.token)?;
+                base_hidden = scratch.final_hidden.clone();
+            }
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        // A failed traversal may have queued projections. Keep their resources
+        // owned through cleanup, discard the partial tape, and preserve the error.
+        if let Err(error) = ctx.synchronize() {
+            eprintln!("[qwen35-mtp] post graph cleanup error: {error}");
+        }
+    } else {
+        scratch.fp16_post_graphs = Some(cache);
+    }
+    result
+}
+
 struct MtpScratch {
+    // Graphs and their resources retire before private scratch storage.
+    fp16_post_graphs: Option<Fp16DraftPostCache>,
     cache_capacity: usize,
     token: Tensor,
     /// Three identical T/H/W positions for text-only MTP rows.
@@ -2513,6 +2740,7 @@ impl MtpScratch {
             None => (None, None, None),
         };
         Ok(Self {
+            fp16_post_graphs: None,
             cache_capacity,
             token: zeros(ctx, vec![1], DType::I32)?,
             position: zeros(ctx, vec![3, 1], DType::I32)?,
@@ -3086,6 +3314,48 @@ fn forward_one(
     draft_step: usize,
     produce_logits: bool,
 ) -> Result<()> {
+    forward_one_pre_attention(
+        ctx,
+        weights,
+        state,
+        scratch,
+        geometry,
+        eps,
+        rope_theta,
+        base_hidden,
+        token,
+        position,
+        cache_row,
+        draft_step,
+        produce_logits,
+    )?;
+    forward_one_post_attention(
+        ctx,
+        weights,
+        scratch,
+        eps,
+        cache_row,
+        draft_step,
+        produce_logits,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn forward_one_pre_attention(
+    ctx: &CudaContext,
+    weights: &Qwen35DeviceWeights,
+    state: &mut Qwen35MtpState,
+    scratch: &mut MtpScratch,
+    geometry: AttentionGeometry,
+    eps: f32,
+    rope_theta: f32,
+    base_hidden: &Tensor,
+    token: &Tensor,
+    position: &Tensor,
+    cache_row: usize,
+    draft_step: usize,
+    _produce_logits: bool,
+) -> Result<()> {
     let storage = weights.embedding.dtype();
     if cache_row >= state.capacity {
         return Err(invalid("Qwen3.5 MTP cache row exceeds capacity"));
@@ -3152,6 +3422,22 @@ fn forward_one(
             rope_theta,
         )?,
     }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn forward_one_post_attention(
+    ctx: &CudaContext,
+    weights: &Qwen35DeviceWeights,
+    scratch: &mut MtpScratch,
+    eps: f32,
+    cache_row: usize,
+    draft_step: usize,
+    produce_logits: bool,
+) -> Result<()> {
+    let storage = weights.embedding.dtype();
+    let mtp = &weights.mtp;
+    let attention = &mtp.layer.attention;
     let mut projected = scratch.projected.clone();
     ops::gemm(
         ctx,
@@ -3938,6 +4224,449 @@ mod tests {
 #[cfg(test)]
 pub(super) mod gpu_raw_protocol {
     use super::*;
+    struct Fp16DraftGraphTestLane {
+        work: MtpScratch,
+        eager: Vec<ExecutionSession>,
+        eager_ready: [bool; 4],
+    }
+    impl Fp16DraftGraphTestLane {
+        fn new(f: &Fixture, runtime: &Qwen35MtpRuntime) -> Result<Self> {
+            let mut work = MtpScratch::with_storage(
+                &f.ctx,
+                runtime.geometry,
+                21632,
+                false,
+                Qwen35DraftKvCacheDType::Fp16,
+                DType::F16,
+            )?;
+            let head = MtpShortlistHead::new(&f.ctx, &f.weights)?;
+            head.stage_hot_tile(&f.ctx, &f.weights, 0)?;
+            work.shortlist_head = Some(std::rc::Rc::new(head));
+            Ok(Self {
+                work,
+                eager: (0..4)
+                    .map(|_| {
+                        ExecutionSession::with_capacity(MTP_DRAFT_WORKSPACE, f.ctx.device_id())
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+                eager_ready: [false; 4],
+            })
+        }
+        fn setup(&mut self, f: &Fixture, token: &Tensor, profile: usize) -> Result<()> {
+            self.work.shortlist_active = profile == 0;
+            transfers::copy_cuda_to_cuda(&f.ctx, token, &self.work.token)?;
+            let slot = element_view(&self.work.verification_inputs, 0)?;
+            transfers::copy_cuda_to_cuda(&f.ctx, token, &slot)
+        }
+        fn chain(
+            &mut self,
+            f: &Fixture,
+            runtime: &Qwen35MtpRuntime,
+            bank: &mut Qwen35MtpState,
+            bank_index: usize,
+            variant: usize,
+            profile: usize,
+            row: usize,
+            hidden: &Tensor,
+            positions: &Tensor,
+        ) -> Result<()> {
+            let start = MtpPositionContract {
+                logical_position: row + 1,
+                cache_rows: row,
+            };
+            if variant == 0 {
+                let si = 2 * profile + bank_index;
+                let session = self.eager[si].clone();
+                let run = || {
+                    run_draft_chain(
+                        &f.ctx,
+                        &f.weights,
+                        bank,
+                        &mut self.work,
+                        runtime.geometry,
+                        runtime.rms_norm_eps,
+                        runtime.rope_theta,
+                        hidden,
+                        positions,
+                        start,
+                        3,
+                    )
+                };
+                if self.eager_ready[si] {
+                    session.run(run)?;
+                } else {
+                    session.prepare(run)?;
+                    self.eager_ready[si] = true;
+                }
+                Ok(())
+            } else {
+                run_fp16_draft_graph_chain(
+                    &f.ctx,
+                    &f.weights,
+                    bank,
+                    &mut self.work,
+                    runtime.geometry,
+                    runtime.rms_norm_eps,
+                    runtime.rope_theta,
+                    hidden,
+                    positions,
+                    start,
+                    3,
+                )
+            }
+        }
+        fn observation(&self) -> Result<Vec<Vec<u8>>> {
+            let mut r = vec![
+                raw(&self.work.final_hidden)?,
+                raw(&self.work.proposals)?,
+                raw(&self.work.verification_inputs)?,
+            ];
+            if self.work.shortlist_active {
+                r.push(raw(&self.work.shortlist_head.as_ref().unwrap().logits)?);
+            } else {
+                r.push(raw(&self.work.logits)?);
+            }
+            Ok(r)
+        }
+    }
+    #[test]
+    #[ignore = "exclusive GPU; FP16 draft post Graph numerical and lifecycle gate"]
+    fn fp16_draft_post_graph_banks_rebind_retry(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let mut f = Fixture::load_with_storage(
+            false,
+            Qwen35DraftKvCacheDType::Fp16,
+            true,
+            crate::qwen35moe::Qwen35ActivationStorage::Fp16,
+        )?;
+        assert!(
+            matches!(
+                &f.weights.mtp.layer.moe.routed_experts,
+                DeviceDenseRoutedExperts::Edge(_)
+            ),
+            "post row/depth constants require actual Edge MoE"
+        );
+        let mut runtime = Qwen35MtpRuntime::with_execution_and_draft_kv(
+            &f.config,
+            false,
+            Qwen35DraftKvCacheDType::Fp16,
+        )?
+        .with_storage(DType::F16);
+        assert!(fp16_draft_post_graph_enabled());
+        let mtp = &f.weights.mtp;
+        let moe = &mtp.layer.moe;
+        let DeviceDenseRoutedExperts::Edge(edge) = &moe.routed_experts else {
+            unreachable!()
+        };
+        let head = f.weights.lm_head.a16.as_ref().unwrap();
+        let readonly_weights: Vec<Tensor> = [
+            &mtp.fc.weight,
+            &mtp.layer.attention.q_proj.weight,
+            &mtp.layer.attention.k_proj.weight,
+            &mtp.layer.attention.v_proj.weight,
+            &mtp.layer.attention.o_proj.weight,
+            &moe.router.weight,
+            &moe.shared_gate.weight,
+            &moe.shared_up.weight,
+            &moe.shared_down.weight,
+            &moe.shared_expert_gate.weight,
+            &edge.fc1_weight,
+            &edge.fc2_weight,
+            &mtp.pre_fc_norm_embedding,
+            &mtp.pre_fc_norm_hidden,
+            &mtp.layer.input_layernorm,
+            &mtp.layer.post_attention_layernorm,
+            &mtp.norm,
+            &mtp.layer.attention.q_norm,
+            &mtp.layer.attention.k_norm,
+            &head.qweight,
+            &head.block_scales,
+            &head.global_scale,
+        ]
+        .into_iter()
+        .cloned()
+        .collect();
+        let weight_images = readonly_weights
+            .iter()
+            .map(raw)
+            .collect::<Result<Vec<_>>>()?;
+        let mut expected = Vec::<Vec<u8>>::new();
+        let mut lanes = [
+            Fp16DraftGraphTestLane::new(&f, &runtime)?,
+            Fp16DraftGraphTestLane::new(&f, &runtime)?,
+        ];
+        let mut banks = [
+            runtime.allocate_state(&f.ctx, 21507)?,
+            runtime.allocate_state(&f.ctx, 21507)?,
+            runtime.allocate_state(&f.ctx, 21507)?,
+            runtime.allocate_state(&f.ctx, 21507)?,
+        ];
+        for profile in 0..2usize {
+            for row in [20483usize, 21503] {
+                for seed in 0..3usize {
+                    let h: Vec<half::f16> = (0..HIDDEN)
+                        .map(|i| {
+                            half::f16::from_f32(((i * 17 + seed * 11) % 63) as f32 / 128.0 - 0.25)
+                        })
+                        .collect();
+                    let hidden = transfers::to_cuda_on_stream(
+                        &f.ctx,
+                        Tensor::from_f16(vec![1, HIDDEN], &h)?,
+                    )?;
+                    let token = transfers::to_cuda_on_stream(
+                        &f.ctx,
+                        Tensor::from_i32(vec![1], &[f.prompt[seed] as i32])?,
+                    )?;
+                    let pos: Vec<i32> = (0..3)
+                        .flat_map(|d| {
+                            let p = (row + d + 1) as i32;
+                            [p, p + seed as i32, p + 2 * seed as i32]
+                        })
+                        .collect();
+                    let positions =
+                        transfers::to_cuda_on_stream(&f.ctx, Tensor::from_i32(vec![3, 3], &pos)?)?;
+                    let readonly = [raw(&hidden)?, raw(&token)?, raw(&positions)?];
+                    for bank in &banks {
+                        for t in [&bank.key, &bank.value] {
+                            CudaBuffer::from_tensor(t)
+                                .map_err(Error::Cuda)?
+                                .fill_async(0x2a, f.ctx.stream())
+                                .map_err(Error::Cuda)?;
+                        }
+                    }
+                    let mut images = Vec::new();
+                    let mut observations = Vec::new();
+                    for variant in 0..2 {
+                        for bi in 0..2 {
+                            let idx = 2 * variant + bi;
+                            let meta = (
+                                banks[idx].position,
+                                banks[idx].generation,
+                                banks[idx].cache_revision,
+                            );
+                            lanes[variant].setup(&f, &token, profile)?;
+                            lanes[variant].chain(
+                                &f,
+                                &runtime,
+                                &mut banks[idx],
+                                bi,
+                                variant,
+                                profile,
+                                row,
+                                &hidden,
+                                &positions,
+                            )?;
+                            f.ctx.synchronize().map_err(Error::Cuda)?;
+                            assert_eq!(
+                                meta,
+                                (
+                                    banks[idx].position,
+                                    banks[idx].generation,
+                                    banks[idx].cache_revision
+                                )
+                            );
+                            let im = image(&banks[idx])?;
+                            let start = row * 2 * 256 * 2;
+                            let end = (row + 3) * 2 * 256 * 2;
+                            for t in [&im.0, &im.1] {
+                                assert!(
+                                    t[..start].iter().chain(&t[end..]).all(|&x| x == 0x2a),
+                                    "unwritten cache changed"
+                                );
+                            }
+                            images.push(im);
+                            observations.push(lanes[variant].observation()?);
+                        }
+                    }
+                    assert_eq!(images[0], images[2]);
+                    assert_eq!(images[1], images[3]);
+                    assert_eq!(observations[0], observations[2]);
+                    assert_eq!(observations[1], observations[3]);
+                    for (t, expected) in [&hidden, &token, &positions].into_iter().zip(&readonly) {
+                        exact("readonly", &raw(t)?, expected);
+                    }
+                    println!(
+                        "{}",
+                        serde_json::json!({"event":"correctness","profile":profile,"row":row,"seed":seed,"full_cache_bits_exact":true,"all_outputs_exact":true,"both_banks_exact":true,"poison_preserved":true,"finite":true,"inputs_readonly":true,"metadata_unchanged":true})
+                    );
+                    assert_eq!(image(&banks[0])?, image(&banks[2])?);
+                    assert_eq!(image(&banks[1])?, image(&banks[3])?);
+                }
+            }
+        }
+        f.ctx.synchronize().map_err(Error::Cuda)?;
+        // Exercise both native pre-projection rebinding and raw norm Graph bindings.
+        let old_fc = f.weights.mtp.fc.weight.clone();
+        let fc = zeros(&f.ctx, old_fc.shape().dims().to_vec(), DType::F16)?;
+        ops::copy_tensor(&f.ctx, &old_fc, &fc)?;
+        let old_norm = f.weights.mtp.layer.post_attention_layernorm.clone();
+        let norm = zeros(&f.ctx, old_norm.shape().dims().to_vec(), DType::F16)?;
+        ops::copy_tensor(&f.ctx, &old_norm, &norm)?;
+        f.ctx.synchronize().map_err(Error::Cuda)?;
+        f.weights.mtp.fc.weight = fc;
+        f.weights.mtp.layer.post_attention_layernorm = norm;
+        lanes[0].eager_ready.fill(false);
+        let hidden = transfers::to_cuda_on_stream(
+            &f.ctx,
+            Tensor::from_f16(vec![1, HIDDEN], &vec![half::f16::from_f32(0.125); HIDDEN])?,
+        )?;
+        let token = transfers::to_cuda_on_stream(
+            &f.ctx,
+            Tensor::from_i32(vec![1], &[f.prompt[0] as i32])?,
+        )?;
+        let positions = transfers::to_cuda_on_stream(
+            &f.ctx,
+            Tensor::from_i32(vec![3, 3], &[21, 21, 21, 22, 22, 22, 23, 23, 23])?,
+        )?;
+        for profile in 0..2 {
+            for variant in 0..2 {
+                lanes[variant].setup(&f, &token, profile)?;
+                lanes[variant].chain(
+                    &f,
+                    &runtime,
+                    &mut banks[2 * variant],
+                    0,
+                    variant,
+                    profile,
+                    20,
+                    &hidden,
+                    &positions,
+                )?;
+                f.ctx.synchronize().map_err(Error::Cuda)?;
+                if variant == 0 {
+                    expected = lanes[variant].observation()?;
+                } else {
+                    assert_eq!(expected, lanes[variant].observation()?);
+                }
+            }
+            assert_eq!(image(&banks[0])?, image(&banks[2])?);
+        }
+        assert_eq!(
+            lanes[1]
+                .work
+                .fp16_post_graphs
+                .as_ref()
+                .unwrap()
+                .graphs
+                .iter()
+                .filter(|x| x.is_some())
+                .count(),
+            2
+        );
+        // A raw key-norm dtype error follows queued FC/Q/K/V projections but
+        // precedes cache publication. Cleanup must drain and discard the partial tape.
+        let good_key_norm = f.weights.mtp.layer.attention.k_norm.clone();
+        f.weights.mtp.layer.attention.k_norm = zeros(&f.ctx, vec![256], DType::F32)?;
+        let before = image(&banks[2])?;
+        let other = image(&banks[3])?;
+        lanes[1].setup(&f, &token, 0)?;
+        assert!(lanes[1]
+            .chain(
+                &f,
+                &runtime,
+                &mut banks[2],
+                0,
+                1,
+                0,
+                20,
+                &hidden,
+                &positions
+            )
+            .is_err());
+        assert!(lanes[1].work.fp16_post_graphs.is_none());
+        assert_eq!(image(&banks[2])?, before);
+        assert_eq!(image(&banks[3])?, other);
+        f.weights.mtp.layer.attention.k_norm = good_key_norm;
+        for variant in 0..2 {
+            lanes[variant].setup(&f, &token, 0)?;
+            lanes[variant].chain(
+                &f,
+                &runtime,
+                &mut banks[2 * variant],
+                0,
+                variant,
+                0,
+                20,
+                &hidden,
+                &positions,
+            )?;
+            f.ctx.synchronize().map_err(Error::Cuda)?;
+            if variant == 0 {
+                expected = lanes[variant].observation()?;
+            } else {
+                assert_eq!(expected, lanes[variant].observation()?);
+            }
+        }
+        assert_eq!(image(&banks[0])?, image(&banks[2])?);
+        // Hot-tile contents and remap change at stable addresses. Replay the same
+        // cached Graph and compare complete logits, proposals and hidden output.
+        let key = lanes[1].work.fp16_post_graphs.as_ref().unwrap().graphs[1]
+            .as_ref()
+            .unwrap()
+            .key;
+        for lane in &lanes {
+            lane.work
+                .shortlist_head
+                .as_ref()
+                .unwrap()
+                .stage_hot_tile(&f.ctx, &f.weights, 1400)?;
+        }
+        for variant in 0..2 {
+            lanes[variant].setup(&f, &token, 0)?;
+            lanes[variant].chain(
+                &f,
+                &runtime,
+                &mut banks[2 * variant],
+                0,
+                variant,
+                0,
+                20,
+                &hidden,
+                &positions,
+            )?;
+            f.ctx.synchronize().map_err(Error::Cuda)?;
+            if variant == 0 {
+                expected = lanes[variant].observation()?;
+            } else {
+                assert_eq!(expected, lanes[variant].observation()?);
+            }
+        }
+        assert_eq!(
+            key,
+            lanes[1].work.fp16_post_graphs.as_ref().unwrap().graphs[1]
+                .as_ref()
+                .unwrap()
+                .key
+        );
+        assert_eq!(image(&banks[0])?, image(&banks[2])?);
+        f.ctx.synchronize().map_err(Error::Cuda)?;
+        drop(lanes[1].work.fp16_post_graphs.take());
+        lanes[1].setup(&f, &token, 0)?;
+        lanes[1].chain(
+            &f,
+            &runtime,
+            &mut banks[2],
+            0,
+            1,
+            0,
+            20,
+            &hidden,
+            &positions,
+        )?;
+        f.ctx.synchronize().map_err(Error::Cuda)?;
+        assert_eq!(expected, lanes[1].observation()?);
+        for (tensor, before) in readonly_weights.iter().zip(&weight_images) {
+            exact("draft weights readonly", &raw(tensor)?, before);
+        }
+        std::env::set_var("APXINF_QWEN35_FP16_DRAFT_POST_GRAPH", "0");
+        assert!(!fp16_draft_post_graph_enabled());
+        std::env::remove_var("APXINF_QWEN35_FP16_DRAFT_POST_GRAPH");
+        assert!(fp16_draft_post_graph_enabled());
+        println!("FP16_DRAFT_POST_GRAPH_LIFECYCLE_PASSED");
+
+        Ok(())
+    }
+
     use crate::qwen35moe::device_weights::load_qwen35_device_weights_from_path_with_options;
     use crate::qwen35moe::mtp_schedule::ShadowCommitRange;
     use crate::qwen35moe::{

@@ -426,6 +426,14 @@ FP8 retains its existing explicit `1` policy; full FP16 materialization and
 BF16 do not enter this new default. The kernels, cache writes and publication
 boundary are unchanged. See the [execution reuse comparison](results/fp16-bonus-session-20261215.md).
 
+With `APXINF_QWEN35_CUDA_GRAPHS=1`, FP16 activation storage and FP16 draft KV
+also use a reusable post-attention Graph for Edge MTP MoE. It contains the
+output projection, MoE, final norm, head and argmax; positions, cache writes
+and attention remain live outside it. Set
+`APXINF_QWEN35_FP16_DRAFT_POST_GRAPH=0` to use the original prepared chain.
+Full and shortlist heads own separate Graph entries. See the
+[Thor-U model and profiling evidence](results/fp16-draft-post-graph-20261215.md).
+
 The checkpoint-native W4A16 MTP draft head automatically uses the vocabulary
 views `[0, 131072)` and `[247808, 248320)` for text requests while the prompt and committed tokens
 remain in that set. An excluded token selects the full draft head for that
