@@ -26,6 +26,10 @@ apxinf_status_t qwen35_dynamic_decode_attention(
 apxinf_status_t qwen35_f16_decode_attention(
     apxinf_runtime_t runtime, const apxinf_qwen35_dynamic_decode_spec_t* spec,
     const apxinf_qwen35_f16_decode_bindings_t* bindings);
+apxinf_status_t qwen35_f16_append_supported(int32_t device, int32_t* supported);
+apxinf_status_t qwen35_f16_append_decode_attention(
+    apxinf_runtime_t runtime, const apxinf_qwen35_dynamic_decode_spec_t* spec,
+    const apxinf_qwen35_f16_append_decode_bindings_t* bindings);
 apxinf_status_t qwen35_dynamic_kv_dequant(
     apxinf_runtime_t runtime, const apxinf_qwen35_dynamic_dequant_spec_t* spec,
     const apxinf_qwen35_dynamic_dequant_bindings_t* bindings);

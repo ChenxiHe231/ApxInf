@@ -183,7 +183,22 @@ pub(crate) struct F16DecodeBindings {
     pub decode_meta: *const i32,
 }
 
+#[repr(C)]
+pub(crate) struct F16AppendDecodeBindings {
+    pub decode: F16DecodeBindings,
+    pub key: *const c_void,
+    pub value: *const c_void,
+    pub positions: *const i32,
+}
+
 unsafe extern "C" {
+    pub(crate) fn apxinf_qwen35_f16_append_supported(device: i32, supported: *mut i32) -> i32;
+    pub(crate) fn apxinf_qwen35_f16_append_decode_attention(
+        runtime: Runtime,
+        spec: *const DynamicDecodeSpec,
+        bindings: *const F16AppendDecodeBindings,
+    ) -> i32;
+
     pub(crate) fn apxinf_qwen35_query_prepare(
         runtime: Runtime,
         spec: *const QueryPrepareSpec,

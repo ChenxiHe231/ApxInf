@@ -54,3 +54,11 @@ extern "C" apxinf_status_t apxinf_qwen35_f16_decode_attention(
     const apxinf_qwen35_f16_decode_bindings_t* bindings) {
   return apxinf::cuda_new::qwen35_launch::qwen35_f16_decode_attention(runtime, spec, bindings);
 }
+extern "C" apxinf_status_t apxinf_qwen35_f16_append_supported(int32_t device, int32_t* supported) {
+  return apxinf::cuda_new::qwen35_launch::qwen35_f16_append_supported(device,supported);
+}
+extern "C" apxinf_status_t apxinf_qwen35_f16_append_decode_attention(
+    apxinf_runtime_t runtime, const apxinf_qwen35_dynamic_decode_spec_t* spec,
+    const apxinf_qwen35_f16_append_decode_bindings_t* bindings) {
+  return apxinf::cuda_new::qwen35_launch::qwen35_f16_append_decode_attention(runtime,spec,bindings);
+}

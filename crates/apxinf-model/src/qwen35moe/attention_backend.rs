@@ -12,7 +12,10 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use apxinf_core::{DType, Device, Error, Result, Shape, Tensor};
-use apxinf_cuda_new::{ops, transfers, CudaBuffer, CudaContext, ExecutionSession};
+use apxinf_cuda_new::{
+    capture, ops, transfers, CapturedGraph, CudaBuffer, CudaContext, CudaDeviceAddress,
+    ExecutionSession,
+};
 
 use super::architecture::AttentionGeometry;
 use super::config::Qwen35MoeConfig;
@@ -441,6 +444,19 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
         // sessions only for the decoder's explicitly persistent scratch.
         let image_prefill =
             self.image_positions.is_some() && request.phase == DecoderPhase::Prefill;
+        if fp16_attention_graph_enabled()
+            && storage == DType::F16
+            && cache.dtype == Qwen35KvCacheDType::Fp16
+            && tokens == 4
+            && request.persistent_projection_bindings
+            && self.image_positions.is_none()
+        {
+            let scratch = self.scratch(ctx, tokens, cache.capacity, request.phase)?;
+            if let Some(state) = scratch.fp16_append_state.clone() {
+                scratch.ensure_text_positions(ctx, request.start_position)?;
+                return run_fp16_attention_graph(ctx, &request, cache, scratch, rope_theta, &state);
+            }
+        }
         let pre_projection = Self::projection_session(
             &mut self.pre_projection_sessions,
             ctx,
@@ -472,55 +488,8 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
         let attention_started = std::time::Instant::now();
 
         // ---- q/k/v projection GEMMs ----
-        let mut project_qkv = || {
-            quantize_static_fp8(
-                ctx,
-                request.normalized_hidden,
-                &scratch.fp8_projection_input,
-                request.weights.q_proj.input_scale,
-            )?;
-            if uses_triple_projection(
-                storage,
-                tokens,
-                request.persistent_projection_bindings,
-                image_prefill,
-            ) {
-                ops::mlp::scaled_gemv_triple(
-                    ctx,
-                    [
-                        &request.weights.q_proj.weight,
-                        &request.weights.k_proj.weight,
-                        &request.weights.v_proj.weight,
-                    ],
-                    &scratch.fp8_projection_input,
-                    [
-                        &scratch.projected_query_gate,
-                        &scratch.projected_key,
-                        &scratch.projected_value,
-                    ],
-                    [
-                        request.weights.q_proj.alpha,
-                        request.weights.k_proj.alpha,
-                        request.weights.v_proj.alpha,
-                    ],
-                )?;
-            } else {
-                for (linear, output) in [
-                    (&request.weights.q_proj, &mut scratch.projected_query_gate),
-                    (&request.weights.k_proj, &mut scratch.projected_key),
-                    (&request.weights.v_proj, &mut scratch.projected_value),
-                ] {
-                    project_static_fp8_prequantized(
-                        ctx,
-                        linear,
-                        &scratch.fp8_projection_input,
-                        output,
-                        tokens,
-                    )?;
-                }
-            }
-            Ok(())
-        };
+        let mut project_qkv =
+            || project_attention_qkv(ctx, &request, scratch, tokens, image_prefill);
         if let Some(session) = pre_projection {
             session.run(project_qkv)?;
         } else {
@@ -1005,6 +974,253 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
     }
 }
 
+fn fp16_attention_graph_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var("APXINF_QWEN35_FP16_ATTENTION_GRAPH").as_deref() != Ok("0")
+            && std::env::var("APXINF_QWEN35_CUDA_GRAPHS").as_deref() == Ok("1")
+    })
+}
+
+fn project_attention_qkv(
+    ctx: &CudaContext,
+    request: &FullAttentionRequest<'_>,
+    scratch: &mut AttentionScratch,
+    tokens: usize,
+    image_prefill: bool,
+) -> Result<()> {
+    let storage = request.normalized_hidden.dtype();
+    quantize_static_fp8(
+        ctx,
+        request.normalized_hidden,
+        &scratch.fp8_projection_input,
+        request.weights.q_proj.input_scale,
+    )?;
+    if uses_triple_projection(
+        storage,
+        tokens,
+        request.persistent_projection_bindings,
+        image_prefill,
+    ) {
+        ops::mlp::scaled_gemv_triple(
+            ctx,
+            [
+                &request.weights.q_proj.weight,
+                &request.weights.k_proj.weight,
+                &request.weights.v_proj.weight,
+            ],
+            &scratch.fp8_projection_input,
+            [
+                &scratch.projected_query_gate,
+                &scratch.projected_key,
+                &scratch.projected_value,
+            ],
+            [
+                request.weights.q_proj.alpha,
+                request.weights.k_proj.alpha,
+                request.weights.v_proj.alpha,
+            ],
+        )?;
+    } else {
+        for (linear, output) in [
+            (&request.weights.q_proj, &mut scratch.projected_query_gate),
+            (&request.weights.k_proj, &mut scratch.projected_key),
+            (&request.weights.v_proj, &mut scratch.projected_value),
+        ] {
+            project_static_fp8_prequantized(
+                ctx,
+                linear,
+                &scratch.fp8_projection_input,
+                output,
+                tokens,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(PartialEq, Eq)]
+struct Fp16AttentionGraphKey([CudaDeviceAddress; 12]);
+struct Fp16AttentionGraph {
+    // CUDA executables are destroyed before the tensors they reference.
+    graph: CapturedGraph,
+    key: Fp16AttentionGraphKey,
+    _bindings: Vec<Tensor>,
+}
+fn run_fp16_attention_graph(
+    ctx: &CudaContext,
+    request: &FullAttentionRequest<'_>,
+    cache: &Qwen35AttentionCache,
+    scratch: &mut AttentionScratch,
+    theta: f32,
+    state: &ops::Qwen35Fp16AppendState,
+) -> Result<()> {
+    let tensors = [
+        request.normalized_hidden,
+        &*request.output,
+        &cache.key,
+        &cache.value,
+        &scratch.positions,
+        &request.weights.q_proj.weight,
+        &request.weights.k_proj.weight,
+        &request.weights.v_proj.weight,
+        &request.weights.o_proj.weight,
+        &request.weights.q_norm,
+        &request.weights.k_norm,
+        &scratch.query,
+    ];
+    let address = |t: &Tensor| {
+        CudaBuffer::from_tensor(t)
+            .map(|b| b.address())
+            .map_err(Error::Cuda)
+    };
+    let key = Fp16AttentionGraphKey([
+        address(tensors[0])?,
+        address(tensors[1])?,
+        address(tensors[2])?,
+        address(tensors[3])?,
+        address(tensors[4])?,
+        address(tensors[5])?,
+        address(tensors[6])?,
+        address(tensors[7])?,
+        address(tensors[8])?,
+        address(tensors[9])?,
+        address(tensors[10])?,
+        address(tensors[11])?,
+    ]);
+    if let Some(entry) = scratch
+        .full_attention_graphs
+        .get(&request.layer_index)
+        .and_then(|entries| entries.iter().find(|e| e.key == key))
+    {
+        return entry.graph.replay();
+    }
+    let mut bindings: Vec<Tensor> = tensors.into_iter().cloned().collect();
+    bindings.extend(
+        [
+            &scratch.fp8_projection_input,
+            &scratch.fp8_output_input,
+            &scratch.projected_query_gate,
+            &scratch.projected_key,
+            &scratch.projected_value,
+            &scratch.gate,
+            &scratch.attention_output,
+            scratch.dynamic_partial_max.as_ref().unwrap(),
+            scratch.dynamic_partial_sum.as_ref().unwrap(),
+            scratch.dynamic_partial_output.as_ref().unwrap(),
+        ]
+        .into_iter()
+        .cloned(),
+    );
+    // Actual target sessions alternate two physical committed/shadow banks.
+    // A later request can replace those bindings; bound retention before reuse.
+    if scratch
+        .full_attention_graphs
+        .get(&request.layer_index)
+        .is_some_and(|entries| entries.len() == 2)
+    {
+        ctx.synchronize().map_err(Error::Cuda)?;
+        scratch
+            .full_attention_graphs
+            .get_mut(&request.layer_index)
+            .unwrap()
+            .remove(0);
+    }
+    run_fp16_attention_phase(ctx, request, cache, scratch, theta, state)?;
+    ctx.synchronize().map_err(Error::Cuda)?;
+    let graph = capture(ctx, || {
+        run_fp16_attention_phase(ctx, request, cache, scratch, theta, state)
+    })?;
+    scratch
+        .full_attention_graphs
+        .entry(request.layer_index)
+        .or_default()
+        .push(Fp16AttentionGraph {
+            graph,
+            key,
+            _bindings: bindings,
+        });
+    // Warm preparation already produced this invocation's result once.
+    Ok(())
+}
+fn run_fp16_attention_phase(
+    ctx: &CudaContext,
+    request: &FullAttentionRequest<'_>,
+    cache: &Qwen35AttentionCache,
+    scratch: &mut AttentionScratch,
+    theta: f32,
+    state: &ops::Qwen35Fp16AppendState,
+) -> Result<()> {
+    project_attention_qkv(ctx, request, scratch, 4, false)?;
+    let fused = view(&scratch.projected_query_gate, vec![4, 16, 512], DType::F16)?;
+    ops::split_query_and_gate(ctx, &fused, &scratch.query, &scratch.gate)?;
+    ops::head_rms_norm(
+        ctx,
+        &view(&scratch.query, vec![64, 256], DType::F16)?,
+        &request.weights.q_norm,
+        ops::QWEN35_ATTENTION_RMS_EPSILON,
+    )?;
+    ops::head_rms_norm(
+        ctx,
+        &view(&scratch.projected_key, vec![8, 256], DType::F16)?,
+        &request.weights.k_norm,
+        ops::QWEN35_ATTENTION_RMS_EPSILON,
+    )?;
+    let positions = CudaBuffer::from_tensor(&scratch.positions)
+        .map_err(Error::Cuda)?
+        .view(0, 16)
+        .map_err(Error::Cuda)?
+        .as_tensor(Shape::new(vec![4]), DType::I32)
+        .map_err(Error::Cuda)?;
+    let key = view(&scratch.projected_key, vec![4, 2, 256], DType::F16)?;
+    let value = view(&scratch.projected_value, vec![4, 2, 256], DType::F16)?;
+    ops::partial_rope(
+        ctx,
+        &scratch.query,
+        &positions,
+        ops::QWEN35_ATTENTION_ROTARY_DIM,
+        theta,
+    )?;
+    ops::partial_rope(
+        ctx,
+        &key,
+        &positions,
+        ops::QWEN35_ATTENTION_ROTARY_DIM,
+        theta,
+    )?;
+    ops::qwen35_decode_attention_append(
+        ctx,
+        ops::Qwen35Fp16AppendArgs {
+            query: &scratch.query,
+            gate: Some(&scratch.gate),
+            key: &key,
+            value: &value,
+            positions: &positions,
+            cache: ops::Qwen35Fp16KvCache {
+                key: &cache.key,
+                value: &cache.value,
+            },
+            scratch: scratch.dynamic_decode_scratch()?,
+            output: &scratch.attention_output,
+            state,
+        },
+    )?;
+    let attention_output = view(&scratch.attention_output, vec![4, 4096], DType::F16)?;
+    quantize_static_fp8(
+        ctx,
+        &attention_output,
+        &scratch.fp8_output_input,
+        request.weights.o_proj.input_scale,
+    )?;
+    project_static_fp8_prequantized(
+        ctx,
+        &request.weights.o_proj,
+        &scratch.fp8_output_input,
+        &mut request.output.clone(),
+        4,
+    )
+}
+
 /// The dynamic mode owns a separate path, leaving BF16 and calibrated FP8
 /// dispatch identical to the 36d0d0f baseline.
 fn run_dynamic_fp8_attention(
@@ -1172,6 +1388,8 @@ fn run_dynamic_fp8_attention(
 }
 
 struct AttentionScratch {
+    full_attention_graphs: HashMap<usize, Vec<Fp16AttentionGraph>>,
+    fp16_append_state: Option<ops::Qwen35Fp16AppendState>,
     fp8_projection_input: Tensor,
     fp8_output_input: Tensor,
     projected_query_gate: Tensor,
@@ -1320,6 +1538,16 @@ impl AttentionScratch {
         };
         let uploaded_positions = zeros(ctx, vec![TEXT_POSITION_CHANNELS, tokens], DType::I32)?;
         Ok(Self {
+            full_attention_graphs: HashMap::new(),
+            fp16_append_state: if fp16_attention_graph_enabled()
+                && tokens == 4
+                && storage == DType::F16
+                && cache_dtype == Qwen35KvCacheDType::Fp16
+            {
+                ops::Qwen35Fp16AppendState::new(ctx, physical_cache_capacity)?
+            } else {
+                None
+            },
             fp8_projection_input: zeros(ctx, vec![tokens, TARGET_HIDDEN_SIZE], DType::F8E4M3)?,
             fp8_output_input: zeros(
                 ctx,

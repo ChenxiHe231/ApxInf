@@ -39,6 +39,21 @@ constexpr int kQueriesPerKvHead = kQHeads / kKvHeads;
 constexpr int kScorePositionsPerBlock = 32;
 constexpr int kValuePositionsPerTile = 128;
 
+// Runtime positions are produced on the same stream before this enqueue.
+// The valid contract is four contiguous positions within capacity.
+__global__ void f16_append_meta_kernel(
+    const __half* key,const __half* value,__half* cache_k,__half* cache_v,
+    const int32_t* positions,int32_t* meta,int capacity) {
+  const int start=positions[0];
+  if(start<0 || start>capacity-4)return;
+  const int i=blockIdx.x*blockDim.x+threadIdx.x;
+  if(i<4*kKvHeads*kHeadDim) {
+    const int64_t offset=static_cast<int64_t>(start)*kKvHeads*kHeadDim+i;
+    cache_k[offset]=key[i];cache_v[offset]=value[i];
+  }
+  if(i==0){meta[0]=start+4;meta[1]=start;}
+}
+
 __device__ float warp_sum(float value) {
 #pragma unroll
   for (int offset = 16; offset > 0; offset >>= 1) {
@@ -1927,8 +1942,8 @@ apxinf_status_t qwen35_f16_decode_attention(
       throw Failure(APXINF_STATUS_INVALID_ARGUMENT,
                     "invalid Qwen3.5 FP16 fused decode arguments");
     }
-    if (f16_bindings->decode_meta && (spec->rows != 1 || reinterpret_cast<uintptr_t>(f16_bindings->decode_meta) % 4))
-      throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "FP16 runtime metadata requires one query row and aligned words");
+    if (f16_bindings->decode_meta && ((spec->rows != 1 && spec->rows != 4) || reinterpret_cast<uintptr_t>(f16_bindings->decode_meta) % 4))
+      throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "FP16 runtime metadata requires one or four query rows and aligned words");
     apxinf::framework::check_cuda(cudaSetDevice(runtime->device));
     auto stream = static_cast<cudaStream_t>(bindings->stream);
     // One schedule for every FP16 length/row count, including 8K crossings.
@@ -1945,6 +1960,42 @@ apxinf_status_t qwen35_f16_decode_attention(
         static_cast<__half*>(bindings->output), num_splits,
         spec->max_splits, f16_bindings->decode_meta, split_tokens, spec->cache_capacity);
     apxinf::framework::check_cuda(cudaGetLastError());
+  });
+}
+
+apxinf_status_t qwen35_f16_append_supported(int32_t device,int32_t* supported) {
+  return apxinf::framework::abi_boundary([&] {
+    if(device<0 || !supported)throw Failure(APXINF_STATUS_INVALID_ARGUMENT,"invalid FP16 append support query");
+    int major=0,minor=0,sms=0;
+    apxinf::framework::check_cuda(cudaDeviceGetAttribute(&major,cudaDevAttrComputeCapabilityMajor,device));
+    apxinf::framework::check_cuda(cudaDeviceGetAttribute(&minor,cudaDevAttrComputeCapabilityMinor,device));
+    apxinf::framework::check_cuda(cudaDeviceGetAttribute(&sms,cudaDevAttrMultiProcessorCount,device));
+    *supported=major==10 && minor==1 && sms==14;
+  });
+}
+
+apxinf_status_t qwen35_f16_append_decode_attention(
+    apxinf_runtime_t runtime,const apxinf_qwen35_dynamic_decode_spec_t* spec,
+    const apxinf_qwen35_f16_append_decode_bindings_t* args) {
+  return apxinf::framework::abi_boundary([&] {
+    const auto* b=args?&args->decode.base:nullptr;
+    if(!runtime || !spec || !args || !valid_dynamic_decode_spec(*spec) || spec->rows!=4 ||
+       spec->cache_capacity<4 || spec->valid_tokens!=spec->cache_capacity ||
+       !(b->query && b->key_cache && b->value_cache && b->partial_max && b->partial_sum && b->partial_output && b->output &&
+         args->key && args->value && args->positions && args->decode.decode_meta) ||
+       reinterpret_cast<uintptr_t>(b->key_cache)%16 || reinterpret_cast<uintptr_t>(b->value_cache)%16 ||
+       reinterpret_cast<uintptr_t>(args->key)%2 || reinterpret_cast<uintptr_t>(args->value)%2 ||
+       reinterpret_cast<uintptr_t>(args->positions)%4 || reinterpret_cast<uintptr_t>(args->decode.decode_meta)%4)
+      throw Failure(APXINF_STATUS_INVALID_ARGUMENT,"invalid FP16 four-row append/decode bindings");
+    apxinf::framework::check_cuda(cudaSetDevice(runtime->device));
+    auto stream=static_cast<cudaStream_t>(b->stream);
+    f16_append_meta_kernel<<<8,256,0,stream>>>(
+        static_cast<const __half*>(args->key),static_cast<const __half*>(args->value),
+        static_cast<__half*>(const_cast<void*>(b->key_cache)),static_cast<__half*>(const_cast<void*>(b->value_cache)),
+        args->positions,const_cast<int32_t*>(args->decode.decode_meta),spec->cache_capacity);
+    apxinf::framework::check_cuda(cudaGetLastError());
+    const auto result=qwen35_f16_decode_attention(runtime,spec,&args->decode);
+    if(result!=APXINF_STATUS_OK)throw Failure(result,"FP16 appended decode failed");
   });
 }
 

@@ -25,6 +25,174 @@ fn fixture(n: usize, salt: usize) -> Vec<f16> {
         })
         .collect()
 }
+
+#[test]
+#[ignore = "SM101/14SM; stream-ordered append, changing positions, exact cache/partials, retained Graph bindings; external lease"]
+fn fp16_append_decode_exact_cache_and_graph_lifetime() -> Result<()> {
+    use apxinf_core::{Error, Shape};
+    let ctx = CudaContext::new(0).map_err(Error::Cuda)?;
+    assert_eq!((ctx.caps().sm, ctx.caps().multiprocessor_count), (101, 14));
+    let cap = 21632;
+    let q = upload(&ctx, vec![4, 16, 256], &fixture(4 * 4096, 3))?;
+    let g = upload(&ctx, vec![4, 16, 256], &fixture(4 * 4096, 5))?;
+    let key = upload(&ctx, vec![4, 2, 256], &fixture(4 * 512, 7))?;
+    let value = upload(&ctx, vec![4, 2, 256], &fixture(4 * 512, 11))?;
+    let mut expected_k = fixture(cap * 512, 13);
+    let mut expected_v = fixture(cap * 512, 17);
+    let k = upload(&ctx, vec![cap, 2, 256], &expected_k)?;
+    let v = upload(&ctx, vec![cap, 2, 256], &expected_v)?;
+    let pos = transfers::to_cuda_on_stream(
+        &ctx,
+        Tensor::from_i32(vec![4], &[16380, 16381, 16382, 16383])?,
+    )?;
+    let ws = scratch(&ctx, 4, cap)?;
+    let o = out(&ctx, vec![4, 16, 256], DType::F16)?;
+    let state = ops::Qwen35Fp16AppendState::new(&ctx, cap)?.expect("supported device");
+    let appended = || {
+        ops::qwen35_decode_attention_append(
+            &ctx,
+            ops::Qwen35Fp16AppendArgs {
+                query: &q,
+                gate: Some(&g),
+                key: &key,
+                value: &value,
+                positions: &pos,
+                cache: ops::Qwen35Fp16KvCache { key: &k, value: &v },
+                scratch: ops::Qwen35DynamicDecodeScratch {
+                    partial_max: &ws.0,
+                    partial_sum: &ws.1,
+                    partial_output: &ws.2,
+                },
+                output: &o,
+                state: &state,
+            },
+        )
+    };
+    appended()?;
+    ctx.synchronize().map_err(Error::Cuda)?;
+    let graph = apxinf_cuda_new::capture(&ctx, appended)?;
+    let bytes = |t: &Tensor| -> Result<Vec<u8>> {
+        let b = CudaBuffer::from_tensor(t).map_err(Error::Cuda)?;
+        let mut raw = vec![0; b.len()];
+        b.copy_to_host(&mut raw).map_err(Error::Cuda)?;
+        Ok(raw)
+    };
+    let upload_existing = |t: &Tensor, data: &[f16]| -> Result<()> {
+        let raw: Vec<_> = data
+            .iter()
+            .flat_map(|v| v.to_bits().to_ne_bytes())
+            .collect();
+        CudaBuffer::from_tensor(t)
+            .map_err(Error::Cuda)?
+            .copy_from_host_on(&raw, ctx.stream())
+            .map_err(Error::Cuda)
+    };
+    let poison = || -> Result<()> {
+        for t in [&ws.0, &ws.1, &ws.2, &o] {
+            CudaBuffer::from_tensor(t)
+                .map_err(Error::Cuda)?
+                .fill_async(0xff, ctx.stream())
+                .map_err(Error::Cuda)?;
+        }
+        Ok(())
+    };
+    // Warm-up wrote the first four rows. Keep the independent CPU cache image
+    // synchronized before checking every later complete cache allocation.
+    expected_k[16380 * 512..16384 * 512].copy_from_slice(&fixture(4 * 512, 7));
+    expected_v[16380 * 512..16384 * 512].copy_from_slice(&fixture(4 * 512, 11));
+    for (case, valid) in [
+        16384usize, 16385, 20479, 20480, 20481, 20484, 20735, 20736, 20737, 20991, 20992, 20993,
+        21247, 21248, 21249, 21503, 21504, 21505, 21507,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let start = valid - 4;
+        let qh = fixture(4 * 4096, case * 7 + 19);
+        let gh = fixture(4 * 4096, case * 11 + 23);
+        let kh = fixture(4 * 512, case * 13 + 29);
+        let vh = fixture(4 * 512, case * 17 + 31);
+        for (t, values) in [(&q, &qh), (&g, &gh), (&key, &kh), (&value, &vh)] {
+            upload_existing(t, values)?;
+        }
+        let positions: Vec<_> = (start as i32..start as i32 + 4)
+            .flat_map(i32::to_ne_bytes)
+            .collect();
+        CudaBuffer::from_tensor(&pos)
+            .map_err(Error::Cuda)?
+            .copy_from_host_on(&positions, ctx.stream())
+            .map_err(Error::Cuda)?;
+        expected_k[start * 512..valid * 512].copy_from_slice(&kh);
+        expected_v[start * 512..valid * 512].copy_from_slice(&vh);
+        for (src, dst) in [(&key, &k), (&value, &v)] {
+            let dst = CudaBuffer::from_tensor(dst)
+                .map_err(Error::Cuda)?
+                .view(start * 1024, 4096)
+                .map_err(Error::Cuda)?
+                .as_tensor(Shape::new(vec![4, 2, 256]), DType::F16)
+                .map_err(Error::Cuda)?;
+            transfers::copy_cuda_to_cuda(&ctx, src, &dst)?;
+        }
+        poison()?;
+        launch(&ctx, valid, &q, Some(&g), &k, &v, None, &ws, &o)?;
+        ctx.synchronize().map_err(Error::Cuda)?;
+        let expected = [bytes(&o)?, bytes(&ws.0)?, bytes(&ws.1)?, bytes(&ws.2)?];
+        poison()?;
+        graph.replay()?;
+        ctx.synchronize().map_err(Error::Cuda)?;
+        assert_eq!(
+            [bytes(&o)?, bytes(&ws.0)?, bytes(&ws.1)?, bytes(&ws.2)?],
+            expected,
+            "valid={valid}"
+        );
+        assert_eq!(vals(&k)?, expected_k);
+        assert_eq!(vals(&v)?, expected_v);
+        assert_eq!(vals(&q)?, qh);
+        assert_eq!(vals(&g)?, gh);
+        assert_eq!(vals(&key)?, kh);
+        assert_eq!(vals(&value)?, vh);
+        assert_eq!(bytes(&pos)?, positions);
+        assert!(vals(&o)?.iter().all(|v| v.is_finite()));
+    }
+    drop(graph);
+    // The captured public operator must retain all bound storage and its
+    // hidden metadata when the caller releases every other owning handle.
+    let (retained, expected) = {
+        let state = ops::Qwen35Fp16AppendState::new(&ctx, cap)?.unwrap();
+        let call = || {
+            ops::qwen35_decode_attention_append(
+                &ctx,
+                ops::Qwen35Fp16AppendArgs {
+                    query: &q,
+                    gate: Some(&g),
+                    key: &key,
+                    value: &value,
+                    positions: &pos,
+                    cache: ops::Qwen35Fp16KvCache { key: &k, value: &v },
+                    scratch: ops::Qwen35DynamicDecodeScratch {
+                        partial_max: &ws.0,
+                        partial_sum: &ws.1,
+                        partial_output: &ws.2,
+                    },
+                    output: &o,
+                    state: &state,
+                },
+            )
+        };
+        call()?;
+        ctx.synchronize().map_err(Error::Cuda)?;
+        let expected = bytes(&o)?;
+        let graph = apxinf_cuda_new::capture(&ctx, call)?;
+        (graph, expected)
+    };
+    drop((q, g, key, value, pos, k, v, ws, state));
+    for _ in 0..3 {
+        retained.replay()?;
+        ctx.synchronize().map_err(Error::Cuda)?;
+        assert_eq!(bytes(&o)?, expected);
+    }
+    Ok(())
+}
 fn expected(
     q: &[f16],
     k: &[f16],

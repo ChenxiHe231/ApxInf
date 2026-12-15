@@ -107,13 +107,13 @@ pub use quantization::{
 };
 pub use qwen35_attention::{
     decode_cache_element, encode_cache_element, qwen35_attention_draft_cache,
-    qwen35_attention_reference, qwen35_attention_static_cache, qwen35_decode_attention,
+    qwen35_attention_reference, qwen35_attention_static_cache, qwen35_decode_attention, qwen35_decode_attention_append,
     qwen35_draft_attention_workspace_elements, qwen35_dynamic_decode_attention,
     qwen35_dynamic_decode_attention_gated, qwen35_dynamic_decode_max_splits,
     qwen35_dynamic_kv_append, qwen35_dynamic_kv_dequant, qwen35_dynamic_kv_prepare,
     qwen35_query_prepare, qwen35_static_kv_append, qwen35_suffix_fmha,
     Qwen35AttentionReferenceArgs, Qwen35AttentionReferenceOutput, Qwen35AttentionScratch,
-    Qwen35DynamicDecodeScratch, Qwen35DynamicFp8KvCache, Qwen35Fp16KvCache, Qwen35Fp8AttentionArgs,
+    Qwen35DynamicDecodeScratch, Qwen35DynamicFp8KvCache, Qwen35Fp16AppendState, Qwen35Fp16AppendArgs, Qwen35Fp16KvCache, Qwen35Fp8AttentionArgs,
     Qwen35Fp8KvCache, Qwen35KvCacheScales, Qwen35StaticFp8KvAppendArgs, FP8_E4M3_MAX_FINITE,
     QWEN35_ATTENTION_HEAD_DIM, QWEN35_ATTENTION_KV_HEADS, QWEN35_ATTENTION_KV_WIDTH,
     QWEN35_ATTENTION_MAX_SPLITS, QWEN35_ATTENTION_Q_HEADS, QWEN35_ATTENTION_Q_PROJECTION_WIDTH,

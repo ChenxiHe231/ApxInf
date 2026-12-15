@@ -817,6 +817,92 @@ pub struct Qwen35Fp16KvCache<'a> {
     pub value: &'a Tensor,
 }
 
+/// Prepared device words for stream-ordered four-row KV append and attention.
+/// Reuse serially; positions must be contiguous and lie within the cache.
+#[derive(Clone)]
+pub struct Qwen35Fp16AppendState {
+    storage: std::rc::Rc<CudaBuffer>,
+    device: usize,
+    capacity: usize,
+}
+impl Qwen35Fp16AppendState {
+    /// Unsupported devices return None and retain the existing eager path.
+    pub fn new(ctx: &CudaContext, capacity: usize) -> Result<Option<Self>> {
+        if capacity < 4 || i32::try_from(capacity).is_err() {
+            return Err(invalid("FP16 append capacity must be >=4 and fit i32"));
+        }
+        let mut supported = 0;
+        unsafe {
+            status::check(abi::apxinf_qwen35_f16_append_supported(
+                ctx.device_id() as i32,
+                &mut supported,
+            ))?;
+        }
+        if supported == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            storage: std::rc::Rc::new(CudaBuffer::alloc(8, ctx.device_id()).map_err(Error::Cuda)?),
+            device: ctx.device_id(),
+            capacity,
+        }))
+    }
+}
+
+/// Append already-normalized/rotated four-row FP16 K and projected V, then
+/// perform causal attention. Positions are contiguous I32[4]; all cache,
+/// output and partial storage is writable and disjoint from read-only inputs.
+pub struct Qwen35Fp16AppendArgs<'a> {
+    pub query: &'a Tensor,
+    pub gate: Option<&'a Tensor>,
+    pub key: &'a Tensor,
+    pub value: &'a Tensor,
+    pub positions: &'a Tensor,
+    pub cache: Qwen35Fp16KvCache<'a>,
+    pub scratch: Qwen35DynamicDecodeScratch<'a>,
+    pub output: &'a Tensor,
+    pub state: &'a Qwen35Fp16AppendState,
+}
+struct F16Append<'a> {
+    key: &'a Tensor,
+    value: &'a Tensor,
+    positions: &'a Tensor,
+    state: &'a Qwen35Fp16AppendState,
+}
+pub fn qwen35_decode_attention_append(
+    ctx: &CudaContext,
+    args: Qwen35Fp16AppendArgs<'_>,
+) -> Result<()> {
+    let Qwen35Fp16AppendArgs {
+        query,
+        gate,
+        key,
+        value,
+        positions,
+        cache,
+        scratch,
+        output,
+        state,
+    } = args;
+    let append = F16Append {
+        key,
+        value,
+        positions,
+        state,
+    };
+    f16_decode_attention_impl(
+        ctx,
+        state.capacity,
+        query,
+        gate,
+        cache,
+        None,
+        scratch,
+        output,
+        Some(append),
+    )
+}
+
 /// Fused FP16-cache causal attention for 1..=4 rows. Shares the FP8 core's
 /// prefetch/GQA/split-softmax schedule. Optional runtime metadata is Q1-only;
 /// callers retain all input/workspace/metadata storage through stream completion.
@@ -830,6 +916,31 @@ pub fn qwen35_decode_attention(
     decode_meta: Option<&super::KvCacheDecodeMeta>,
     scratch: Qwen35DynamicDecodeScratch<'_>,
     output: &Tensor,
+) -> Result<()> {
+    f16_decode_attention_impl(
+        ctx,
+        valid_tokens,
+        query,
+        gate,
+        cache,
+        decode_meta,
+        scratch,
+        output,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn f16_decode_attention_impl(
+    ctx: &CudaContext,
+    valid_tokens: usize,
+    query: &Tensor,
+    gate: Option<&Tensor>,
+    cache: Qwen35Fp16KvCache<'_>,
+    decode_meta: Option<&super::KvCacheDecodeMeta>,
+    scratch: Qwen35DynamicDecodeScratch<'_>,
+    output: &Tensor,
+    append: Option<F16Append<'_>>,
 ) -> Result<()> {
     let shape = cache.key.shape().dims();
     let capacity = match shape {
@@ -848,7 +959,16 @@ pub fn qwen35_decode_attention(
     if key_cache.ptr() as usize % 16 != 0 || value_cache.ptr() as usize % 16 != 0 {
         return Err(invalid("FP16 fused cache requires 16-byte alignment"));
     }
-    let meta = decode_meta.map(|m| m.binding(ctx, capacity)).transpose()?;
+    let meta = if let Some(a) = &append {
+        if a.state.capacity != capacity || a.state.device != ctx.device_id() {
+            return Err(invalid(
+                "FP16 append state device/capacity differs from cache",
+            ));
+        }
+        Some(a.state.storage.ptr().cast_const().cast::<i32>())
+    } else {
+        decode_meta.map(|m| m.binding(ctx, capacity)).transpose()?
+    };
     if valid_tokens == 0 || valid_tokens > capacity || i32::try_from(valid_tokens).is_err() {
         return Err(invalid("Qwen3.5 dynamic decode valid length is invalid"));
     }
@@ -856,7 +976,7 @@ pub fn qwen35_decode_attention(
     if rows == 0 || rows > abi::DYNAMIC_DECODE_MAX_ROWS || rows > valid_tokens {
         return Err(invalid("Qwen3.5 dynamic decode row count is invalid"));
     }
-    if meta.is_some() && rows != 1 {
+    if meta.is_some() && rows != 1 && append.is_none() {
         return Err(invalid("runtime metadata requires one FP16 query row"));
     }
     let query_shape = [rows, QWEN35_ATTENTION_Q_HEADS, QWEN35_ATTENTION_HEAD_DIM];
@@ -936,6 +1056,59 @@ pub fn qwen35_decode_attention(
         decode_meta: meta.unwrap_or(std::ptr::null()),
     };
     crate::workspace::validate_capture_target(ctx.device_id(), bindings.base.stream as usize)?;
+    if let Some(a) = append {
+        if rows != 4 {
+            return Err(invalid("FP16 append/decode requires four rows"));
+        }
+        let key = tensor_storage(ctx, a.key, DType::F16, &[4, 2, 256])?;
+        let value = tensor_storage(ctx, a.value, DType::F16, &[4, 2, 256])?;
+        let positions = tensor_storage(ctx, a.positions, DType::I32, &[4])?;
+        let writable = [
+            &key_cache,
+            &value_cache,
+            &partial_max,
+            &partial_sum,
+            &partial_output,
+            &output,
+            a.state.storage.as_ref(),
+        ];
+        validate_disjoint(&[&query, &key, &value, &positions], &writable)?;
+        if let Some(g) = &gate {
+            validate_disjoint(&[g], &writable)?;
+        }
+        if crate::workspace::is_capturing() {
+            let mut retained = vec![
+                query.clone(),
+                key.clone(),
+                value.clone(),
+                positions.clone(),
+                key_cache.clone(),
+                value_cache.clone(),
+                partial_max.clone(),
+                partial_sum.clone(),
+                partial_output.clone(),
+                output.clone(),
+                a.state.storage.as_ref().clone(),
+            ];
+            if let Some(g) = &gate {
+                retained.push(g.clone());
+            }
+            crate::workspace::retain_resource(&std::rc::Rc::new(retained));
+        }
+        let args = abi::F16AppendDecodeBindings {
+            decode: bindings,
+            key: key.ptr(),
+            value: value.ptr(),
+            positions: positions.ptr().cast_const().cast(),
+        };
+        return unsafe {
+            status::check(abi::apxinf_qwen35_f16_append_decode_attention(
+                ctx.runtime(),
+                &spec,
+                &args,
+            ))
+        };
+    }
     unsafe {
         status::check(abi::apxinf_qwen35_f16_decode_attention(
             ctx.runtime(),

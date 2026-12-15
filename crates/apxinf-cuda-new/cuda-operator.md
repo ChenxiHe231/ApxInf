@@ -235,7 +235,30 @@ and unchanged until stream completion. Outputs and writable scratch must be
 disjoint from read-only inputs. The fixed split/tile order is shared by scalar
 and batched FP16 calls; raw FP8 loading/scaling remains a separate IO policy.
 See `tests/fp16_fused_attention.rs` for reference, Graph, tail, metadata and
-read-only/boundary checks. The model's FP16 2–4-row `scaled_gemv` extension
+read-only/boundary checks.
+
+`qwen35_decode_attention_append(ctx, Qwen35Fp16AppendArgs)` extends that fixed
+building block with a stream-ordered cache append for four FP16 rows. Projected
+K/V are `[4,2,256]`, Q/gate/output are `[4,16,256]`, and I32 positions `[4]`
+must describe contiguous rows inside the cache. K must already be normalized
+and rotated. The operator copies K/V without arithmetic, writes device
+`[valid,start]` metadata, then runs the same split-attention/gate core. Inputs,
+writable cache, partials and output must be disjoint. Caller-owned
+`Qwen35Fp16AppendState::new` prepares eight bytes once, returning `None` when
+the native capability query does not select the validated SM101/14-SM device.
+Enqueue allocates no device storage or synchronization; callers serialize
+state users. Capture retains every bound allocation and the metadata. The old
+Q1 host-mapped metadata API retains its contract. The reference regression is
+`fp16_append_decode_exact_cache_and_graph_lifetime`.
+The FP16 model captures the full text M4 attention phase for persistent
+bindings when global `APXINF_QWEN35_CUDA_GRAPHS=1` and native support is present;
+`APXINF_QWEN35_FP16_ATTENTION_GRAPH=0` opts out. Each layer retains at most its
+two committed/shadow-bank graphs, keyed by opaque bound device addresses.
+Graph destruction precedes release of its retained tensors; replacement of an
+older request's bindings synchronizes before eviction. Temporary prefix,
+image, other-row-count and unsupported-device execution retain their paths.
+
+The model's FP16 2–4-row `scaled_gemv` extension
 also preserves the scalar FP8 projection's accumulation order while sharing
 weight loads. For FP16 M=4/K=2048 and 512≤N≤8192, or M=4/N=2048/K=4096,
 one warp computes four output channels and also shares decoded activation pairs in registers; all

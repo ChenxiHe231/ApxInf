@@ -8,7 +8,7 @@ use apxinf_core::{DType, Device, Shape, Tensor};
 
 use crate::ffi;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CudaDeviceAddress {
     ptr: *mut c_void,
     len: usize,

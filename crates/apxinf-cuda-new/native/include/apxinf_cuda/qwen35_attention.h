@@ -61,6 +61,18 @@ apxinf_status_t apxinf_qwen35_f16_decode_attention(
     apxinf_runtime_t runtime, const apxinf_qwen35_dynamic_decode_spec_t* spec,
     const apxinf_qwen35_f16_decode_bindings_t* bindings);
 
+/* Prepared-device support for fixed four-row append/decode graphs. */
+apxinf_status_t apxinf_qwen35_f16_append_supported(int32_t device, int32_t* supported);
+typedef struct {
+  apxinf_qwen35_f16_decode_bindings_t decode;
+  const void* key;
+  const void* value;
+  const int32_t* positions;
+} apxinf_qwen35_f16_append_decode_bindings_t;
+apxinf_status_t apxinf_qwen35_f16_append_decode_attention(
+    apxinf_runtime_t runtime, const apxinf_qwen35_dynamic_decode_spec_t* spec,
+    const apxinf_qwen35_f16_append_decode_bindings_t* bindings);
+
 /* Expand the valid dynamic FP8 prefix into caller-owned BF16 buffers for
    prefill attention. */
 apxinf_status_t apxinf_qwen35_dynamic_kv_dequant(

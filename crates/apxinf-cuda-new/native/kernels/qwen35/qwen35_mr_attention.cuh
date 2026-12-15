@@ -115,7 +115,7 @@ __global__ __launch_bounds__(256) void dynamic_mr_kernel(
     if (decode_meta) {
       const int valid = max(1, min(valid_tokens, decode_meta[0]));
       const int start = max(0, min(valid - 1, decode_meta[1]));
-      valid_tokens = min(valid, start + 1);
+      valid_tokens = min(valid, start + kRows);
     }
   }
   const int split = blockIdx.x, kv = blockIdx.y, tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
@@ -265,7 +265,7 @@ __global__ void dynamic_decode_reduce_kernel(
   if (decode_meta) {
     const int valid = max(1, min(capacity, decode_meta[0]));
     const int start = max(0, min(valid - 1, decode_meta[1]));
-    num_splits = (min(valid, start + 1) + split_tokens - 1) / split_tokens;
+    num_splits = (min(valid, start + int(gridDim.x) / kQHeads) + split_tokens - 1) / split_tokens;
   }
   const int query_head = blockIdx.x;
   const int dim = threadIdx.x;
