@@ -404,8 +404,8 @@ process. Edge NVFP4 MoE uses ordered reduction.
 The same qualified profile enables MTP KV-only materialization, suffix-only KV
 synchronization and draft split-KV attention (SM101/110) without environment
 configuration. Legacy values cannot disable those qualified defaults; other
-profiles retain their previous environment behavior. Materialization execution
-sessions remain separately unchanged. This is a default-contract correction,
+profiles retain their previous environment behavior. FP8 materialization execution
+sessions retain their separate opt-in policy. This is a default-contract correction,
 not an additional speedup over the historical flags-enabled baseline.
 The real-request A/B below records the existing MTP state settings used equally
 by both versions. Select `--enable-context-reuse` to retain request prefixes and pass
@@ -418,6 +418,13 @@ attention, output projection, MoE and final hidden scratch are skipped.
 Set `APXINF_QWEN35_MTP_KV_ONLY_MATERIALIZE=0` before model construction to
 select full materialization for this FP16 configuration. Explicit `1` selects
 the existing K/V-only path. See the [Thor-U FP16 comparison](results/fp16-bonus-kv-only-20261215.md).
+
+This FP16 K/V-only path also lazily retains its three FC/K/V GEMM executions
+in the private MTP scratch, with one 4 MiB workspace. Set
+`APXINF_QWEN35_MTP_MATERIALIZE_SESSION=0` to use eager preparation instead.
+FP8 retains its existing explicit `1` policy; full FP16 materialization and
+BF16 do not enter this new default. The kernels, cache writes and publication
+boundary are unchanged. See the [execution reuse comparison](results/fp16-bonus-session-20261215.md).
 
 The checkpoint-native W4A16 MTP draft head automatically uses the vocabulary
 views `[0, 131072)` and `[247808, 248320)` for text requests while the prompt and committed tokens

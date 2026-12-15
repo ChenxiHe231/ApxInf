@@ -2648,8 +2648,15 @@ fn materialize_final_proposal(
     draft_step: usize,
     kv_only: bool,
 ) -> Result<()> {
-    let enabled = state.kv_dtype == Qwen35DraftKvCacheDType::Fp8
+    let legacy_session = state.kv_dtype == Qwen35DraftKvCacheDType::Fp8
         && std::env::var("APXINF_QWEN35_MTP_MATERIALIZE_SESSION").as_deref() == Ok("1");
+    // Only FC/K/V use prepared executions here. Their inputs and outputs live
+    // in this scratch; changing bank/row addresses belong to direct copies.
+    let fp16_kv_session = state.kv_dtype == Qwen35DraftKvCacheDType::Fp16
+        && scratch.hidden.dtype() == DType::F16
+        && kv_only
+        && std::env::var("APXINF_QWEN35_MTP_MATERIALIZE_SESSION").as_deref() != Ok("0");
+    let enabled = legacy_session || fp16_kv_session;
     let session = if enabled {
         let binding = MtpMaterializeBinding::new(ctx, weights, kv_only)?;
         if scratch
@@ -4068,6 +4075,321 @@ pub(super) mod gpu_raw_protocol {
             }
         }
         println!("FP16_BONUS_KV_ONLY_CHECKS_PASSED");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "exclusive GPU; FP16 KV-only materialization sessions, bank reuse and lifecycle"]
+    fn fp16_bonus_session_banks_rebind_and_retry(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let mut f = Fixture::load_with_storage(
+            false,
+            Qwen35DraftKvCacheDType::Fp16,
+            true,
+            crate::qwen35moe::Qwen35ActivationStorage::Fp16,
+        )?;
+        let mut runtime = Qwen35MtpRuntime::with_execution_and_draft_kv(
+            &f.config,
+            false,
+            Qwen35DraftKvCacheDType::Fp16,
+        )?
+        .with_storage(DType::F16);
+        let mut banks = [
+            runtime.allocate_state(&f.ctx, 21507)?,
+            runtime.allocate_state(&f.ctx, 21507)?,
+            runtime.allocate_state(&f.ctx, 21507)?,
+            runtime.allocate_state(&f.ctx, 21507)?,
+        ];
+        assert!(banks.iter().all(|x| x.capacity == 21632));
+        let mut work = [
+            MtpScratch::with_storage(
+                &f.ctx,
+                runtime.geometry,
+                21632,
+                false,
+                Qwen35DraftKvCacheDType::Fp16,
+                DType::F16,
+            )?,
+            MtpScratch::with_storage(
+                &f.ctx,
+                runtime.geometry,
+                21632,
+                false,
+                Qwen35DraftKvCacheDType::Fp16,
+                DType::F16,
+            )?,
+        ];
+        for &row in &[20483usize, 21503] {
+            for seed in 0..3usize {
+                let data: Vec<half::f16> = (0..HIDDEN)
+                    .map(|i| half::f16::from_f32(((i * 17 + seed * 11) % 63) as f32 / 128.0 - 0.25))
+                    .collect();
+                let hidden = transfers::to_cuda_on_stream(
+                    &f.ctx,
+                    Tensor::from_f16(vec![1, HIDDEN], &data)?,
+                )?;
+                let token = transfers::to_cuda_on_stream(
+                    &f.ctx,
+                    Tensor::from_i32(vec![1], &[f.prompt[seed] as i32])?,
+                )?;
+                // Materialization accepts the existing 3x1 T/H/W representation.
+                let p = row as i32 + 1;
+                let positions = transfers::to_cuda_on_stream(
+                    &f.ctx,
+                    Tensor::from_i32(vec![3, 1], &[p, p + seed as i32, p + seed as i32 * 2])?,
+                )?;
+                let readonly = [raw(&hidden)?, raw(&token)?, raw(&positions)?];
+                for bank in &banks {
+                    for cache in [&bank.key, &bank.value] {
+                        CudaBuffer::from_tensor(cache)
+                            .map_err(Error::Cuda)?
+                            .fill_async(0x2a, f.ctx.stream())
+                            .map_err(Error::Cuda)?;
+                    }
+                }
+                let mut results = Vec::new();
+                for variant in 0..2 {
+                    if variant == 0 {
+                        std::env::set_var("APXINF_QWEN35_MTP_MATERIALIZE_SESSION", "0");
+                    } else {
+                        std::env::remove_var("APXINF_QWEN35_MTP_MATERIALIZE_SESSION");
+                    }
+                    for bank in 0..2 {
+                        let index = 2 * variant + bank;
+                        let metadata = (
+                            banks[index].position,
+                            banks[index].generation,
+                            banks[index].cache_revision,
+                        );
+                        materialize_final_proposal(
+                            &f.ctx,
+                            &f.weights,
+                            &mut banks[index],
+                            &mut work[variant],
+                            runtime.geometry,
+                            runtime.rms_norm_eps,
+                            runtime.rope_theta,
+                            &hidden,
+                            &token,
+                            &positions,
+                            row,
+                            3,
+                            true,
+                        )?;
+                        f.ctx.synchronize().map_err(Error::Cuda)?;
+                        assert_eq!(
+                            metadata,
+                            (
+                                banks[index].position,
+                                banks[index].generation,
+                                banks[index].cache_revision
+                            )
+                        );
+                        let bytes = image(&banks[index])?;
+                        let start = row * 2 * 256 * 2;
+                        let end = start + 2 * 256 * 2;
+                        for cache in [&bytes.0, &bytes.1] {
+                            assert!(
+                                cache[..start]
+                                    .iter()
+                                    .chain(&cache[end..])
+                                    .all(|&b| b == 0x2a),
+                                "unwritten rows changed"
+                            );
+                        }
+                        results.push(bytes);
+                        if variant == 1 {
+                            let cached = work[variant]
+                                .materialize_session
+                                .as_ref()
+                                .expect("prepared FP16 materialization session");
+                            assert!(cached.prepared);
+                            assert_eq!(cached.binding.gemm_count, 3);
+                        } else {
+                            assert!(work[variant].materialize_session.is_none());
+                        }
+                    }
+                }
+                assert_eq!(results[0], results[2], "bank0 eager vs prepared bits");
+                assert_eq!(results[1], results[3], "bank1 eager vs prepared bits");
+                for (tensor, before) in [&hidden, &token, &positions].into_iter().zip(&readonly) {
+                    exact("bonus inputs readonly", &raw(tensor)?, before);
+                }
+                println!(
+                    "{}",
+                    serde_json::json!({"event":"correctness","row":row,"seed":seed,
+                    "full_cache_bits_exact":true,"both_banks_exact":true,"one_cached_scratch_both_banks":true,"unwritten_poison_preserved":true,"metadata_unchanged":true,
+                    "inputs_readonly":true,"finite":true,"oracle":"acceptedC28 KV-only eager; CPU poison ledger; identicalmath/preparation reused"})
+                );
+            }
+        }
+        // A different weight allocation invalidates the tape even when its
+        // values are identical; the two transactional banks still use one tape.
+        let old_fc = f.weights.mtp.fc.weight.clone();
+        let replacement = zeros(&f.ctx, old_fc.shape().dims().to_vec(), DType::F16)?;
+        ops::copy_tensor(&f.ctx, &old_fc, &replacement)?;
+        f.ctx.synchronize().map_err(Error::Cuda)?;
+        let old_address = work[1]
+            .materialize_session
+            .as_ref()
+            .unwrap()
+            .binding
+            .gemm_weights[0];
+        assert_ne!(pointer(&replacement), old_address);
+        f.weights.mtp.fc.weight = replacement;
+        let hidden = transfers::to_cuda_on_stream(
+            &f.ctx,
+            Tensor::from_f16(vec![1, HIDDEN], &vec![half::f16::from_f32(0.125); HIDDEN])?,
+        )?;
+        let token = transfers::to_cuda_on_stream(
+            &f.ctx,
+            Tensor::from_i32(vec![1], &[f.prompt[0] as i32])?,
+        )?;
+        let positions =
+            transfers::to_cuda_on_stream(&f.ctx, Tensor::from_i32(vec![3, 1], &[21, 22, 23])?)?;
+        for variant in 0..2 {
+            if variant == 0 {
+                std::env::set_var("APXINF_QWEN35_MTP_MATERIALIZE_SESSION", "0");
+            } else {
+                std::env::remove_var("APXINF_QWEN35_MTP_MATERIALIZE_SESSION");
+            }
+            materialize_final_proposal(
+                &f.ctx,
+                &f.weights,
+                &mut banks[2 * variant],
+                &mut work[variant],
+                runtime.geometry,
+                runtime.rms_norm_eps,
+                runtime.rope_theta,
+                &hidden,
+                &token,
+                &positions,
+                20,
+                3,
+                true,
+            )?;
+            f.ctx.synchronize().map_err(Error::Cuda)?;
+        }
+        assert_eq!(image(&banks[0])?, image(&banks[2])?);
+        assert_eq!(
+            work[1]
+                .materialize_session
+                .as_ref()
+                .unwrap()
+                .binding
+                .gemm_weights[0],
+            pointer(&f.weights.mtp.fc.weight)
+        );
+        assert!(work[1].materialize_session.as_ref().unwrap().prepared);
+        // Reject a short position buffer after projections have queued. The helper
+        // drains the stream, leaves the bank unpublished and marks the tape unready.
+        let bad = zeros(&f.ctx, vec![1], DType::I32)?;
+        let before = image(&banks[2])?;
+        let other_bank = image(&banks[3])?;
+        std::env::remove_var("APXINF_QWEN35_MTP_MATERIALIZE_SESSION");
+        assert!(materialize_final_proposal(
+            &f.ctx,
+            &f.weights,
+            &mut banks[2],
+            &mut work[1],
+            runtime.geometry,
+            runtime.rms_norm_eps,
+            runtime.rope_theta,
+            &hidden,
+            &token,
+            &bad,
+            21,
+            3,
+            true
+        )
+        .is_err());
+        assert!(!work[1].materialize_session.as_ref().unwrap().prepared);
+        assert_eq!(image(&banks[2])?, before);
+        assert_eq!(image(&banks[3])?, other_bank);
+        for variant in 0..2 {
+            if variant == 0 {
+                std::env::set_var("APXINF_QWEN35_MTP_MATERIALIZE_SESSION", "0");
+            } else {
+                std::env::remove_var("APXINF_QWEN35_MTP_MATERIALIZE_SESSION");
+            }
+            materialize_final_proposal(
+                &f.ctx,
+                &f.weights,
+                &mut banks[2 * variant],
+                &mut work[variant],
+                runtime.geometry,
+                runtime.rms_norm_eps,
+                runtime.rope_theta,
+                &hidden,
+                &token,
+                &positions,
+                21,
+                2,
+                true,
+            )?;
+            f.ctx.synchronize().map_err(Error::Cuda)?;
+        }
+        assert!(work[1].materialize_session.as_ref().unwrap().prepared);
+        assert_eq!(image(&banks[0])?, image(&banks[2])?);
+        // Full FP16 materialization is outside the new session support domain.
+        std::env::set_var("APXINF_QWEN35_MTP_MATERIALIZE_SESSION", "1");
+        materialize_final_proposal(
+            &f.ctx,
+            &f.weights,
+            &mut banks[1],
+            &mut work[0],
+            runtime.geometry,
+            runtime.rms_norm_eps,
+            runtime.rope_theta,
+            &hidden,
+            &token,
+            &positions,
+            22,
+            3,
+            false,
+        )?;
+        f.ctx.synchronize().map_err(Error::Cuda)?;
+        assert!(work[0].materialize_session.is_none());
+        // Retire the prepared resources after completion, then rebuild on a new row.
+        drop(work[1].materialize_session.take());
+        std::env::remove_var("APXINF_QWEN35_MTP_MATERIALIZE_SESSION");
+        materialize_final_proposal(
+            &f.ctx,
+            &f.weights,
+            &mut banks[2],
+            &mut work[1],
+            runtime.geometry,
+            runtime.rms_norm_eps,
+            runtime.rope_theta,
+            &hidden,
+            &token,
+            &positions,
+            23,
+            1,
+            true,
+        )?;
+        f.ctx.synchronize().map_err(Error::Cuda)?;
+        assert!(work[1].materialize_session.as_ref().unwrap().prepared);
+        std::env::set_var("APXINF_QWEN35_MTP_MATERIALIZE_SESSION", "0");
+        materialize_final_proposal(
+            &f.ctx,
+            &f.weights,
+            &mut banks[0],
+            &mut work[0],
+            runtime.geometry,
+            runtime.rms_norm_eps,
+            runtime.rope_theta,
+            &hidden,
+            &token,
+            &positions,
+            23,
+            1,
+            true,
+        )?;
+        f.ctx.synchronize().map_err(Error::Cuda)?;
+        assert_eq!(image(&banks[0])?, image(&banks[2])?);
+        std::env::remove_var("APXINF_QWEN35_MTP_MATERIALIZE_SESSION");
+        println!("FP16_BONUS_SESSION_LIFECYCLE_PASSED");
         Ok(())
     }
 
