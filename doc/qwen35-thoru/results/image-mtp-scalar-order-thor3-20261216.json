@@ -391,7 +391,7 @@
   "raw_logs_retention_until": "2027-01-15",
   "remaining": [
     "multi short-context and single212 dynamic throughput scope",
-    "current32 FP8dynamic/BF16 long32K54K16image scalar alignment and representative performance aftergatefix (54K dynamic live)",
+    "current32 long54K dynamic performance gap5.87percent needs diagnosis; remaining long32K and54K BF16 scope after shared-gate fix",
     "primary CUDA13.0 broader scope/default-governor stationarity qualification",
     "Final integration"
   ],
@@ -1629,5 +1629,77 @@
     "created": 1797384079.946563
   },
   "current_formal_total_requests": 192,
-  "current_formal_total_resources": 1378
+  "current_formal_total_resources": 1378,
+  "current_long54_dynamic_screen": {
+    "pid": 3768355,
+    "prompt_tokens": 54272,
+    "images": 16,
+    "output_tokens": 1024,
+    "decode_intervals": 1023,
+    "independent_scalar_exact": true,
+    "cold_reused_exact": true,
+    "short_samples_ms": {
+      "text-leading": [
+        7.553877390029325,
+        7.546667005865102,
+        7.579763923753665
+      ],
+      "image": [
+        7.99403480058651,
+        8.002291558162268,
+        7.997453049853372
+      ],
+      "text-trailing": [
+        7.5856442903225805,
+        7.5601759178885635,
+        7.56418318572825
+      ]
+    },
+    "short_medians_ms": {
+      "text-leading": 7.553877390029325,
+      "image": 7.997453049853372,
+      "text-trailing": 7.56418318572825
+    },
+    "short_original_text_ms": [
+      7.563502860215054,
+      7.571818534701857,
+      7.561106446725318
+    ],
+    "short_image_fastest_text_ratio": 1.0587215858718517,
+    "positive_short_signal": false,
+    "formal_performance_accepted": false,
+    "next_action": "negative short result; targeted diagnosis before more formal/model matrix",
+    "image_gold_sha256": "36c4ab44fe7123031cd3d8a5cb53df81b2d095b33254bb76c8ae06eada4ad7a6",
+    "text_gold_sha256": "416231d1837531c3a530c21ac13e54e4de3a6b2602c00bfab0b52c27af6d03b0",
+    "strict_and_screen_requests": 23,
+    "recipes_unchanged": true,
+    "recipe_count": 1026,
+    "raw_root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-shared-gate-matrix/sixteen-54272-fp8_dynamic",
+    "full_goal_accepted": false
+  },
+  "maintained_public_regression": {
+    "test": "image_mtp_single212_matches_scalar_and_reuse",
+    "path": "crates/apxinf-model/tests/qwen35_image_mtp_scalar_order.rs",
+    "fixture_path": "crates/apxinf-model/tests/fixtures/qwen35_image_mtp/single212.json",
+    "test_binary_sha256": "964bfa1777ecebbde63bca57629bbbb94cfe2b441942d92f59f3b4bfcc823b89",
+    "native_fatbin_unchanged": true,
+    "strict_test_passed": true,
+    "recipe_tuning": false,
+    "recipes_unchanged": true,
+    "source_formatted_after_build_whitespace_only": true,
+    "generated_tokens": [
+      1024,
+      1024,
+      1024
+    ],
+    "reused_input_tokens": [
+      0,
+      0,
+      212
+    ],
+    "output_sha256": "f43f20137be46b208b6e24e09c0277feee28aadaf188cd679b968ce9f7916806",
+    "natural_eos_enabled": true,
+    "performance_claim": false,
+    "raw_root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-shared-gate-portable-aligned"
+  }
 }
