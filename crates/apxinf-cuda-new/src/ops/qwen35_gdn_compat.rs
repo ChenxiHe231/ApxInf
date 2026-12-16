@@ -1086,3 +1086,7 @@ pub(crate) fn gdn_widen_f16_to_bf16(
         ))
     }
 }
+
+#[cfg(test)]
+#[path = "qwen35_fp16_conv_tests.rs"]
+mod fp16_conv_tests;

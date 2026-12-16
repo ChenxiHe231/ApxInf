@@ -917,6 +917,131 @@ __global__ void fused_conv_prepare_temporal4_kernel(
   }
 }
 
+#if APXINF_STORAGE_FP16
+// Keep one future input row batch in registers on the qualified Thor device.
+// The fixed op still owns no workspace, stream or persistent device storage.
+bool fp16_conv_read_ahead_enabled() {
+  static const bool enabled = [] {
+    const char* value = std::getenv("APXINF_FP16_GDN_CONV_READ_AHEAD");
+    return value == nullptr || std::strcmp(value, "0") != 0;
+  }();
+  if (!enabled) return false;
+  int device = -1;
+  if (cudaGetDevice(&device) != cudaSuccess) return false;
+  struct DeviceSupport { int device = -1; bool supported = false; };
+  static thread_local DeviceSupport cached;
+  if (cached.device != device) {
+    cudaDeviceProp properties{};
+    if (cudaGetDeviceProperties(&properties, device) != cudaSuccess) return false;
+    cached = {device, properties.major == 10 && properties.minor == 1 &&
+                        properties.multiProcessorCount == 14};
+  }
+  return cached.supported;
+}
+
+template<int HeadsPerBlock>
+__global__ void fused_conv_prepare_temporal4_read_ahead_kernel(
+    const Storage* input, const Storage* weights,
+    const ConvStorage* initial_window,
+    __half* query, __half* key, __half* value, const float* decay,
+    float* alpha, int tokens, int key_heads, int value_heads, float epsilon) {
+  const int first_token = blockIdx.x * 4;
+  const int lane = threadIdx.x % 32;
+  const int warp = threadIdx.x / 32;
+  const int heads = 2 * key_heads + value_heads;
+  const int channels = heads * 128;
+  const int first_head = blockIdx.y * HeadsPerBlock;
+  for (int head = first_head + warp; head < min(heads, first_head + HeadsPerBlock); head += 8) {
+    // Keep the original four-tap arithmetic and reuse only its source values.
+    float history[3][4];
+    float coefficients[4][4];
+#pragma unroll
+    for (int part = 0; part < 4; ++part) {
+      const int channel = head * 128 + part * 32 + lane;
+#pragma unroll
+      for (int tap = 0; tap < 4; ++tap)
+        coefficients[tap][part] = Precision::load(weights[channel * 4 + tap]);
+#pragma unroll
+      for (int prior = 0; prior < 3; ++prior) {
+        const int source_token = first_token - 3 + prior;
+        history[prior][part] = source_token < 0
+            ? conv_float(initial_window[(long long)channel * 4 + source_token + 4])
+            : Precision::load(input[(long long)source_token * channels + channel]);
+      }
+    }
+    float current[4];
+#pragma unroll
+    for (int part = 0; part < 4; ++part) current[part] = Precision::load(input[(long long)first_token * channels + head * 128 + part * 32 + lane]);
+#pragma unroll 1
+    for (int step = 0; step < 4; ++step) {
+      const int token = first_token + step;
+      float next[4];
+#pragma unroll
+      for (int part = 0; part < 4; ++part) {
+        if (step < 3) {
+          const Storage* address = input + (long long)(token + 1) * channels +
+                                   head * 128 + part * 32 + lane;
+          unsigned short bits;
+          // Issue the real future load before the current step's arithmetic.
+          asm volatile("ld.global.u16 %0, [%1];"
+                       : "=h"(bits) : "l"(address) : "memory");
+          next[part] = __half2float(__ushort_as_half(bits));
+        } else {
+          next[part] = 0.0f;
+        }
+      }
+      float values[4];
+      float sums[4];
+#pragma unroll
+      for (int part = 0; part < 4; ++part) {
+        float accumulator = 0.0f;
+#pragma unroll
+        for (int tap = 0; tap < 4; ++tap) {
+          const float sample = tap < 3 ? history[tap][part] : current[part];
+          accumulator += sample * coefficients[tap][part];
+        }
+        values[part] = Precision::load(Precision::round(accumulator / (1.0f + __expf(-accumulator))));
+        sums[part] = 0.0f;
+        sums[part] += values[part] * values[part];
+      }
+      if (head < 2 * key_heads) {
+#pragma unroll
+        for (int shift = 16; shift > 0; shift >>= 1) {
+#pragma unroll
+          for (int part = 0; part < 4; ++part)
+            sums[part] += __shfl_down_sync(0xffffffffu, sums[part], shift);
+        }
+        float total = 0.0f;
+#pragma unroll
+      for (int part = 0; part < 4; ++part) total += sums[part];
+      total = __shfl_sync(0xffffffffu, total, 0);
+      const float inverse = rsqrtf(total + epsilon);
+      __half* destination = head < key_heads ? query : key;
+      const long long offset = ((long long)token * key_heads + head % key_heads) * 128;
+#pragma unroll
+      for (int part = 0; part < 4; ++part)
+        destination[offset + part * 32 + lane] = __float2half(values[part] * inverse);
+    } else {
+      const int value_head = head - 2 * key_heads;
+      const long long offset = ((long long)token * value_heads + value_head) * 128;
+#pragma unroll
+      for (int part = 0; part < 4; ++part)
+        value[offset + part * 32 + lane] = __float2half(values[part]);
+      if (lane == 0) alpha[(long long)token * value_heads + value_head] = __expf(decay[(long long)token * value_heads + value_head]);
+    }
+#pragma unroll
+      for (int part = 0; part < 4; ++part) {
+        history[0][part] = history[1][part];
+        history[1][part] = history[2][part];
+        history[2][part] = current[part];
+        current[part] = next[part];
+      }
+    }
+  }
+}
+
+#endif
+
 // Restrict temporal reuse to disjoint storage; preserve the original dispatch
 // for callers whose buffers overlap, without adding aliasing assumptions.
 bool conv_temporal_storage_disjoint(const void* input, const void* weight,
@@ -1060,12 +1185,24 @@ int gdn_conv_prepare(const void* input, const void* weight,
       conv_temporal_storage_disjoint(input, weight, window, q_out, k_out, v_out,
                                      decay, alpha);
   if (temporal4) {
+#if APXINF_STORAGE_FP16
+  if (fp16_conv_read_ahead_enabled()) {
+    fused_conv_prepare_temporal4_read_ahead_kernel<80><<<dim3(tokens / 4, head_groups), 256, 0, stream>>>(
+        static_cast<const Storage*>(input),
+        static_cast<const Storage*>(weight), static_cast<const ConvStorage*>(window),
+        static_cast<__half*>(q_out), static_cast<__half*>(k_out), static_cast<__half*>(v_out),
+        static_cast<const float*>(decay), static_cast<float*>(alpha),
+        tokens, k_heads, v_heads, epsilon);
+  } else
+#endif
+  {
   fused_conv_prepare_temporal4_kernel<80><<<dim3(tokens / 4, head_groups), 256, 0, stream>>>(
       static_cast<const Storage*>(input),
       static_cast<const Storage*>(weight), static_cast<const ConvStorage*>(window),
       static_cast<__half*>(q_out), static_cast<__half*>(k_out), static_cast<__half*>(v_out),
       static_cast<const float*>(decay), static_cast<float*>(alpha),
       tokens, k_heads, v_heads, epsilon);
+  }
   } else {
   fused_conv_prepare_kernel<80><<<dim3(tokens, head_groups), 256, 0, stream>>>(
       static_cast<const Storage*>(input),

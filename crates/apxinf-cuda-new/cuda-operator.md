@@ -371,6 +371,16 @@ D256 attention and the 624/2200 vision schedule are candidates in the existing
 Attention registries. BF16 SwiGLU is the GEMM semantic above. First-prefill GDN
 is `ops::gdn_first_prefill`; it owns both the fixed SM110 launch and the generic
 decomposition, so candidate misses never escape to model code.
+
+The existing fixed Qwen3.5 GDN compatibility path keeps one future input batch
+in registers for disjoint FP16 `conv_prepare` at 4096 tokens, 16 key heads and
+32 value heads on SM101/14 SM. Four-tap accumulation, SiLU, per-part Q/K
+normalization and FP16 boundaries are unchanged; convolution history remains
+FP16 and recurrence remains FP32. The same final-window copy follows the
+kernel. Other dtypes, shapes and devices retain the prior implementation.
+`APXINF_FP16_GDN_CONV_READ_AHEAD=0`, set before first use in a process, selects
+the prior loader. No new semantic, workspace or model API is introduced.
+
 <!-- l3-operator:Conv3d -->
 ### Conv3d
 
