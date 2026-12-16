@@ -576,3 +576,45 @@ Other legal sizes and alignments use the staged pointwise update followed by the
 existing channel normalization kernel. No scratch allocation or persistent
 state is required. CUDA Graph callers retain all bound storage through replay.
 The Norm Spec version is 10; its layout and the GEMM recipe contract are unchanged.
+
+### Fixed FP8 projection compatibility helper
+
+`scaled_gemv` retains the original single-vector contract and also accepts
+2–4 independent activation rows `[M,K]` with BF16 output `[M,N]` over the same
+checkpoint-order FP8 `[N,K]` weight. K is divisible by16. Every row retains the
+scalar pair-accumulation order and warp reduction; the batched kernel shares
+weight loads and conversions. Batched output must be disjoint from both inputs.
+This is a shape extension of the existing fixed building block, with zero
+workspace, no persistent resource and no tuning selection; model phases own
+Graph capture. The separate general GEMM numerical policy is unchanged.
+
+### Fixed dynamic FP8 attention numerical policy
+
+`qwen35_dynamic_decode_attention_with_numerics` accepts the existing causal
+1–4 BF16 query rows, optional sigmoid gate, dynamic E4M3 K/V with per-token/head
+FP32 scales, and caller-owned `[rows*16,max_splits]` statistics/PV scratch.
+`Qwen35DecodeNumerics::Default` retains the existing wrappers' behavior.
+`ScalarOrder` retains each row's selected scalar reduction and BF16 rounding
+boundaries. The native backend owns grouping, tile/split boundaries and
+shared-memory eligibility, including exact smaller-row execution when needed.
+It also retains explicitly selected alternative scalar kernels. No new
+persistent allocation, recipe, model input inspection or Graph ownership is
+introduced. Dynamic decode Spec 4 carries this numerical policy; old Spec
+layouts are rejected. Graph callers retain the same input/output/scratch leases.
+
+
+### Scalar-order causal BF16 KV attention
+
+`kv_cache_attention_scalar_order` accepts batch-one, static causal right-aligned
+BF16 queries with one to four rows and Flexible numerics. It validates the full
+input/output ranges and aliases before enqueue. Each row observes only its own
+KV prefix. The backend groups rows only when their actual scalar recipe has a
+qualified identical reduction profile; other shapes, devices or recipe profiles
+retain independent M1 executions. Provider selection and grouping stay behind
+this semantic boundary. Dynamic metadata and incompatible semantics are rejected.
+Grouped children have separate v9 numerical-policy recipe keys, prepared before
+Graph capture; the existing numerical policies keep their exact parent recipes.
+ExecutionSession and captured graphs retain native resources and original tensor
+storage. This API preserves scalar arithmetic; support alone is not a performance
+claim. Exact API/changed-input Graph tests and frozen model output validation are
+required before promoting a candidate.

@@ -179,8 +179,9 @@ pub(crate) fn project_static_fp8_prequantized(
     quantized: &Tensor,
     output: &mut Tensor,
     rows: usize,
+    scalar_projection_order: bool,
 ) -> Result<()> {
-    if rows == 1 {
+    if rows == 1 || ((2..=4).contains(&rows) && scalar_projection_order) {
         ops::scaled_gemv(ctx, &weight.weight, quantized, output, weight.alpha)
     } else {
         let mut args = ops::GemmArgs::new(quantized, &weight.transposed, output);
@@ -197,9 +198,23 @@ pub(crate) fn project_static_fp8(
     quantized: &Tensor,
     output: &mut Tensor,
     rows: usize,
+    scalar_projection_order: bool,
 ) -> Result<()> {
     quantize_static_fp8(ctx, input, quantized, weight.input_scale)?;
-    project_static_fp8_prequantized(ctx, weight, quantized, output, rows)
+    project_static_fp8_prequantized(ctx, weight, quantized, output, rows, scalar_projection_order)
+}
+
+// Image verification retains the established BF16 gate reductions before
+// forming recurrent or shared-expert gates, while batching independent rows.
+fn project_bf16_gate(
+    ctx: &CudaContext, input: &Tensor, weight: &Tensor, output: &mut Tensor,
+    rows: usize, scalar_order: bool,
+) -> Result<()> {
+    let mut args = ops::GemmArgs::new(input, weight, output);
+    if scalar_order && rows > 1 {
+        args.policy.numerics = ops::GemmNumerics::LegacyCublas;
+    }
+    ops::gemm(ctx, args)
 }
 
 /// Stable, capture-compatible scratch for one base routed-MoE invocation.
@@ -222,6 +237,7 @@ pub struct BaseMoeScratch {
     assignment_output: Tensor,
     shared_output: Tensor,
     shared_gate_logits: Tensor,
+    pub(super) scalar_projection_order: bool,
     output: Tensor,
     /// Per-expert gate+up interleaved workspace.  The first half is gate output,
     /// the second half is up output; `ops::swiglu` consumes this layout.
@@ -294,6 +310,7 @@ impl BaseMoeScratch {
             assignment_output: zeros(ctx, vec![routes, hidden], DType::BF16)?,
             shared_output: zeros(ctx, vec![tokens, hidden], DType::BF16)?,
             shared_gate_logits: zeros(ctx, vec![tokens, 1], DType::BF16)?,
+            scalar_projection_order: false,
             output: zeros(ctx, vec![tokens, hidden], DType::BF16)?,
             expert_fused: (nvfp4_ok || edge_ok)
                 .then(|| zeros(ctx, vec![quant_rows, 2 * intermediate], DType::BF16))
@@ -434,14 +451,8 @@ impl BaseMoeScratch {
                 },
             )?;
             self.run_shared_nvfp4(ctx, weights, input)?;
-            ops::gemm(
-                ctx,
-                ops::GemmArgs::new(
-                    input,
-                    &weights.shared_expert_gate.weight,
-                    &mut self.shared_gate_logits,
-                ),
-            )?;
+            project_bf16_gate(ctx, input, &weights.shared_expert_gate.weight,
+                    &mut self.shared_gate_logits, self.tokens, self.scalar_projection_order)?;
             let shared_gate_logits =
                 view(&self.shared_gate_logits, vec![self.tokens], DType::BF16)?;
             return ops::routed_moe_add_shared(
@@ -823,14 +834,8 @@ impl BaseMoeScratch {
                 },
             )?;
         }
-        ops::gemm(
-            ctx,
-            ops::GemmArgs::new(
-                input,
-                &weights.shared_expert_gate.weight,
-                &mut self.shared_gate_logits,
-            ),
-        )?;
+        project_bf16_gate(ctx, input, &weights.shared_expert_gate.weight,
+                    &mut self.shared_gate_logits, self.tokens, self.scalar_projection_order)?;
         let shared_gate_logits = view(&self.shared_gate_logits, vec![self.tokens], DType::BF16)?;
         ops::routed_moe_combine(
             ctx,
@@ -927,14 +932,8 @@ impl BaseMoeScratch {
             },
             |state| {
                 state.run_shared_nvfp4(ctx, weights, input)?;
-                ops::gemm(
-                    ctx,
-                    ops::GemmArgs::new(
-                        input,
-                        &weights.shared_expert_gate.weight,
-                        &mut state.shared_gate_logits,
-                    ),
-                )
+                project_bf16_gate(ctx, input, &weights.shared_expert_gate.weight,
+                    &mut state.shared_gate_logits, state.tokens, state.scalar_projection_order)
             },
         )?;
         if !captured {
@@ -1390,6 +1389,8 @@ impl GdnState {
 /// `convolved_qkv`/`core_output`, so those stay regardless.
 #[derive(Debug)]
 pub struct GdnScratch {
+    // Verifier arithmetic is a profile property; prompt tails retain ordinary GEMM.
+    pub(super) scalar_projection_order: bool,
     fp8_qkv_input: Tensor,
     fp8_z_input: Tensor,
     fp8_output_input: Tensor,
@@ -1429,6 +1430,7 @@ impl GdnScratch {
         ];
         let workspace_bytes = ops::gdn_prefill_workspace_bytes(ops::QWEN35_GDN_VALUE_HEADS, 1);
         Ok(Self {
+            scalar_projection_order: false,
             fp8_qkv_input: zeros(ctx, vec![tokens, hidden], DType::F8E4M3)?,
             fp8_z_input: zeros(ctx, vec![tokens, hidden], DType::F8E4M3)?,
             fp8_output_input: zeros(
@@ -1627,6 +1629,7 @@ impl GdnScratch {
             &self.fp8_qkv_input,
             &mut self.projected_qkv,
             self.tokens,
+            self.scalar_projection_order,
         )
     }
 
@@ -1645,12 +1648,14 @@ impl GdnScratch {
             &self.fp8_z_input,
             &mut self.z,
             self.tokens,
+            self.scalar_projection_order,
         )?;
         for (weight, output) in [
             (&weights.in_proj_a.weight, &mut self.a),
             (&weights.in_proj_b.weight, &mut self.b),
         ] {
-            ops::gemm(ctx, ops::GemmArgs::new(input, weight, output))?;
+            project_bf16_gate(ctx, input, weight, output, self.tokens,
+                self.scalar_projection_order)?;
         }
         Ok(())
     }
@@ -1741,6 +1746,7 @@ impl GdnScratch {
             &self.fp8_output_input,
             &mut self.output,
             self.tokens,
+            self.scalar_projection_order,
         )
     }
 
@@ -2101,3 +2107,118 @@ impl GdnStateCheckpoints {
 #[cfg(test)]
 #[path = "forward_ffn_fork_tests.rs"]
 mod ffn_fork_tests;
+
+#[cfg(test)]
+mod gdn_gate_tests {
+    use super::*;
+    use half::bf16;
+
+    fn values(count: usize, seed: u64) -> Vec<bf16> {
+        let mut state = seed;
+        (0..count).map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let mantissa = ((state >> 16) & 2047) as f32 - 1024.0;
+            let exponent = ((state >> 40) & 15) as i32 - 16;
+            bf16::from_f32(mantissa * 2.0f32.powi(exponent))
+        }).collect()
+    }
+
+    fn bits(tensor: &Tensor) -> std::result::Result<Vec<u16>, Box<dyn std::error::Error>> {
+        Ok(transfers::to_cpu(tensor)?.as_bf16()?.iter().map(|v| v.to_bits()).collect())
+    }
+
+    fn gate_projection_contract(
+        allow_online_tune: bool, columns: usize,
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let tuning = std::path::PathBuf::from(
+            std::env::var_os("APXINF_QWEN35_PARITY_TUNING_DIR").expect("strict recipe directory"));
+        std::env::set_var("APXINF_REQUIRE_RECIPES", if allow_online_tune { "0" } else { "1" });
+        let ctx = CudaContext::new_with_options(0, allow_online_tune, Some(&tuning))?;
+        let hidden = 2_048;
+        let weight = transfers::to_cuda_on_stream(&ctx,
+            Tensor::from_bf16(vec![hidden,columns], &values(hidden*columns, 0x6d42b139))?)?;
+        let weight_before = bits(&weight)?;
+        let mut ordinary_differences = 0usize;
+        for rows in 2..=4 {
+            let input = transfers::to_cuda_on_stream(&ctx,
+                Tensor::from_bf16(vec![rows,hidden], &values(rows*hidden, 0x12345+rows as u64))?)?;
+            let mut output = zeros(&ctx, vec![rows,columns], DType::BF16)?;
+            let mut expected = zeros(&ctx, vec![rows,columns], DType::BF16)?;
+            let mut ordinary = zeros(&ctx, vec![rows,columns], DType::BF16)?;
+            for seed in 1..=32 {
+                transfers::copy_cpu_to_cuda_on_stream(&ctx,
+                    Tensor::from_bf16(vec![rows,hidden], &values(rows*hidden, seed+0x9e3779b9))?, &input)?;
+                let before = bits(&input)?;
+                for row in 0..rows {
+                    let a=tensor_row_view(&input,row,hidden,vec![1,hidden],DType::BF16)?;
+                    let mut scalar=zeros(&ctx,vec![1,columns],DType::BF16)?;
+                    ops::gemm(&ctx,ops::GemmArgs::new(&a,&weight,&mut scalar))?;
+                    let y=tensor_row_view(&expected,row,columns,vec![1,columns],DType::BF16)?;
+                    ops::copy_tensor(&ctx,&scalar,&y)?;
+                }
+                project_bf16_gate(&ctx,&input,&weight,&mut output,rows,true)?;
+                assert_eq!(bits(&output)?,bits(&expected)?,"rows={rows},seed={seed}");
+                assert_eq!(bits(&input)?,before,"projection input readonly");
+                if rows==4 {
+                    project_bf16_gate(&ctx,&input,&weight,&mut ordinary,rows,false)?;
+                    ordinary_differences += bits(&ordinary)?.iter().zip(bits(&expected)?)
+                        .filter(|(a,b)| **a!=*b).count();
+                }
+            }
+            let session=ops::ExecutionSession::with_capacity(32*1024*1024,ctx.device_id())?;
+            ops::prepare_with_session(&session,||
+                project_bf16_gate(&ctx,&input,&weight,&mut output,rows,true))?;
+            let graph=apxinf_cuda_new::capture(&ctx,||ops::with_session(&session,||
+                project_bf16_gate(&ctx,&input,&weight,&mut output,rows,true)))?;
+            drop(session);
+            for seed in [0x72561,0xcadfe] {
+                transfers::copy_cpu_to_cuda_on_stream(&ctx,
+                    Tensor::from_bf16(vec![rows,hidden],&values(rows*hidden,seed))?,&input)?;
+                let before=bits(&input)?;
+                graph.replay()?;
+                for row in 0..rows {
+                    let a=tensor_row_view(&input,row,hidden,vec![1,hidden],DType::BF16)?;
+                    let mut scalar=zeros(&ctx,vec![1,columns],DType::BF16)?;
+                    ops::gemm(&ctx,ops::GemmArgs::new(&a,&weight,&mut scalar))?;
+                    let y=tensor_row_view(&expected,row,columns,vec![1,columns],DType::BF16)?;
+                    ops::copy_tensor(&ctx,&scalar,&y)?;
+                }
+                assert_eq!(bits(&output)?,bits(&expected)?,"changed-input Graph,rows={rows}");
+                assert_eq!(bits(&input)?,before,"Graph input readonly");
+            }
+        }
+        assert_eq!(bits(&weight)?,weight_before,"gate weights readonly");
+        println!("{}",serde_json::json!({"scalar_order_rows":[2,3,4],"eager_inputs_per_rows":32,
+            "columns":columns,"changed_graph_inputs_per_rows":2,"scalar_bits_exact":true,"inputs_weights_readonly":true,
+            "ordinary_m4_different_values":ordinary_differences,"performance_result":false}));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "exclusive CUDA device with strict prepared BF16 M1/M4 GDN gate recipes"]
+    fn scalar_order_gate_rows_match_scalar_and_changed_graph(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        gate_projection_contract(false, ops::QWEN35_GDN_VALUE_HEADS)
+    }
+
+    #[test]
+    #[ignore = "exclusive CUDA device with strict prepared BF16 shared-expert gate recipes"]
+    fn scalar_order_shared_gate_rows_match_scalar_and_changed_graph(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        gate_projection_contract(false, 1)
+    }
+
+    #[test]
+    #[ignore = "RECIPE PREPARATION ONLY: explicit scalar-order gate geometries, no quality/performance acceptance"]
+    fn prepare_scalar_order_gate_recipes(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let args: Vec<String> = std::env::args().collect();
+        let name = "qwen35moe::forward::gdn_gate_tests::prepare_scalar_order_gate_recipes";
+        assert!(args.iter().any(|v| v == "--exact") && args.iter().any(|v| v == name)
+            && args.iter().any(|v| v == "--ignored") && args.iter().any(|v| v == "--test-threads=1"));
+        gate_projection_contract(true, ops::QWEN35_GDN_VALUE_HEADS)?;
+        gate_projection_contract(true, 1)
+    }
+}

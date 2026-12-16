@@ -51,10 +51,10 @@ apxinf_status_t apxinf_bf16_gemv(const void* activation, const void* weight,
                                  void* output, int64_t n, int64_t k,
                                  apxinf_cuda_stream_t stream);
 
-/* Single-token FP8 projection over a [N, K] weight -- the checkpoint's own
+/* One to four independent FP8 projections over a [N, K] weight -- the checkpoint's own
    orientation, so no transpose is needed. */
 apxinf_status_t apxinf_fp8_gemv(const void* weight, const void* activation,
-                                void* output, int64_t n, int64_t k,
+                                void* output, int64_t n, int64_t k, int64_t rows,
                                 float alpha, apxinf_cuda_stream_t stream);
 
 /* Single-token NVFP4 projection. Scales are plain row-major [rows, K/16] --

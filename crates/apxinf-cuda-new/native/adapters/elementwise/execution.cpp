@@ -177,16 +177,20 @@ extern "C" apxinf_status_t apxinf_bf16_gemv(
 extern "C" apxinf_status_t apxinf_fp8_gemv(const void* weight,
                                            const void* activation,
                                            void* output, int64_t n, int64_t k,
-                                           float alpha,
+                                           int64_t rows, float alpha,
                                            apxinf_cuda_stream_t stream) {
   return abi_boundary([&] {
     if (weight == nullptr || activation == nullptr || output == nullptr ||
         !valid_extent(n) || !valid_extent(k)) {
       throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "invalid FP8 GEMV arguments");
     }
+    if (rows < 1 || rows > 4 || (rows > 1 &&
+        ((reinterpret_cast<uintptr_t>(weight) | reinterpret_cast<uintptr_t>(activation)) & 15u))) {
+      throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "invalid FP8 GEMV row extent or alignment");
+    }
     check(apxinf::cuda_new::mlp_ops::fp8_gemv(weight, activation, output,
                                           static_cast<int>(n),
-                                          static_cast<int>(k), alpha,
+                                          static_cast<int>(k), static_cast<int>(rows), alpha,
                                           static_cast<cudaStream_t>(stream)),
           "FP8 GEMV");
   });

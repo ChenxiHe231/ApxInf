@@ -13,6 +13,24 @@ fn zeros(ctx: &CudaContext, shape: Vec<usize>, dtype: DType) -> Tensor {
     .unwrap()
 }
 
+fn guarded_test_tensor(
+    ctx: &CudaContext, shape: Vec<usize>, dtype: DType, guarded: bool,
+) -> (Tensor, Vec<Tensor>) {
+    if !guarded { return (zeros(ctx, shape, dtype), Vec::new()) }
+    let elements: usize = shape.iter().product();
+    let bytes = dtype.size_in_bytes();
+    let backing = zeros(ctx, vec![elements + 64], dtype);
+    let buffer = CudaBuffer::from_tensor(&backing).unwrap();
+    buffer.fill_async(0x4a, ctx.stream()).unwrap();
+    let output = buffer.view(32 * bytes, elements * bytes).unwrap()
+        .as_tensor(Shape::new(shape), dtype).unwrap();
+    let guards = [0, (elements + 32) * bytes].map(|offset| {
+        buffer.view(offset, 32 * bytes).unwrap()
+            .as_tensor(Shape::new(vec![32]), dtype).unwrap()
+    });
+    (output, guards.into_iter().collect())
+}
+
 // Pageable cudaMemcpy may return before its DMA reaches device memory, while
 // kernels run on the context's non-blocking stream. The device-synchronizing
 // readback orders the upload before any later stream work and verifies it.
@@ -712,6 +730,7 @@ fn check_dynamic_multi_row_matches_single_row_decode(
     tokens: usize,
     row_counts: std::ops::RangeInclusive<usize>,
     valid_lengths: &[usize],
+    exact: bool,
 ) {
     let ctx = CudaContext::new(0).unwrap();
     let kh = patterned_bf16(tokens * 512, 37, 251, 96.0);
@@ -729,31 +748,72 @@ fn check_dynamic_multi_row_matches_single_row_decode(
         value_scales: &vs,
     };
     ops::qwen35_dynamic_kv_append(&ctx, tokens, 0, &key, &value, cache()).unwrap();
+    let cache_before = exact.then(|| [&kc, &vc, &ks, &vs].map(|tensor| {
+        transfers::to_cpu(tensor).unwrap().storage().as_cpu().unwrap().to_vec()
+    }));
     let splits = ops::qwen35_dynamic_decode_max_splits(tokens).unwrap();
     let qh = patterned_bf16(4 * 4096, 29, 239, 64.0);
     let run = |rows: usize, valid: usize, q: &[bf16]| -> Vec<f32> {
         let query =
             ordered_to_cuda(&Tensor::from_bf16(vec![rows, 16, 256], q).unwrap(), 0).unwrap();
-        let pm = zeros(&ctx, vec![rows * 16, splits], DType::F32);
-        let ps = zeros(&ctx, vec![rows * 16, splits], DType::F32);
-        let po = zeros(&ctx, vec![rows * 16, splits, 256], DType::F32);
-        let out = zeros(&ctx, vec![rows, 16, 256], DType::BF16);
-        ops::qwen35_dynamic_decode_attention(
-            &ctx,
-            valid,
-            &query,
-            cache(),
-            ops::Qwen35DynamicDecodeScratch {
+        let (pm, mut guards) = guarded_test_tensor(&ctx, vec![rows * 16, splits], DType::F32, exact);
+        let (ps, tail) = guarded_test_tensor(&ctx, vec![rows * 16, splits], DType::F32, exact);
+        guards.extend(tail);
+        let (po, tail) = guarded_test_tensor(&ctx, vec![rows * 16, splits, 256], DType::F32, exact);
+        guards.extend(tail);
+        let (out, tail) = guarded_test_tensor(&ctx, vec![rows, 16, 256], DType::BF16, exact);
+        guards.extend(tail);
+        let gate_values: Vec<_> = if exact {
+            // A scalar slice must receive the same gate as its row in the
+            // pair, independently of that row's offset in the full tensor.
+            let values = [-80.0, -8.0, -1.0, 0.0, 1.0, 8.0, 80.0];
+            q.iter().map(|value| bf16::from_f32(values[usize::from(value.to_bits()) % values.len()])).collect()
+        } else { Vec::new() };
+        let gate = exact.then(|| ordered_to_cuda(
+            &Tensor::from_bf16(vec![rows, 16, 256], &gate_values).unwrap(), 0).unwrap());
+        let decode = || {
+            let scratch = ops::Qwen35DynamicDecodeScratch {
                 partial_max: &pm,
                 partial_sum: &ps,
                 partial_output: &po,
-            },
-            &out,
-        )
-        .unwrap();
+            };
+            if let Some(gate) = &gate {
+                if exact {
+                    ops::qwen35_dynamic_decode_attention_with_numerics(
+                        &ctx, valid, &query, Some(gate), cache(), scratch, &out,
+                        ops::Qwen35DecodeNumerics::ScalarOrder,
+                    )
+                } else {
+                    ops::qwen35_dynamic_decode_attention_gated(&ctx, valid, &query, gate, cache(), scratch, &out)
+                }
+            } else {
+                ops::qwen35_dynamic_decode_attention(&ctx, valid, &query, cache(), scratch, &out)
+            }
+        };
+        decode().unwrap();
         ctx.synchronize().unwrap();
-        let out = transfers::to_cpu(&out).unwrap();
-        out.as_bf16().unwrap().iter().map(|v| v.to_f32()).collect()
+        let eager = transfers::to_cpu(&out).unwrap();
+        if exact {
+            let graph = apxinf_cuda_new::capture(&ctx, decode).unwrap();
+            for data in [q.to_vec(), q.iter().rev().copied().collect()] {
+                transfers::copy_cpu_to_cuda_on_stream(&ctx,
+                    Tensor::from_bf16(vec![rows, 16, 256], &data).unwrap(), &query).unwrap();
+                decode().unwrap();
+                let reference = transfers::to_cpu(&out).unwrap();
+                graph.replay().unwrap();
+                let replay = transfers::to_cpu(&out).unwrap();
+                assert_eq!(replay.storage().as_cpu(), reference.storage().as_cpu(),
+                           "Graph must read updated query rows");
+                assert_eq!(transfers::to_cpu(&query).unwrap().as_bf16().unwrap(), &data);
+            }
+            assert_eq!(transfers::to_cpu(gate.as_ref().unwrap()).unwrap().as_bf16().unwrap(), &gate_values);
+            for guard in guards {
+                let guard = transfers::to_cpu(&guard).unwrap();
+                assert!(guard.storage().as_cpu().unwrap().iter().all(|&byte| byte == 0x4a),
+                        "scalar-order output/workspace canary");
+            }
+        }
+        eager.as_bf16().unwrap().iter().map(|v| v.to_f32()).collect()
     };
     for rows in row_counts {
         for valid in std::iter::once(rows).chain(valid_lengths.iter().copied()) {
@@ -761,12 +821,21 @@ fn check_dynamic_multi_row_matches_single_row_decode(
             for r in 0..rows {
                 let one = run(1, valid - rows + 1 + r, &qh[r * 4096..(r + 1) * 4096]);
                 for (i, (got, want)) in all[r * 4096..(r + 1) * 4096].iter().zip(&one).enumerate() {
-                    assert!(
+                    if exact {
+                        assert!(got.is_finite() && want.is_finite());
+                        assert_eq!(got.to_bits(), want.to_bits(),
+                                   "rows={rows} valid={valid} r={r} i={i}");
+                    } else { assert!(
                         got.is_finite() && (got - want).abs() <= 2.0e-2 * want.abs().max(0.05),
                         "rows={rows} valid={valid} r={r} i={i} got={got} want={want}"
-                    );
+                    ); }
                 }
             }
+        }
+    }
+    if let Some(before) = cache_before {
+        for (tensor, original) in [&kc, &vc, &ks, &vs].into_iter().zip(before) {
+            assert_eq!(transfers::to_cpu(tensor).unwrap().storage().as_cpu().unwrap(), original.as_slice());
         }
     }
 }
@@ -777,6 +846,7 @@ fn dynamic_multi_row_matches_single_row_decode() {
         520,
         2..=4,
         &[33, 129, 130, 131, 257, 258, 259, 513, 520],
+        false,
     );
 }
 
@@ -786,8 +856,33 @@ fn dynamic_long_multi_row_matches_single_row_decode() {
         20484,
         4..=4,
         &[16383, 16384, 16385, 20479, 20480, 20484],
+        false,
     );
-    check_dynamic_multi_row_matches_single_row_decode(65537, 4..=4, &[65535, 65536, 65537]);
+    check_dynamic_multi_row_matches_single_row_decode(65537, 4..=4, &[65535, 65536, 65537], false);
+}
+
+#[test]
+#[ignore = "exclusive GPU; default MR kernel, exact scalar alignment and Graph query updates"]
+fn dynamic_pair_rows_match_scalar_bits_and_graph_replay() {
+    assert!(std::env::var_os("APXINF_QWEN35_DECODE_KERNEL").is_none_or(|name| name == "mr"));
+    // The model's separate CPU gate partitions every four-row window. These
+    // eligible pairs straddle neither a 32-token tile nor a native split mode.
+    check_dynamic_multi_row_matches_single_row_decode(
+        54280, 2..=2,
+        &[31, 32, 34, 127, 128, 130, 258, 512, 2200, 8128, 8191, 8192, 8194, 8200, 32768, 54272],
+        true,
+    );
+}
+
+#[test]
+#[ignore = "exclusive GPU; scalar-order1..4 query rows, boundaries and Graph query updates"]
+fn dynamic_scalar_order_rows_match_scalar_bits_and_graph_replay() {
+    check_dynamic_multi_row_matches_single_row_decode(
+        54280, 2..=4,
+        &[31, 32, 33, 34, 127, 128, 129, 130, 258, 512, 2200,
+          8128, 8191, 8192, 8193, 8194, 8200, 32768, 54272],
+        true,
+    );
 }
 
 // Explicit opt-in attention-only timing: dequant+FA2 and direct FP8 use the

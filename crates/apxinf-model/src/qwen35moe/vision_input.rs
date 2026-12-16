@@ -149,6 +149,23 @@ impl ImagePositions {
             prompt: positions,
         })
     }
+    /// A generated text suffix uses equal T/H/W positions with the prompt's
+    /// constant compression offset. Prompt rows retain their original 3D plan.
+    pub(super) fn text_continuation_start(&self, start: usize, rows: usize) -> Result<Option<usize>> {
+        if rows == 0 { return Err(invalid("image continuation needs nonzero rows")); }
+        if start < self.prompt.len() { return Ok(None); }
+        let last = start.checked_add(rows - 1)
+            .ok_or_else(|| invalid("image continuation position overflow"))?;
+        let shifted = |position: usize| {
+            i64::try_from(position).ok().and_then(|p| p.checked_add(self.delta))
+                .and_then(|p| i32::try_from(p).ok()).filter(|p| *p >= 0)
+                .ok_or_else(|| invalid("image continuation exceeds nonnegative i32 positions"))
+        };
+        let first = shifted(start)?;
+        shifted(last)?;
+        Ok(Some(first as usize))
+    }
+
     /// Token-major positions for shifted MTP teacher forcing and draft rows.
     pub fn token_major_values(&self, start: usize, tokens: usize) -> Result<Vec<i32>> {
         let values = self.values(start, tokens)?;
@@ -234,6 +251,40 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn image_continuation_matches_all_axes_of_frozen_processor_plans() {
+        #[derive(Deserialize)]
+        struct Input { tokens: Vec<u32>, grids: Vec<[u32; 3]> }
+        for source in [
+            include_str!("../../tests/fixtures/qwen35-image-positions.json"),
+            include_str!("../../tests/fixtures/qwen35-multi-image-positions.json"),
+        ] {
+            let input: Input = serde_json::from_str(source).unwrap();
+            let plan = ImagePositions::new(&input.tokens, &input.grids).unwrap();
+            assert_eq!(plan.text_continuation_start(input.tokens.len()-1, 4).unwrap(), None);
+            for offset in [0, 1, 63, 8192, 54000] {
+                for rows in [1, 2, 3, 4] {
+                    let start = input.tokens.len()+offset;
+                    let first = plan.text_continuation_start(start, rows).unwrap().unwrap();
+                    let expected: Vec<i32> = (0..3).flat_map(|_| (first..first+rows).map(|v| v as i32)).collect();
+                    assert_eq!(plan.values(start,rows).unwrap(), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn image_continuation_checks_integer_bounds_before_using_a_position_view() {
+        let plan = ImagePositions { prompt: vec![], delta: 0 };
+        assert!(plan.text_continuation_start(0, 0).is_err());
+        assert!(plan.text_continuation_start(usize::MAX, 4).is_err());
+        assert_eq!(plan.text_continuation_start(i32::MAX as usize-3,4).unwrap(), Some(i32::MAX as usize-3));
+        assert!(plan.text_continuation_start(i32::MAX as usize-2,4).is_err());
+        let negative = ImagePositions { prompt: vec![], delta: -8 };
+        assert!(negative.text_continuation_start(7, 1).is_err());
+        assert_eq!(negative.text_continuation_start(8,4).unwrap(), Some(0));
     }
 
     #[test]

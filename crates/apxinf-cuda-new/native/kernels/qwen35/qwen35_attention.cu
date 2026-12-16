@@ -15,6 +15,7 @@
 #include <math_constants.h>
 #include <mma.h>
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <climits>
@@ -1385,9 +1386,10 @@ __device__ __forceinline__ void e4m3x4_to_bf16(unsigned int w, uint2& out) {
   out.y = *reinterpret_cast<unsigned int*>(&b);
 }
 constexpr int kMrTile = 32, kMrLd = 264, kMrPld = 40;
-template <int kSplit, int kRows, bool kUnitDraft = false> constexpr size_t mr_smem() {
+template <int kSplit, int kRows, bool kUnitDraft = false, bool kScalarOrder = false> constexpr size_t mr_smem() {
   constexpr int MP = (kRows * 8 + 15) / 16 * 16;
-  constexpr size_t parts = 2 * MP * kMrPld * 2 > 8192 ? 2 * MP * kMrPld * 2 : 8192;
+  constexpr size_t qk = kScalarOrder ? 8192 * (MP / 16) : 8192;
+  constexpr size_t parts = 2 * MP * kMrPld * 2 > qk ? 2 * MP * kMrPld * 2 : qk;
   return size_t(MP) * kMrLd * 2 + size_t(kMrTile) * kMrLd * 2 + size_t(MP) * (kSplit + 4) * 4 + parts + (kUnitDraft ? 0 : 2 * kSplit * 4) + MP * 4;
 }
 __device__ __forceinline__ void mr_load(const __nv_fp8_e4m3* base, int first, int count, int kv, uint4* r) {
@@ -1410,7 +1412,7 @@ __device__ __forceinline__ void mr_store(__nv_bfloat16* kvs, const uint4* r) {
     dst[1] = make_uint4(o[2].x, o[2].y, o[3].x, o[3].y);
   }
 }
-template <int kSplit, int kRows, bool kUnitDraft = false>
+template <int kSplit, int kRows, bool kUnitDraft = false, bool kScalarOrder = false>
 __global__ __launch_bounds__(256) void dynamic_mr_kernel(
     const __nv_bfloat16* __restrict__ query, const __nv_fp8_e4m3* __restrict__ key_cache,
     const __nv_fp8_e4m3* __restrict__ value_cache, const float* __restrict__ key_scales,
@@ -1418,7 +1420,8 @@ __global__ __launch_bounds__(256) void dynamic_mr_kernel(
     float* __restrict__ partial_sum, float* __restrict__ partial_output,
     int valid_tokens, int max_splits) {
   namespace wmma = nvcuda::wmma;
-  constexpr int M = kRows * 8, MP = (M + 15) / 16 * 16, MT = MP / 16, NT = MT * 2, NP = 8 / NT;
+  constexpr int M = kRows * 8, MP = (M + 15) / 16 * 16, MT = MP / 16;
+  constexpr int NT = kScalarOrder ? 2 : MT * 2, NP = 8 / NT;
   constexpr int SLD = kSplit + 4;
   extern __shared__ __align__(128) unsigned char sm[];
   auto* q = reinterpret_cast<__nv_bfloat16*>(sm);
@@ -1426,7 +1429,8 @@ __global__ __launch_bounds__(256) void dynamic_mr_kernel(
   auto* sc = reinterpret_cast<float*>(kvs + kMrTile * kMrLd);
   auto* pr = reinterpret_cast<__nv_bfloat16*>(sc + MP * SLD);
   auto* red = reinterpret_cast<float*>(pr);
-  constexpr int kPartBytes = 2 * MP * kMrPld * 2 > 8192 ? 2 * MP * kMrPld * 2 : 8192;
+  constexpr int kQkBytes = kScalarOrder ? 8192 * MT : 8192;
+  constexpr int kPartBytes = 2 * MP * kMrPld * 2 > kQkBytes ? 2 * MP * kMrPld * 2 : kQkBytes;
   auto* ks = reinterpret_cast<float*>(reinterpret_cast<unsigned char*>(pr) + kPartBytes);
   auto* vs = ks + kSplit;
   auto* wsc = kUnitDraft ? ks : vs + kSplit;
@@ -1454,7 +1458,24 @@ __global__ __launch_bounds__(256) void dynamic_mr_kernel(
     if (tile + 1 < tiles) mr_load(key_cache, begin + t0 + kMrTile, min(kMrTile, count - t0 - kMrTile), kv, reg);
     else mr_load(value_cache, begin, min(kMrTile, count), kv, reg);
     __syncthreads();
-    {
+    if constexpr (kScalarOrder) {
+      // Keep scalar's four K partitions for every independent query tile.
+      const int nt = warp % 2, kp = warp / 2;
+#pragma unroll
+      for (int mt = 0; mt < MT; ++mt) {
+        wmma::fragment<wmma::matrix_a, 16, 16, 16, __nv_bfloat16, wmma::row_major> a;
+        wmma::fragment<wmma::matrix_b, 16, 16, 16, __nv_bfloat16, wmma::col_major> b;
+        wmma::fragment<wmma::accumulator, 16, 16, 16, float> c;
+        wmma::fill_fragment(c, 0.0F);
+#pragma unroll
+        for (int d = kp * 64; d < (kp + 1) * 64; d += 16) {
+          wmma::load_matrix_sync(a, q + mt * 16 * kMrLd + d, kMrLd);
+          wmma::load_matrix_sync(b, kvs + nt * 16 * kMrLd + d, kMrLd);
+          wmma::mma_sync(c, a, b, c);
+        }
+        wmma::store_matrix_sync(red + (mt * 8 + warp) * 256, c, 16, wmma::mem_row_major);
+      }
+    } else {
       const int ot = warp % NT, kp = warp / NT, mt = ot >> 1, nt = ot & 1;
       wmma::fragment<wmma::matrix_a, 16, 16, 16, __nv_bfloat16, wmma::row_major> a;
       wmma::fragment<wmma::matrix_b, 16, 16, 16, __nv_bfloat16, wmma::col_major> b;
@@ -1473,7 +1494,13 @@ __global__ __launch_bounds__(256) void dynamic_mr_kernel(
       const int m = e >> 5, tok = e & 31, ot = (m >> 4) * 2 + (tok >> 4), idx = (m & 15) * 16 + (tok & 15);
       float s = 0.0F;
 #pragma unroll
-      for (int kp = 0; kp < NP; ++kp) s += red[(kp * NT + ot) * 256 + idx];
+      for (int kp = 0; kp < NP; ++kp) {
+        if constexpr (kScalarOrder) {
+          s += red[((m >> 4) * 8 + kp * 2 + (tok >> 4)) * 256 + idx];
+        } else {
+          s += red[(kp * NT + ot) * 256 + idx];
+        }
+      }
       sc[m * SLD + t0 + tok] = (kUnitDraft ? s : s * ks[t0 + tok]) * 0.0625F;
     }
   }
@@ -1565,17 +1592,17 @@ __global__ __launch_bounds__(256) void dynamic_mr_kernel(
   }
 }
 
-template <int kSplit, int kRows>
+template <int kSplit, int kRows, bool kScalarOrder = false>
 void launch_dynamic_mr(const apxinf_qwen35_dynamic_decode_spec_t& spec,
                        const apxinf_qwen35_dynamic_decode_bindings_t& bindings,
                        cudaStream_t stream, int num_splits) {
   static const cudaError_t attribute = cudaFuncSetAttribute(
-      dynamic_mr_kernel<kSplit, kRows>,
+      dynamic_mr_kernel<kSplit, kRows, false, kScalarOrder>,
       cudaFuncAttributeMaxDynamicSharedMemorySize,
-      static_cast<int>(mr_smem<kSplit, kRows>()));
+      static_cast<int>(mr_smem<kSplit, kRows, false, kScalarOrder>()));
   apxinf::framework::check_cuda(attribute);
-  dynamic_mr_kernel<kSplit, kRows>
-      <<<dim3(num_splits, kKvHeads), 256, mr_smem<kSplit, kRows>(), stream>>>(
+  dynamic_mr_kernel<kSplit, kRows, false, kScalarOrder>
+      <<<dim3(num_splits, kKvHeads), 256, mr_smem<kSplit, kRows, false, kScalarOrder>(), stream>>>(
           static_cast<const __nv_bfloat16*>(bindings.query),
           static_cast<const __nv_fp8_e4m3*>(bindings.key_cache),
           static_cast<const __nv_fp8_e4m3*>(bindings.value_cache),
@@ -1595,8 +1622,14 @@ void launch_dynamic_mr_rows(const apxinf_qwen35_dynamic_decode_spec_t& spec,
   switch (spec.rows) {
     case 1: return launch_dynamic_mr<kSplit, 1>(spec, bindings, stream, num_splits);
     case 2: return launch_dynamic_mr<kSplit, 2>(spec, bindings, stream, num_splits);
-    case 3: return launch_dynamic_mr<kSplit, 3>(spec, bindings, stream, num_splits);
-    default: return launch_dynamic_mr<kSplit, 4>(spec, bindings, stream, num_splits);
+    case 3:
+      if (spec.numerics == APXINF_QWEN35_DYNAMIC_DECODE_SCALAR_ORDER)
+        return launch_dynamic_mr<kSplit, 3, true>(spec, bindings, stream, num_splits);
+      return launch_dynamic_mr<kSplit, 3>(spec, bindings, stream, num_splits);
+    default:
+      if (spec.numerics == APXINF_QWEN35_DYNAMIC_DECODE_SCALAR_ORDER)
+        return launch_dynamic_mr<kSplit, 4, true>(spec, bindings, stream, num_splits);
+      return launch_dynamic_mr<kSplit, 4>(spec, bindings, stream, num_splits);
   }
 }
 
@@ -1798,6 +1831,7 @@ bool valid_dynamic_decode_spec(
       (static_cast<uint64_t>(spec.valid_tokens) + APXINF_QWEN35_MIN_DECODE_SPLIT_TOKENS - 1) /
       APXINF_QWEN35_MIN_DECODE_SPLIT_TOKENS;
   return spec.version == APXINF_QWEN35_DYNAMIC_DECODE_SPEC_VERSION &&
+         spec.numerics <= APXINF_QWEN35_DYNAMIC_DECODE_SCALAR_ORDER &&
          spec.rows > 0 && spec.rows <= APXINF_QWEN35_DYNAMIC_DECODE_MAX_ROWS &&
          spec.valid_tokens >= spec.rows && spec.valid_tokens <= spec.cache_capacity &&
          spec.cache_capacity <= INT_MAX && spec.max_splits > 0 &&
@@ -2089,22 +2123,11 @@ apxinf_status_t qwen35_dynamic_kv_prepare(
   });
 }
 
-apxinf_status_t qwen35_dynamic_decode_attention(
-    apxinf_runtime_t runtime, const apxinf_qwen35_dynamic_decode_spec_t* spec,
-    const apxinf_qwen35_dynamic_decode_bindings_t* bindings) {
-  return apxinf::framework::abi_boundary([&] {
-    if (runtime == nullptr || spec == nullptr || bindings == nullptr ||
-        !valid_dynamic_decode_spec(*spec) ||
-        !valid_dynamic_decode_bindings(*bindings)) {
-      throw Failure(APXINF_STATUS_INVALID_ARGUMENT,
-                    "invalid Qwen3.5 dynamic FP8 decode arguments");
-    }
-    apxinf::framework::check_cuda(cudaSetDevice(runtime->device));
-    auto stream = static_cast<cudaStream_t>(bindings->stream);
-    const auto& options = decode_options();
-    if (options.error) {
-      throw Failure(APXINF_STATUS_INVALID_ARGUMENT, options.error);
-    }
+// One causal group; ScalarOrder grouping is decided by the native boundary.
+static void enqueue_dynamic_decode_group(
+    const apxinf_qwen35_dynamic_decode_spec_t* spec,
+    const apxinf_qwen35_dynamic_decode_bindings_t* bindings,
+    cudaStream_t stream, const DecodeOptions& options) {
     // Short prefixes need more CTAs to fill the device. Long prefixes default
     // to 256-token splits, with process-level alternatives for device tuning.
     const int split_tokens =
@@ -2159,6 +2182,66 @@ apxinf_status_t qwen35_dynamic_decode_attention(
         static_cast<__nv_bfloat16*>(bindings->output), num_splits,
         spec->max_splits);
     apxinf::framework::check_cuda(cudaGetLastError());
+}
+
+apxinf_status_t qwen35_dynamic_decode_attention(
+    apxinf_runtime_t runtime, const apxinf_qwen35_dynamic_decode_spec_t* spec,
+    const apxinf_qwen35_dynamic_decode_bindings_t* bindings) {
+  return apxinf::framework::abi_boundary([&] {
+    if (runtime == nullptr || spec == nullptr || bindings == nullptr ||
+        !valid_dynamic_decode_spec(*spec) ||
+        !valid_dynamic_decode_bindings(*bindings)) {
+      throw Failure(APXINF_STATUS_INVALID_ARGUMENT,
+                    "invalid Qwen3.5 dynamic FP8 decode arguments");
+    }
+    apxinf::framework::check_cuda(cudaSetDevice(runtime->device));
+    auto stream = static_cast<cudaStream_t>(bindings->stream);
+    const auto& options = decode_options();
+    if (options.error) {
+      throw Failure(APXINF_STATUS_INVALID_ARGUMENT, options.error);
+    }
+    if (spec->numerics == APXINF_QWEN35_DYNAMIC_DECODE_SCALAR_ORDER && spec->rows > 1) {
+      const uint32_t start = spec->valid_tokens - spec->rows;
+      for (uint32_t row = 0; row < spec->rows;) {
+        // Each row keeps the scalar tile count and split schedule. Explicit
+        // alternative scalar kernels retain one-row execution.
+        uint32_t count = options.kernel == DecodeKernel::MultiRow
+            ? std::min(spec->rows - row, 32u - ((start + row) % 32u)) : 1u;
+        if (count > 2) {
+          // Device metadata only: larger query tiles must fit the device's
+          // opt-in shared-memory budget. Otherwise retain the exact MR2 path.
+          static thread_local int cached_device = -1;
+          static thread_local int shared_limit = 0;
+          if (cached_device != runtime->device) {
+            apxinf::framework::check_cuda(cudaDeviceGetAttribute(
+                &shared_limit, cudaDevAttrMaxSharedMemoryPerBlockOptin, runtime->device));
+            cached_device = runtime->device;
+          }
+          const int split = start + row + count <= 8192 ? 128 : options.split_tokens;
+          const size_t required = split == 128 ? mr_smem<128, 4, false, true>()
+              : split == 256 ? mr_smem<256, 4, false, true>()
+              : mr_smem<512, 4, false, true>();
+          if (required > static_cast<size_t>(shared_limit)) count = 2;
+        }
+        auto group = *spec;
+        group.rows = count;
+        group.valid_tokens = start + row + count;
+        auto slices = *bindings;
+        const size_t elements = size_t(row) * kQHeads * kHeadDim;
+        const size_t statistics = size_t(row) * kQHeads * spec->max_splits;
+        slices.query = static_cast<const __nv_bfloat16*>(bindings->query) + elements;
+        slices.gate = bindings->gate
+            ? static_cast<const __nv_bfloat16*>(bindings->gate) + elements : nullptr;
+        slices.output = static_cast<__nv_bfloat16*>(bindings->output) + elements;
+        slices.partial_max = static_cast<float*>(bindings->partial_max) + statistics;
+        slices.partial_sum = static_cast<float*>(bindings->partial_sum) + statistics;
+        slices.partial_output = static_cast<float*>(bindings->partial_output) + statistics * kHeadDim;
+        enqueue_dynamic_decode_group(&group, &slices, stream, options);
+        row += count;
+      }
+    } else {
+      enqueue_dynamic_decode_group(spec, bindings, stream, options);
+    }
   });
 }
 

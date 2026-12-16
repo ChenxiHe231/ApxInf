@@ -14,7 +14,9 @@
 #define APXINF_QWEN35_ROTARY_DIM 64u
 #define APXINF_QWEN35_ATTENTION_MAX_SPLITS 32u
 #define APXINF_QWEN35_DYNAMIC_KV_SPEC_VERSION 1u
-#define APXINF_QWEN35_DYNAMIC_DECODE_SPEC_VERSION 3u
+#define APXINF_QWEN35_DYNAMIC_DECODE_SPEC_VERSION 4u
+#define APXINF_QWEN35_DYNAMIC_DECODE_DEFAULT 0u
+#define APXINF_QWEN35_DYNAMIC_DECODE_SCALAR_ORDER 1u
 #define APXINF_QWEN35_DYNAMIC_DECODE_MAX_ROWS 4u
 #define APXINF_QWEN35_QUERY_PREPARE_SPEC_VERSION 1u
 #define APXINF_QWEN35_DECODE_SPLIT_TOKENS 256u
@@ -126,6 +128,8 @@ typedef struct {
   uint32_t max_splits;
   /* Causal query rows ending at valid_tokens: 1 for decode, up to 4 for MTP. */
   uint32_t rows;
+  /* Default or exact selected-scalar reduction order for each causal row. */
+  uint32_t numerics;
 } apxinf_qwen35_dynamic_decode_spec_t;
 
 typedef struct {

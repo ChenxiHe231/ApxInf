@@ -56,6 +56,7 @@ unsafe extern "C" {
         output: *mut c_void,
         n: i64,
         k: i64,
+        rows: i64,
         alpha: f32,
         stream: CudaStream,
     ) -> i32;

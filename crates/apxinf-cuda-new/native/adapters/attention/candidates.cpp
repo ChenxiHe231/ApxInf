@@ -233,6 +233,10 @@ bool supports_fa2_splitkv(const Spec& spec) {
 
 void splitkv_configurations(const Spec& spec,
                             std::vector<int>& configurations) {
+  if (spec.numerics == APXINF_ATTENTION_NUMERICS_SCALAR_ROWS) {
+    configurations.push_back(5);
+    return;
+  }
   if (spec.numerics == APXINF_ATTENTION_NUMERICS_STABLE) {
     const int splits = stable_split_count(spec);
     if (splits > 1) configurations.push_back(splits);

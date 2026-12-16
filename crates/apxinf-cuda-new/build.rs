@@ -528,6 +528,11 @@ fn main() {
     );
     let parent_attention_id = (!build_id_overridden && target == "aarch64-unknown-linux-gnu")
         .then(|| match attention_id.as_str() {
+            // Scalar-row child adds a disjoint v9 policy; all existing modes
+            // retain identical kernels, candidates, resources and key suffixes.
+            "attention-kb1-0ea4b932c5e97a938e7bba7f2cae3269" => {
+                Some("attention-kb1-70a31fb1b2940a492cc82c31d0abcdd7")
+            }
             "attention-kb1-a301c3816f5503c0e397622f19b8f496" => {
                 Some("attention-kb1-4387c29678b8269d2ef3969cf615c001")
             }
@@ -554,6 +559,9 @@ fn main() {
     // kernel and ABI sources still match the reviewed compatibility set.
     let final_attention_legacy_id = (target == "aarch64-unknown-linux-gnu")
         .then(|| match attention_id.as_str() {
+            "attention-kb1-0ea4b932c5e97a938e7bba7f2cae3269" => {
+                Some("attention-kb1-99d246fa110b8c6cb4d01026d8e87c04")
+            }
             "attention-kb1-903fed08507ff8f69806467232cc8870" => {
                 Some("attention-kb1-add4d4e6cc5d7a3ad958a70ba5557c12")
             } // SM101

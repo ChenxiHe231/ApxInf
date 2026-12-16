@@ -481,6 +481,59 @@ __global__ void fp8_gemv_kernel(const uint4* __restrict__ weight,
   if (lane == 0) output[row] = __float2bfloat16(alpha * sum);
 }
 
+// Independent activation rows share the weight load and conversion. Each
+// accumulator retains exactly the M=1 pair order and warp reduction tree.
+template <int Rows>
+__global__ void fp8_gemv_rows_kernel(const uint4* __restrict__ weight,
+                                   const uint4* __restrict__ activation,
+                                   __nv_bfloat16* __restrict__ output, int n,
+                                   int k_vectors, float alpha) {
+  const int lane = threadIdx.x & 31;
+  const int row = blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
+  if (row >= n) return;
+  const uint4* weight_row = weight + (long long)row * k_vectors;
+  float sum[Rows]{};
+  int index = lane;
+  uint4 w = index < k_vectors ? weight_row[index] : uint4{0, 0, 0, 0};
+  uint4 a[Rows];
+#pragma unroll
+  for (int r = 0; r < Rows; ++r)
+    a[r] = index < k_vectors ? activation[(long long)r * k_vectors + index]
+                            : uint4{0, 0, 0, 0};
+  while (index < k_vectors) {
+    const int next = index + 32;
+    uint4 w_next = next < k_vectors ? weight_row[next] : uint4{0, 0, 0, 0};
+    uint4 a_next[Rows];
+#pragma unroll
+    for (int r = 0; r < Rows; ++r)
+      a_next[r] = next < k_vectors ? activation[(long long)r * k_vectors + next]
+                                  : uint4{0, 0, 0, 0};
+    const auto* wp = reinterpret_cast<const __nv_fp8x2_storage_t*>(&w);
+#pragma unroll
+    for (int pair = 0; pair < 8; ++pair) {
+      const __half2 wh = __half2(__nv_cvt_fp8x2_to_halfraw2(wp[pair], __NV_E4M3));
+#pragma unroll
+      for (int r = 0; r < Rows; ++r) {
+        const auto* ap = reinterpret_cast<const __nv_fp8x2_storage_t*>(&a[r]);
+        const __half2 ah = __half2(__nv_cvt_fp8x2_to_halfraw2(ap[pair], __NV_E4M3));
+        sum[r] += __low2float(wh) * __low2float(ah);
+        sum[r] += __high2float(wh) * __high2float(ah);
+      }
+    }
+    w = w_next;
+#pragma unroll
+    for (int r = 0; r < Rows; ++r) a[r] = a_next[r];
+    index = next;
+  }
+#pragma unroll
+  for (int r = 0; r < Rows; ++r) {
+    for (int offset = 16; offset > 0; offset >>= 1)
+      sum[r] += __shfl_down_sync(0xFFFFFFFFu, sum[r], offset);
+    if (lane == 0)
+      output[(long long)r * n + row] = __float2bfloat16(alpha * sum[r]);
+  }
+}
+
 __global__ void fp8_gemv_shared_kernel(const uint4* __restrict__ weight,
                                       const uint4* __restrict__ activation,
                                       __nv_bfloat16* __restrict__ output, int rows,
@@ -691,11 +744,24 @@ int bf16_gemv(const void* activation, const void* weight, void* output, int n,
 }
 
 int fp8_gemv(const void* weight, const void* activation, void* output, int n,
-             int k, float alpha, cudaStream_t stream) {
+             int k, int rows, float alpha, cudaStream_t stream) {
   if (n <= 0 || k <= 0) return -1;
   // 16-byte loads need K to be a multiple of 16. Every projection in this
   // model satisfies that; reject rather than silently scalarize.
-  if (k % 16 != 0) return -2;
+  if (k % 16 != 0 || rows < 1 || rows > 4) return -2;
+  if (rows > 1) {
+    constexpr int threads = 128;
+    const int blocks = (n - 1) / (threads / 32) + 1;
+    const auto* w = static_cast<const uint4*>(weight);
+    const auto* a = static_cast<const uint4*>(activation);
+    auto* y = static_cast<__nv_bfloat16*>(output);
+    switch (rows) {
+      case 2: fp8_gemv_rows_kernel<2><<<blocks, threads, 0, stream>>>(w,a,y,n,k/16,alpha); break;
+      case 3: fp8_gemv_rows_kernel<3><<<blocks, threads, 0, stream>>>(w,a,y,n,k/16,alpha); break;
+      case 4: fp8_gemv_rows_kernel<4><<<blocks, threads, 0, stream>>>(w,a,y,n,k/16,alpha); break;
+    }
+    return cudaGetLastError() == cudaSuccess ? 0 : -3;
+  }
   // FP8 decode projections are memory-bound and launch thousands of small
   // output-row blocks. Eight independent warps per block cuts the grid in
   // half while preserving the one-warp-per-row reduction.

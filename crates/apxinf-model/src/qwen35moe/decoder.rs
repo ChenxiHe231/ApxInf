@@ -224,6 +224,9 @@ pub struct FullAttentionRequest<'a> {
     /// Only session-owned decode/verifier scratch may retain projection
     /// executions across calls. A short prompt's scratch is temporary.
     pub persistent_projection_bindings: bool,
+    /// Verification may preserve scalar FP8 projection reductions while text
+    /// verification retains its original GEMM arithmetic. Prompt scratch is false.
+    pub scalar_projection_order: bool,
     pub start_position: usize,
     pub geometry: AttentionGeometry,
     pub weights: &'a DeviceAttentionWeights<DeviceStaticFp8Linear>,
@@ -253,6 +256,16 @@ pub trait FullAttentionBackend {
     /// Request one-row target arithmetic for verification when a cache's
     /// batched attention differs numerically from its scalar decode contract.
     fn requires_rowwise_verification(&self) -> bool {
+        false
+    }
+
+    /// Prepare both arithmetic profiles before any prompt state is committed.
+    fn supports_scalar_order_verification(&self) -> bool {
+        false
+    }
+
+    /// Select the profile for this sequence without changing text arithmetic.
+    fn uses_scalar_order_verification(&self) -> bool {
         false
     }
 
@@ -996,6 +1009,7 @@ impl Qwen35Decoder {
                             layer_index: layer.index,
                             phase: DecoderPhase::Prefill,
                             persistent_projection_bindings: scratch.persistent_projection_bindings,
+                            scalar_projection_order: scratch.gdn.scalar_projection_order,
                             start_position,
                             geometry: *geometry,
                             weights: full_attention,
@@ -1662,6 +1676,7 @@ impl Qwen35Decoder {
                                 layer_index: layer.index,
                                 phase,
                                 persistent_projection_bindings: scratch.persistent_projection_bindings,
+                            scalar_projection_order: scratch.gdn.scalar_projection_order,
                                 start_position,
                                 geometry: *geometry,
                                 weights: full_attention,
@@ -1842,6 +1857,11 @@ impl DecoderScratch {
             hidden_rows,
             persistent_projection_bindings: false,
         })
+    }
+
+    pub(super) fn set_scalar_projection_order(&mut self, enabled: bool) {
+        self.gdn.scalar_projection_order = enabled;
+        self.moe.scalar_projection_order = enabled;
     }
 
     fn with_persistent_projection_bindings(mut self) -> Self {

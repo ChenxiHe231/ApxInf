@@ -280,6 +280,8 @@ struct VerifyProfile {
     scratch: DecoderScratch,
     committed_phases: Option<Vec<Qwen35VerifyPhase>>,
     shadow_phases: Option<Vec<Qwen35VerifyPhase>>,
+    scalar_committed_phases: Option<Vec<Qwen35VerifyPhase>>,
+    scalar_shadow_phases: Option<Vec<Qwen35VerifyPhase>>,
     predictions: Tensor,
     acceptance: Tensor,
 }
@@ -407,6 +409,8 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
                 scratch: decoder.allocate_verify_scratch(ctx, rows)?,
                 committed_phases: None,
                 shadow_phases: None,
+                scalar_committed_phases: None,
+                scalar_shadow_phases: None,
                 predictions: transfers::to_cuda_on_stream(ctx, prediction_zeros)?,
                 acceptance: transfers::to_cuda_on_stream(ctx, acceptance_zeros)?,
             });
@@ -475,6 +479,22 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
                     &mut profile.scratch,
                     mode,
                 )?);
+                if session.attention.supports_scalar_order_verification() {
+                    profile.scratch.set_scalar_projection_order(true);
+                    profile.scalar_committed_phases = Some(decoder.prepare_verify_phases(
+                        ctx, weights, &mut session.attention,
+                        &mut session.committed_attention, &session.committed_gdn,
+                        &profile.gdn_checkpoints, profile.rows, 0,
+                        &mut profile.scratch, mode,
+                    )?);
+                    profile.scalar_shadow_phases = Some(decoder.prepare_verify_phases(
+                        ctx, weights, &mut session.attention,
+                        &mut session.shadow_attention, &session.shadow_gdn,
+                        &profile.gdn_checkpoints, profile.rows, 0,
+                        &mut profile.scratch, mode,
+                    )?);
+                    profile.scratch.set_scalar_projection_order(false);
+                }
             }
         }
         if cuda_graphs {
@@ -1036,6 +1056,7 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
         self.validate_capacity(start_position, input_rows)?;
         self.bump_shadow_generation()?;
         let rowwise = self.attention.requires_rowwise_verification();
+        let scalar_order = self.attention.uses_scalar_order_verification();
         // Scalar decode updates the destination recurrent state in place. Only
         // the batched verifier can read it directly from the committed bank.
         self.prepare_shadow_from_committed_impl(ctx, !rowwise)?;
@@ -1047,6 +1068,7 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
         if profile.rows != input_rows {
             return Err(invalid("Qwen3.5 verifier profile row count changed"));
         }
+        profile.scratch.set_scalar_projection_order(scalar_order);
         let final_output = if rowwise {
             decoder.run_verify_rows_device(
                 ctx,
@@ -1072,7 +1094,11 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
                 token_ids,
                 start_position,
                 &mut profile.scratch,
-                profile.shadow_phases.as_deref(),
+                if scalar_order {
+                    profile.scalar_shadow_phases.as_deref()
+                } else {
+                    profile.shadow_phases.as_deref()
+                },
             )?
         };
         final_output.enqueue_greedy_token_ids(ctx, &profile.predictions, 0)?;
@@ -1332,6 +1358,7 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
         );
         for profile in &mut self.verify_profiles {
             std::mem::swap(&mut profile.committed_phases, &mut profile.shadow_phases);
+            std::mem::swap(&mut profile.scalar_committed_phases, &mut profile.scalar_shadow_phases);
         }
         self.position = position;
         self.epoch = next_epoch;
@@ -1511,7 +1538,24 @@ pub(super) mod gpu_raw_protocol {
     fn caches(states: &[Qwen35AttentionCache]) -> Result<Vec<Pair>> {
         states
             .iter()
-            .map(|x| Ok((raw(x.key())?, raw(x.value())?)))
+            .map(|x| {
+                let rows = x.blocks() * x.block_tokens();
+                let image = |data: &Tensor, scales: Option<&Tensor>| -> Result<Vec<u8>> {
+                    let data = raw(data)?;
+                    let Some(scales) = scales else { return Ok(data) };
+                    // A lossless CPU row image lets the independent prefix
+                    // ledger check scales as well as quantized K/V bytes.
+                    let scales = raw(scales)?;
+                    assert_eq!(data.len() % rows, 0);
+                    assert_eq!(scales.len() % rows, 0);
+                    Ok(data.chunks_exact(data.len() / rows)
+                        .zip(scales.chunks_exact(scales.len() / rows))
+                        .flat_map(|(data, scales)| data.iter().chain(scales).copied())
+                        .collect())
+                };
+                Ok((image(x.key(), x.dynamic_key_scales())?,
+                    image(x.value(), x.dynamic_value_scales())?))
+            })
             .collect()
     }
     fn same(label: &str, a: &[Pair], b: &[Pair]) {
@@ -1568,6 +1612,9 @@ pub(super) mod gpu_raw_protocol {
             let physical = cache.blocks() * cache.block_tokens();
             fill_rows(&f.ctx, cache.key(), start, physical, physical, byte)?;
             fill_rows(&f.ctx, cache.value(), start, physical, physical, byte)?;
+            for scales in [cache.dynamic_key_scales(), cache.dynamic_value_scales()].into_iter().flatten() {
+                fill_rows(&f.ctx, scales, start, physical, physical, byte)?;
+            }
         }
         Ok(())
     }
@@ -1614,15 +1661,19 @@ pub(super) mod gpu_raw_protocol {
     }
 
     pub(in crate::qwen35moe) fn target_gate(f: &Fixture) -> Result<()> {
-        target_gate_mode(f, false)
+        target_gate_mode(f, false, crate::qwen35moe::Qwen35KvCacheDType::Bf16)
     }
 
     pub(in crate::qwen35moe) fn rowwise_target_gate(f: &Fixture) -> Result<()> {
-        target_gate_mode(f, true)
+        target_gate_mode(f, true, crate::qwen35moe::Qwen35KvCacheDType::Bf16)
     }
 
-    fn target_gate_mode(f: &Fixture, rowwise: bool) -> Result<()> {
-        let mut target: Qwen35Session<Qwen35Fp8AttentionBackend> = f.target()?;
+    pub(in crate::qwen35moe) fn dynamic_image_target_gate(f: &Fixture) -> Result<()> {
+        target_gate_mode(f, true, crate::qwen35moe::Qwen35KvCacheDType::Fp8Dynamic)
+    }
+
+    fn target_gate_mode(f: &Fixture, rowwise: bool, dtype: crate::qwen35moe::Qwen35KvCacheDType) -> Result<()> {
+        let mut target: Qwen35Session<Qwen35Fp8AttentionBackend> = f.target_with_kv(dtype)?;
         if rowwise {
             // Identity multimodal positions isolate the image-verification
             // transaction branch from visual encoding, tested separately.
@@ -1632,7 +1683,8 @@ pub(super) mod gpu_raw_protocol {
                     delta: 0,
                 },
             )));
-            assert!(target.attention.requires_rowwise_verification());
+            assert!(target.attention.uses_scalar_order_verification());
+            assert!(!target.attention.requires_rowwise_verification());
         }
 
         let mut snapshot =
@@ -1646,7 +1698,7 @@ pub(super) mod gpu_raw_protocol {
         {
             assert_eq!(cache.capacity(), f.capacity);
             assert_eq!(cache.block_tokens(), 128);
-            assert_eq!(cache.dtype(), crate::qwen35moe::Qwen35KvCacheDType::Bf16);
+            assert_eq!(cache.dtype(), dtype);
             assert_eq!(
                 cache.key().shape().dims(),
                 [
@@ -1867,7 +1919,17 @@ pub(super) mod gpu_raw_protocol {
                 );
                 {
                     // A second round now writes the opposite physical bank and
-                    // replays the other captured verifier graph set.
+                    // replays the other captured verifier graph set. The image
+                    // gate also switches arithmetic profiles after the swap,
+                    // then switches back for the next reset/restore cycle.
+                    let image_plan = if rowwise {
+                        let previous = target.attention.replace_image_positions(None);
+                        assert!(previous.is_some());
+                        assert!(!target.attention.uses_scalar_order_verification());
+                        previous
+                    } else {
+                        None
+                    };
                     let prior_gdn = gdn(&target.committed_gdn)?;
                     let next = target
                         .verify_target_chunk_device(&f.ctx, &f.decoder, &f.weights, &input)?;
@@ -1908,6 +1970,10 @@ pub(super) mod gpu_raw_protocol {
                         &gdn(&target.shadow_gdn)?,
                         &prior_gdn,
                     );
+                    if let Some(plan) = image_plan {
+                        target.attention.set_image_positions(Some(plan));
+                        assert!(target.attention.uses_scalar_order_verification());
+                    }
                 }
                 // Destroy only destination-valid bytes before restore so an
                 // accidental omitted copy cannot pass because prefix matched.
@@ -1994,6 +2060,7 @@ pub(super) mod gpu_raw_protocol {
                 println!(
                     "{}",
                     serde_json::json!({"schema":"apxinf.qwen35.target_raw_bank.v1","depth":depth,"keep":keep,
+                    "kv_cache":format!("{dtype:?}"),"image_profile":rowwise,
                     "verified_rows":depth+1,"committed_position":p+keep,"restored_position":p,"new_suffix_position":p+2,
                     "physical_write_ledger_exact":true,"selected_gdn_digest":digest_images(&selected),
                     "published_kv_source_digest":digest_images(&shadow_after_verify),"snapshot_kv_digest":digest_images(&frozen_snapshot_kv),

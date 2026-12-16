@@ -240,17 +240,13 @@ pub fn quantize_activation_per_tensor(
     }
 }
 
-/// Single-token FP8 projection: `y[n] = alpha * sum_k weight[n,k] * a[k]`.
+/// FP8 projection(s): `y[r,n] = alpha * sum_k weight[n,k] * a[r,k]`.
 ///
-/// `weight` is `[N, K]`, the orientation a checkpoint stores.
-///
-/// **Measured slower than the general GEMM at M=1** -- 0.94 ms against
-/// 0.358 ms on a 10240x5120 projection. One row per block with a scalar FP8
-/// conversion per element leaves each thread ~20 bytes of work, so launch and
-/// conversion overhead dominate. The GEMM path itself only reaches ~146 GB/s
-/// here, so a vectorized GEMV (16-byte loads, one warp per row, several rows
-/// per block) should beat both; this one does not, and callers should prefer
-/// the GEMM until that exists.
+/// Weight is checkpoint-order `[N,K]`, with K divisible by16. The original
+/// single-vector storage shapes remain supported. Batched input `[M,K]` and
+/// BF16 output `[M,N]` admit2..4 independent rows with disjoint output storage.
+/// Each row uses the scalar FP32 accumulation and warp-reduction order. This
+/// fixed primitive has no allocation, autotuning or persistent resources.
 pub fn scaled_gemv(
     ctx: &CudaContext,
     weight: &Tensor,
@@ -259,30 +255,44 @@ pub fn scaled_gemv(
     alpha: f32,
 ) -> Result<()> {
     let weight_dims = weight.shape().dims().to_vec();
-    if weight_dims.len() != 2 {
-        return Err(invalid("FP8 GEMV weight must be [N, K]"));
+    if weight_dims.len() != 2 || weight_dims.contains(&0) {
+        return Err(invalid("FP8 GEMV weight must be nonempty [N,K]"));
     }
     let (n, k) = (weight_dims[0], weight_dims[1]);
+    if k % 16 != 0 || n > i32::MAX as usize || k > i32::MAX as usize {
+        return Err(invalid("FP8 GEMV requires K divisible by16 and native integer extents"));
+    }
     let weight_buffer = tensor_storage(ctx, weight, DType::F8E4M3, &weight_dims)?;
     let activation_dims = activation.shape().dims().to_vec();
-    if activation_dims.iter().product::<usize>() != k {
-        return Err(invalid("FP8 GEMV activation must hold K elements"));
-    }
+    let rows = if activation.numel() == k { 1 }
+        else if activation_dims.len() == 2 && activation_dims[1] == k
+            && (2..=4).contains(&activation_dims[0]) { activation_dims[0] }
+        else { return Err(invalid("FP8 GEMV activation needs K elements or [M,K] with2..4 rows")); };
     let activation_buffer = tensor_storage(ctx, activation, DType::F8E4M3, &activation_dims)?;
     let output_dims = output.shape().dims().to_vec();
-    if output_dims.iter().product::<usize>() != n {
-        return Err(invalid("FP8 GEMV output must hold N elements"));
+    if (rows == 1 && output.numel() != n) || (rows > 1 && output_dims != [rows,n]) {
+        return Err(invalid("FP8 GEMV output needs N elements or [M,N]"));
     }
     let output_buffer = tensor_storage(ctx, output, DType::BF16, &output_dims)?;
+    if rows > 1 {
+        let bytes = |elements: usize, width: usize| elements.checked_mul(width)
+            .ok_or_else(|| invalid("FP8 GEMV byte extent overflow"));
+        let output_bytes = bytes(rows.checked_mul(n).ok_or_else(|| invalid("FP8 GEMV extent overflow"))?,2)?;
+        let output_start = output_buffer.ptr() as usize;
+        let output_end = output_start.checked_add(output_bytes).ok_or_else(|| invalid("FP8 GEMV address overflow"))?;
+        for (buffer, length) in [(&weight_buffer, bytes(n.checked_mul(k).ok_or_else(|| invalid("FP8 GEMV extent overflow"))?,1)?),
+            (&activation_buffer, bytes(rows.checked_mul(k).ok_or_else(|| invalid("FP8 GEMV extent overflow"))?,1)?)] {
+            let input_start = buffer.ptr() as usize;
+            let end = input_start.checked_add(length).ok_or_else(|| invalid("FP8 GEMV address overflow"))?;
+            if output_start < end && input_start < output_end {
+                return Err(invalid("batched FP8 GEMV output overlaps read-only input"));
+            }
+        }
+    }
     unsafe {
         status::check(abi::apxinf_fp8_gemv(
-            weight_buffer.ptr(),
-            activation_buffer.ptr(),
-            output_buffer.ptr(),
-            n as i64,
-            k as i64,
-            alpha,
-            ctx.stream().handle(),
+            weight_buffer.ptr(), activation_buffer.ptr(), output_buffer.ptr(),
+            n as i64, k as i64, rows as i64, alpha, ctx.stream().handle(),
         ))
     }
 }

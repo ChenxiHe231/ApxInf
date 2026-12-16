@@ -1,0 +1,1633 @@
+{
+  "schema": "apxinf.image-mtp.stage.v3",
+  "source_base": "10df090bc73e7cbe321e9fcd7f6cd993294021d3",
+  "maintained_mtp_sha256": "5196199f2796e04eb8e547f898f8124ad7d0632120f3277f07909eb50faa9487",
+  "source_manifest_sha256": "510b2698ca9f442cf96a4be1a74b6c78c293e54e47c23116a13be1461f84d077",
+  "scope": "Maintained32K/twohot candidate: Thor3CUDA13.2 strict2warm10 dynamicFP8/BF16 8K2image and Chinese512 formal passes; long32K BF16 precision only. Fullscope and Final not accepted.",
+  "full_goal_accepted": false,
+  "Final_integration_pending": true,
+  "tested_private_source_promoted_byte_identically": true,
+  "candidate_model_elf_sha256": "704e493d8ae5af874e03584687b7d53185018b9e39400e878e8f0f72a026a27d",
+  "paired_elf_sha256": "a892203d7806f985c3204072faacdbb92eb57b8bedd10d1641bc722a0c5dbf87",
+  "model_tests_elf_sha256": "28cc96f26c286d9bdeead610864bf592c566500db2701062501ffff63ba53a22",
+  "checkpoint_files_sha256": {
+    "config.json": "58aefa1c9eff7989f431d748f2ddec39446cb1fd2a69acc46e285c6a37b0cecc",
+    "model.safetensors.index.json": "d67403a4e9793c0ba8a136baf14b3b76ec7b32c822267978084895e07ebd8a3e",
+    "model-00001-of-00003.safetensors": "07141c2db92e47bc08777132cd1a0323faf300eab3a7d7c111bc2bf075fda050",
+    "model-00002-of-00003.safetensors": "6dea9c759a0f941cf9e1cc1501216b0e107966a66c90425050e212efbd053f02",
+    "model-00003-of-00003.safetensors": "9758875fc55e49561165f4a44342b654c123c3e25c6811b34abb83553fb1a164"
+  },
+  "accepted_cases": {
+    "dynamic8K": {
+      "case": "multi8k-dynamic",
+      "budget": 1024,
+      "requests": 48,
+      "full_outputs_exact": true,
+      "warmups_per_block": 2,
+      "measurements_per_block": 10,
+      "medians_ms": {
+        "original_text": 6.444759077712609,
+        "text-leading": 6.454249467253177,
+        "image": 6.331820638318671,
+        "text-trailing": 6.442271516617791
+      },
+      "image_fastest_text_ratio": 0.9828552897818398,
+      "case_parity_met": true,
+      "recipes_unchanged": true,
+      "recipe_count": 993,
+      "resources": 374,
+      "gpu_clocks": {
+        "1575": 374
+      },
+      "frequencies": {
+        "/sys/class/devfreq/8188050000.vic/cur_freq": [
+          "1107000000"
+        ],
+        "/sys/class/devfreq/bwmgr/cur_freq": [
+          "4266000000"
+        ],
+        "/sys/class/devfreq/gpu-gpc-0/cur_freq": [
+          "1575000000"
+        ],
+        "/sys/class/devfreq/gpu-nvd-0/cur_freq": [
+          "1692000000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy10/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy12/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy2/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy6/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy8/scaling_cur_freq": [
+          "2601000"
+        ]
+      },
+      "model_elf_sha256": "704e493d8ae5af874e03584687b7d53185018b9e39400e878e8f0f72a026a27d",
+      "paired_elf_sha256": "a892203d7806f985c3204072faacdbb92eb57b8bedd10d1641bc722a0c5dbf87",
+      "source_manifest_sha256": "510b2698ca9f442cf96a4be1a74b6c78c293e54e47c23116a13be1461f84d077",
+      "full_goal_accepted": false,
+      "raw_root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-shared-gate-formal-qualified/multi8k-dynamic",
+      "gold_image_sha256": "e49df4e55f202b1f80658ac29ad34dcc952fb15c16763e5766aebe68fa191e26",
+      "gold_text_sha256": "d8c2846069efef23941f1811cbf1b8913ab4132a01ad71c2d46bfa72676b926b"
+    },
+    "Chinese512": {
+      "case": "zh512-dynamic",
+      "budget": 512,
+      "requests": 48,
+      "full_outputs_exact": true,
+      "warmups_per_block": 2,
+      "measurements_per_block": 10,
+      "medians_ms": {
+        "original_text": 7.098628608610568,
+        "text-leading": 7.076612559686889,
+        "image": 6.639024651663405,
+        "text-trailing": 7.09143445890411
+      },
+      "image_fastest_text_ratio": 0.9381642128443944,
+      "case_parity_met": true,
+      "recipes_unchanged": true,
+      "recipe_count": 993,
+      "resources": 206,
+      "gpu_clocks": {
+        "1575": 206
+      },
+      "frequencies": {
+        "/sys/class/devfreq/8188050000.vic/cur_freq": [
+          "1107000000"
+        ],
+        "/sys/class/devfreq/bwmgr/cur_freq": [
+          "4266000000"
+        ],
+        "/sys/class/devfreq/gpu-gpc-0/cur_freq": [
+          "1575000000"
+        ],
+        "/sys/class/devfreq/gpu-nvd-0/cur_freq": [
+          "1692000000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy10/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy12/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy2/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy6/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy8/scaling_cur_freq": [
+          "2601000"
+        ]
+      },
+      "model_elf_sha256": "704e493d8ae5af874e03584687b7d53185018b9e39400e878e8f0f72a026a27d",
+      "paired_elf_sha256": "a892203d7806f985c3204072faacdbb92eb57b8bedd10d1641bc722a0c5dbf87",
+      "source_manifest_sha256": "510b2698ca9f442cf96a4be1a74b6c78c293e54e47c23116a13be1461f84d077",
+      "full_goal_accepted": false,
+      "raw_root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-shared-gate-formal-qualified/zh512-dynamic/scope"
+    },
+    "BF16_8K": {
+      "case": "multi8k-bf16",
+      "budget": 1024,
+      "requests": 48,
+      "full_outputs_exact": true,
+      "warmups_per_block": 2,
+      "measurements_per_block": 10,
+      "medians_ms": {
+        "original_text": 7.349249644183773,
+        "text-leading": 7.348509425708699,
+        "image": 6.867624789345063,
+        "text-trailing": 7.348313747800587
+      },
+      "image_fastest_text_ratio": 0.9345851340929205,
+      "case_parity_met": true,
+      "recipes_unchanged": true,
+      "recipe_count": 993,
+      "resources": 417,
+      "gpu_clocks": {
+        "1575": 417
+      },
+      "frequencies": {
+        "/sys/class/devfreq/8188050000.vic/cur_freq": [
+          "1107000000"
+        ],
+        "/sys/class/devfreq/bwmgr/cur_freq": [
+          "4266000000"
+        ],
+        "/sys/class/devfreq/gpu-gpc-0/cur_freq": [
+          "1575000000"
+        ],
+        "/sys/class/devfreq/gpu-nvd-0/cur_freq": [
+          "1692000000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy10/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy12/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy2/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy6/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy8/scaling_cur_freq": [
+          "2601000"
+        ]
+      },
+      "model_elf_sha256": "704e493d8ae5af874e03584687b7d53185018b9e39400e878e8f0f72a026a27d",
+      "paired_elf_sha256": "a892203d7806f985c3204072faacdbb92eb57b8bedd10d1641bc722a0c5dbf87",
+      "source_manifest_sha256": "510b2698ca9f442cf96a4be1a74b6c78c293e54e47c23116a13be1461f84d077",
+      "full_goal_accepted": false,
+      "raw_root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-shared-gate-formal-qualified/multi8k-bf16/scope"
+    },
+    "single212_BF16": {
+      "case": "single",
+      "budget": 1024,
+      "requests": 48,
+      "full_outputs_exact": true,
+      "warmups_per_block": 2,
+      "measurements_per_block": 10,
+      "medians_ms": {
+        "original_text": 7.232571337243401,
+        "text-leading": 7.220658891006842,
+        "image": 7.049021181329423,
+        "text-trailing": 7.226628442815249
+      },
+      "image_fastest_text_ratio": 0.9762296332968742,
+      "case_parity_met": true,
+      "recipes_unchanged": true,
+      "recipe_count": 1294,
+      "resources": 381,
+      "gpu_clocks": {
+        "1575": 381
+      },
+      "frequencies": {
+        "/sys/class/devfreq/8188050000.vic/cur_freq": [
+          "1107000000"
+        ],
+        "/sys/class/devfreq/bwmgr/cur_freq": [
+          "4266000000"
+        ],
+        "/sys/class/devfreq/gpu-gpc-0/cur_freq": [
+          "1575000000"
+        ],
+        "/sys/class/devfreq/gpu-nvd-0/cur_freq": [
+          "1692000000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy10/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy12/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy2/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy6/scaling_cur_freq": [
+          "2601000"
+        ],
+        "/sys/devices/system/cpu/cpufreq/policy8/scaling_cur_freq": [
+          "2601000"
+        ]
+      },
+      "model_elf_sha256": "704e493d8ae5af874e03584687b7d53185018b9e39400e878e8f0f72a026a27d",
+      "paired_elf_sha256": "a892203d7806f985c3204072faacdbb92eb57b8bedd10d1641bc722a0c5dbf87",
+      "source_manifest_sha256": "510b2698ca9f442cf96a4be1a74b6c78c293e54e47c23116a13be1461f84d077",
+      "full_goal_accepted": false,
+      "raw_root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-shared-gate-matrix/single-bf16"
+    }
+  },
+  "long32K_BF16_precision": {
+    "pid": 3512457,
+    "phase": "complete-lock-released",
+    "started": 1797377018.462844,
+    "scope": "Private32/twohot long16image1024 frozen oldscalar/coldreuse precision only; no model throughput acceptance",
+    "case": "sixteen-32768",
+    "kv": "bf16",
+    "predecessor_pid": 3509753,
+    "prompt_tokens": 32768,
+    "images": 16,
+    "output_tokens": 1024,
+    "decode_intervals": 1023,
+    "retention_until": "2027-01-15",
+    "artifacts": {
+      "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-qualification/bin/image-mtp-default-candidate": "35f92d8a47e517a5961d521c41416f9cea30a35dafb28f28f073294aa2365fc4",
+      "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-twohot-minimum/bin/twohot-model": "f19e83881c96dc3b725fbfe167f5784ce0bd88d99bf94892e783fb268bd3f241"
+    },
+    "command": [
+      "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-twohot-minimum/bin/twohot-model",
+      "/home/wwxq/public/models/Qwen3.6-35B-A3B-NVFP4",
+      "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-scope-inputs/sixteen-32768-image.bin",
+      "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-twohot-long-precision/sixteen-32768-bf16/recipes",
+      "mtp",
+      "1024",
+      "1",
+      "1"
+    ],
+    "child_pid": null,
+    "returncode": 0,
+    "original_scalar_exact": true,
+    "cold_reused_exact": true,
+    "reused_independent_reference": true,
+    "output_sha256": "128ec4f80693d4626d2ca7c829ae0bf027cba42d128ede5d55770301c765f553",
+    "new_genuine_recipe_keys": 5,
+    "recipes_unchanged": true,
+    "performance_accepted": false,
+    "full_goal_accepted": false,
+    "finished": 1797378303.5916054,
+    "pre_shared_gate_fix_candidate": true
+  },
+  "proposer_profiler": {
+    "scope": "Same1024imageoutput/262rounds, one newcandidate trace vs reused prior3416022 stock64trace. Counts/grid support mechanism; profiler times are not formal latency/fullcriticalpath. Baseline profiling clock sampling absent; no timing attribution beyond observation.",
+    "root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-twohot-profile",
+    "full_goal_accepted": false,
+    "captures": [
+      {
+        "modality": "stock64-image",
+        "elf_sha256": "490e28ba6547c7a9064dd19895057c1c5e672ba71705d4ff92feede799ddf463",
+        "fixture_sha256": "53a35718c725e62892699133d0b9368be15010365650ce5e29856a96edad39b5",
+        "report_sha256": "f260ee334cde4cf27d55d81a03d34b3091a105eb171c4aff7f97456b9e5887a0",
+        "database_sha256": "29c6e3129dd42b42658026adb9657c75c94bbebcae0e2cf46773fb335fa63b01"
+      },
+      {
+        "modality": "candidate32-image",
+        "elf_sha256": "f19e83881c96dc3b725fbfe167f5784ce0bd88d99bf94892e783fb268bd3f241",
+        "fixture_sha256": "53a35718c725e62892699133d0b9368be15010365650ce5e29856a96edad39b5",
+        "report_sha256": "33c800bd91374822eee936781c5e9ec0698a899e433a56c228047d4585f998a5",
+        "database_sha256": "b623be3acea3ecacb15d4c4dd658454b9f562086f4511da7901193a8b915e770"
+      }
+    ],
+    "head_grid_summary": {
+      "stock64-image": {
+        "void apxinf::cuda_new::mlp_ops::<unnamed>::nvfp4_a16_blackwell_gemv_bf16<(int)1, (int)32>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int) grid=(512, 1, 1)": {
+          "count": 771,
+          "sum_ms": 232.21065600000026
+        },
+        "void apxinf::cuda_new::gemm::<unnamed>::nvfp4_a16_blackwell_gemv_bf16<(int)1, (int)8, (int)16, (bool)1, (int)0>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int, float, float) grid=(32, 1, 1)": {
+          "count": 771,
+          "sum_ms": 5.761696000000027
+        },
+        "void apxinf::cuda_new::gemm::<unnamed>::nvfp4_a16_blackwell_gemv_bf16<(int)1, (int)8, (int)16, (bool)1, (int)0>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int, float, float) grid=(8, 1, 1)": {
+          "count": 771,
+          "sum_ms": 4.8745919999999625
+        },
+        "apxinf::cuda_new::elementwise_ops::<unnamed>::argmax_remap_bf16_kernel(const __nv_bfloat16 *, unsigned int, const unsigned int *, unsigned int *) grid=(1, 1, 1)": {
+          "count": 771,
+          "sum_ms": 39.95875199999994
+        },
+        "apxinf::cuda_new::mlp_ops::<unnamed>::nvfp4_a16_blackwell_m1_stage_all_bf16(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int) grid=(1940, 1, 1)": {
+          "count": 15,
+          "sum_ms": 16.821407999999998
+        }
+      },
+      "candidate32-image": {
+        "void apxinf::cuda_new::mlp_ops::<unnamed>::nvfp4_a16_blackwell_gemv_bf16<(int)1, (int)32>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int) grid=(256, 1, 1)": {
+          "count": 771,
+          "sum_ms": 127.02895999999994
+        },
+        "void apxinf::cuda_new::gemm::<unnamed>::nvfp4_a16_blackwell_gemv_bf16<(int)1, (int)8, (int)16, (bool)1, (int)0>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int, float, float) grid=(32, 1, 1)": {
+          "count": 771,
+          "sum_ms": 5.855904000000017
+        },
+        "void apxinf::cuda_new::gemm::<unnamed>::nvfp4_a16_blackwell_gemv_bf16<(int)1, (int)8, (int)16, (bool)1, (int)0>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int, float, float) grid=(8, 1, 1)": {
+          "count": 1542,
+          "sum_ms": 9.747999999999953
+        },
+        "apxinf::cuda_new::elementwise_ops::<unnamed>::argmax_remap_bf16_kernel(const __nv_bfloat16 *, unsigned int, const unsigned int *, unsigned int *) grid=(1, 1, 1)": {
+          "count": 771,
+          "sum_ms": 20.991039999999984
+        },
+        "apxinf::cuda_new::mlp_ops::<unnamed>::nvfp4_a16_blackwell_m1_stage_all_bf16(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int) grid=(1940, 1, 1)": {
+          "count": 15,
+          "sum_ms": 16.90912
+        }
+      }
+    },
+    "profile_span_ms": {
+      "stock64-image": 6865.327424,
+      "candidate32-image": 6773.958144
+    },
+    "gpu_active_union_ms": {
+      "stock64-image": 6417.374346,
+      "candidate32-image": 6301.401255
+    },
+    "rounds": 262,
+    "no_acceptance_or_output_length_gain": true,
+    "same_native_fatbin": true,
+    "pre_shared_gate_fix_candidate": true
+  },
+  "raw_logs_retention_until": "2027-01-15",
+  "remaining": [
+    "multi short-context and single212 dynamic throughput scope",
+    "current32 FP8dynamic/BF16 long32K54K16image scalar alignment and representative performance aftergatefix (54K dynamic live)",
+    "primary CUDA13.0 broader scope/default-governor stationarity qualification",
+    "Final integration"
+  ],
+  "historical64K_stage": {
+    "schema": "apxinf.image_mtp.scalar_order.stage.v1",
+    "source_base": "10df090bc73e7cbe321e9fcd7f6cd993294021d3",
+    "source_manifest_sha256": "eb5ac64000f93cc1ea1071297f550bd18c90dafd03a51e1ec13e601387abe12a",
+    "scope": "Thor3 SM11020SM CUDA13.2 BF16KV 8128prompt2images616patches; scalar equality and2warm10 matched-budget formal",
+    "full_goal_accepted": false,
+    "candidate_model_elf_sha256": "490e28ba6547c7a9064dd19895057c1c5e672ba71705d4ff92feede799ddf463",
+    "same_model_paired_elf_sha256": "b45f3764c6b3d25b639c0255db1ba9168ad399efa936969dae1705ca60bb5956",
+    "original_text_elf_sha256": "50162419c3e253399a61c5bbf2d8194d90a8daf3ebe14a938fe2840a25a6eeed",
+    "prior_image_candidate_elf_sha256": "897311616a5b9853520de8be73b6824dd475734f144a47f67bc52305ae3b4462",
+    "independent_original_scalar_elf_sha256": "35f92d8a47e517a5961d521c41416f9cea30a35dafb28f28f073294aa2365fc4",
+    "checkpoint_files_sha256": {
+      "config.json": "58aefa1c9eff7989f431d748f2ddec39446cb1fd2a69acc46e285c6a37b0cecc",
+      "model.safetensors.index.json": "d67403a4e9793c0ba8a136baf14b3b76ec7b32c822267978084895e07ebd8a3e",
+      "model-00001-of-00003.safetensors": "07141c2db92e47bc08777132cd1a0323faf300eab3a7d7c111bc2bf075fda050",
+      "model-00002-of-00003.safetensors": "6dea9c759a0f941cf9e1cc1501216b0e107966a66c90425050e212efbd053f02",
+      "model-00003-of-00003.safetensors": "9758875fc55e49561165f4a44342b654c123c3e25c6811b34abb83553fb1a164"
+    },
+    "inputs": [
+      {
+        "file": "multi-8k-image.bin",
+        "sha256": "53a35718c725e62892699133d0b9368be15010365650ce5e29856a96edad39b5",
+        "prompt_tokens": 8128,
+        "images": 2,
+        "patches": 616,
+        "source_sha256": [
+          "a8c2fc0d2b54655a98e813d10ff2a770f4af6bb14ca3f2c790367b93af99f0e6"
+        ],
+        "bytes": 3854760,
+        "generated_length_verified": false
+      },
+      {
+        "file": "multi-8k-text.bin",
+        "sha256": "4bf8e23b63b7d8c8a098f7cf9b9ff0956fcfd4feb88403dd569071aafcfc513e",
+        "prompt_tokens": 8128,
+        "images": 0,
+        "patches": 0,
+        "source_sha256": [
+          "a8c2fc0d2b54655a98e813d10ff2a770f4af6bb14ca3f2c790367b93af99f0e6"
+        ],
+        "bytes": 74856,
+        "generated_length_verified": false
+      }
+    ],
+    "gold_image_sha256": "fc9b0e3a47f931917fdd6b67a2c534640b6c958fcdb6d903dd30b10df4ef522a",
+    "gold_text_sha256": "d8c2846069efef23941f1811cbf1b8913ab4132a01ad71c2d46bfa72676b926b",
+    "gold_check": "independent oldscalar on same13.2runtime equals current image cold/reuse; original text MTP equals both current text blocks",
+    "recipe_files": 888,
+    "recipe_map_file_sha256": "255368d622e2488c390d10a7ee763a05500a42712e619b926f331d8c86332d3c",
+    "clock_validation": {
+      "formal-original-text": {
+        "samples": 117,
+        "gpu_gr_mhz": 1575,
+        "emc_mhz": 4266,
+        "cpu_mhz": 2601,
+        "all_samples_match": true
+      },
+      "formal-prior-image": {
+        "samples": 130,
+        "gpu_gr_mhz": 1575,
+        "emc_mhz": 4266,
+        "cpu_mhz": 2601,
+        "all_samples_match": true
+      },
+      "formal-current-TIT": {
+        "samples": 301,
+        "gpu_gr_mhz": 1575,
+        "emc_mhz": 4266,
+        "cpu_mhz": 2601,
+        "all_samples_match": true
+      }
+    },
+    "arms": {
+      "formal-original-text/all": {
+        "tpot_ms": 7.337953286412512,
+        "tokens_per_round": 3.9498069498069497,
+        "decode_ms_per_round": 28.983387776061775,
+        "output_sha256": "d8c2846069efef23941f1811cbf1b8913ab4132a01ad71c2d46bfa72676b926b",
+        "warmups": 2,
+        "measurements": 10
+      },
+      "formal-prior-image/all": {
+        "tpot_ms": 9.119760305962853,
+        "tokens_per_round": 3.9346153846153844,
+        "decode_ms_per_round": 35.882639553846154,
+        "output_sha256": "fc9b0e3a47f931917fdd6b67a2c534640b6c958fcdb6d903dd30b10df4ef522a",
+        "warmups": 2,
+        "measurements": 10
+      },
+      "formal-current-TIT/image": {
+        "tpot_ms": 6.952454416422287,
+        "tokens_per_round": 3.9346153846153844,
+        "decode_ms_per_round": 27.35508720576923,
+        "output_sha256": "fc9b0e3a47f931917fdd6b67a2c534640b6c958fcdb6d903dd30b10df4ef522a",
+        "warmups": 2,
+        "measurements": 10
+      },
+      "formal-current-TIT/text-leading": {
+        "tpot_ms": 7.356921732160313,
+        "tokens_per_round": 3.9498069498069497,
+        "decode_ms_per_round": 29.058285644787645,
+        "output_sha256": "d8c2846069efef23941f1811cbf1b8913ab4132a01ad71c2d46bfa72676b926b",
+        "warmups": 2,
+        "measurements": 10
+      },
+      "formal-current-TIT/text-trailing": {
+        "tpot_ms": 7.325188523460411,
+        "tokens_per_round": 3.9498069498069497,
+        "decode_ms_per_round": 28.93293576640927,
+        "output_sha256": "d8c2846069efef23941f1811cbf1b8913ab4132a01ad71c2d46bfa72676b926b",
+        "warmups": 2,
+        "measurements": 10
+      }
+    },
+    "formal_summary": {
+      "samples_ms": {
+        "original_text": [
+          7.344738295210166,
+          7.33858261485826,
+          7.324177010752688,
+          7.329652393939394,
+          7.337875158357771,
+          7.331343041055718,
+          7.34325659139785,
+          7.327953660801564,
+          7.343290705767351,
+          7.3380314144672525
+        ],
+        "prior_image": [
+          9.119218618768329,
+          9.10291982111437,
+          9.135532761485825,
+          9.120218373411534,
+          9.126480744868035,
+          9.114569910068427,
+          9.132473650048876,
+          9.101001636363636,
+          9.119302238514173,
+          9.124373329423264
+        ],
+        "text-leading": [
+          7.350280798631476,
+          7.347666668621701,
+          7.3672730830889535,
+          7.3552066578690125,
+          7.361949700879765,
+          7.350766351906158,
+          7.358636806451613,
+          7.365020063538612,
+          7.352522141739981,
+          7.368080444770284
+        ],
+        "image": [
+          6.951088894428152,
+          6.953219965786901,
+          6.948698034213099,
+          6.949517600195503,
+          6.950003664711632,
+          6.953885681329424,
+          6.9516888670576735,
+          6.9600747038123165,
+          6.9580328025415445,
+          6.955915213098729
+        ],
+        "text-trailing": [
+          7.323800331378299,
+          7.326576715542522,
+          7.337158395894428,
+          7.332301195503422,
+          7.317474001955034,
+          7.317502499511241,
+          7.332331880742912,
+          7.315044451612904,
+          7.321634882697947,
+          7.329750231671555
+        ]
+      },
+      "medians_ms": {
+        "original_text": 7.337953286412512,
+        "prior_image": 9.119760305962853,
+        "text-leading": 7.356921732160313,
+        "image": 6.952454416422287,
+        "text-trailing": 7.325188523460411
+      },
+      "image_fastest_text_ratio": 0.9491161072722748,
+      "image_prior_image_ratio": 0.7623505643976742,
+      "outputs_exact": true,
+      "recipes_unchanged": true,
+      "formal_warmups": 2,
+      "formal_measurements": 10
+    },
+    "remote_evidence_root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-formal-bf16",
+    "raw_logs_retention_until": "2027-01-15",
+    "remaining": [
+      "single/multi short-context precision and parity",
+      "private32 candidate FP8dynamic/BF16 long32K54K16image scalar alignment and representative performance",
+      "targeted profiler for proposer gain, curated commit and Final integration"
+    ],
+    "paired_profiler": {
+      "scope": "same image1024 output and260rounds; profiler separate from formal; sums/unions/gaps are observations, not a full critical DAG",
+      "remote_root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-scalar-fa2-profile",
+      "arms": {
+        "prior-image": {
+          "fa2_gpu_interval_union_ms": 2193.26848,
+          "fa2_kernel_launches": 20800,
+          "model_elf_sha256": "897311616a5b9853520de8be73b6824dd475734f144a47f67bc52305ae3b4462",
+          "report_sha256": "9b6c5d2b3992f91c3e60c183749d459a864cbfe72a280611489c20458be4e5b4",
+          "database_sha256": "7770b2200274461607637d0b29eaecb28b70164d183d44dc40cf1b2acc99e473",
+          "rounds": 260,
+          "span_ms": 9815.00576,
+          "gpu_active_union_ms": 8597.474675,
+          "gpu_gap_ms": 1217.531085,
+          "allocator_overlapping_gpu_gap_ms": 160.488396,
+          "cuda_malloc_calls": 31955,
+          "cuda_free_calls": 31954,
+          "cuda_stream_synchronize_calls": 28069
+        },
+        "current-image": {
+          "fa2_gpu_interval_union_ms": 233.840384,
+          "fa2_kernel_launches": 5400,
+          "model_elf_sha256": "490e28ba6547c7a9064dd19895057c1c5e672ba71705d4ff92feede799ddf463",
+          "report_sha256": "9ea58cc2e27d6562206d7dc565e62f147de54f8609dc545663e6535da3b10574",
+          "database_sha256": "4b6d9e66a48cbd058c4cc8ecdb594a7e9c778737ef3484d22367b1f27cea9caf",
+          "rounds": 260,
+          "span_ms": 7455.344448,
+          "gpu_active_union_ms": 6638.482953,
+          "gpu_gap_ms": 816.861495,
+          "allocator_overlapping_gpu_gap_ms": 57.740127,
+          "cuda_malloc_calls": 8855,
+          "cuda_free_calls": 8854,
+          "cuda_stream_synchronize_calls": 12669
+        }
+      }
+    },
+    "dynamic_fp8_short": {
+      "original_scalar_exact": true,
+      "unchanged_text_exact": true,
+      "cold_reused_exact": true,
+      "new_genuine_recipe_keys": 0,
+      "short_samples_ms": {
+        "text-leading": [
+          6.462824355816227,
+          6.464130654936461,
+          6.465728322580645
+        ],
+        "image": [
+          6.450527953079179,
+          6.446536987292277,
+          6.451018048875856
+        ],
+        "text-trailing": [
+          6.434013692082111,
+          6.43543226001955,
+          6.430408958944281
+        ]
+      },
+      "short_medians_ms": {
+        "text-leading": 6.464130654936461,
+        "image": 6.450527953079179,
+        "text-trailing": 6.434013692082111
+      },
+      "short_image_fastest_current_text_ratio": 1.0025667121314012,
+      "formal_performance_accepted": false,
+      "next_action": "negative short result; targeted diagnosis before more formal/model matrix",
+      "scope": "same Thor3 runtime/artifact/input, KVfp8dynamic,2warm3 same-modelTIT; not formal acceptance",
+      "image_output_sha256": "e49df4e55f202b1f80658ac29ad34dcc952fb15c16763e5766aebe68fa191e26",
+      "remote_root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-current-scope/multi-8k-fp8_dynamic"
+    },
+    "private_32k_twohot_short": {
+      "realhead_contract_passed": true,
+      "graphs": [
+        false,
+        true
+      ],
+      "thresholds_unchanged": true,
+      "cold_reused1024_exact": true,
+      "unchanged_text1024_exact": true,
+      "new_genuine_recipe_keys": 16,
+      "short_samples_ms": {
+        "stock": {
+          "text-leading": [
+            6.45183339882698,
+            6.465296186705768,
+            6.450848703812317
+          ],
+          "image": [
+            6.4499629433040075,
+            6.438111956989247,
+            6.4468773411534706
+          ],
+          "text-trailing": [
+            6.405136045943304,
+            6.401210856304985,
+            6.403007175953079
+          ]
+        },
+        "candidate": {
+          "text-leading": [
+            6.466250594330401,
+            6.469808005865103,
+            6.4819976011730205
+          ],
+          "image": [
+            6.353622967741935,
+            6.359319956989248,
+            6.360510322580645
+          ],
+          "text-trailing": [
+            6.465776467253177,
+            6.4623094936461385,
+            6.461155377321604
+          ]
+        }
+      },
+      "short_medians_ms": {
+        "stock": {
+          "text-leading": 6.45183339882698,
+          "image": 6.4468773411534706,
+          "text-trailing": 6.403007175953079
+        },
+        "candidate": {
+          "text-leading": 6.469808005865103,
+          "image": 6.359319956989248,
+          "text-trailing": 6.4623094936461385
+        }
+      },
+      "candidate_stock_image_ratio": 0.9864186365691647,
+      "candidate_fastest_current_text_ratio": 0.9931770779317722,
+      "positive_short_signal": true,
+      "performance_accepted": false,
+      "full_goal_accepted": false,
+      "model_elf_sha256": "f19e83881c96dc3b725fbfe167f5784ce0bd88d99bf94892e783fb268bd3f241",
+      "paired_elf_sha256": "2db89cb6c080f1ce0d4bf63dfbdce2a457abefd470758e390f1cdbbf42f9d209",
+      "model_test_elf_sha256": "6c81c06ab016c3ff80c4f16420f42d2a0b32b91a5881f0ec1d572722812c65f6",
+      "private_runtime_source_sha256": "5196199f2796e04eb8e547f898f8124ad7d0632120f3277f07909eb50faa9487",
+      "native_cuda_fatbin_sha256": "d04f9b000aedb8755af4c8c77a95cbcb005c41c1432a9ca7fa878c1b1592b75d",
+      "native_cuda_fatbin_identical_to_stock": true,
+      "scope": "Thor3 fp8dynamic8K twoimage1024; 2warm3 stock+candidate TIT; formal originaltext control remainspending; not maintained/Final",
+      "formal_controller_pid": 3474294,
+      "remote_root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-twohot-minimum"
+    }
+  },
+  "measurement_note": "Latest704/a892 sharedgate fix has four independentlyaudited formal2warm10 cases,192 fullrequests and1378 formalresource samples. Fourthcase preparation/screen resources excluded from formalcount. GPC1575/EMC4266/CPU2601 observationsconstant without frequency-policy changes. Oldf19/2db stage retained separately. Primary13.0 sameSDKM1/MTP precisionpassed; default-governor timedrun is positive but nonstationary leadingtext/CPUscaling remain diagnostic, not counted as matched-stationary acceptedcase.",
+  "known_scalar_alignment_gap": {
+    "case": "single212 FP8dynamic image1024",
+    "first_diff_zero_based": 752,
+    "old_scalar_sha256": "f43f20137be46b208b6e24e09c0277feee28aadaf188cd679b968ce9f7916806",
+    "candidate_sha256": "e3b43a7ff790a447ade7b755fb638587e4d2c96ed0e924c21b41733b8f660f29",
+    "timing_and_commit_stopped": false,
+    "original_gold_unchanged": true,
+    "root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-twohot-matrix/single-fp8_dynamic",
+    "diagnosis": "Position-aware exact feature observation narrowed first actual body difference to sharedexpertgate N1 projection atlogical398/layer8; unlike initial misleading logitsbytes, realMoEdelta propagates later into752output mismatch.",
+    "classification": "Confirmed early batching candidate precision regression versus unmodifiedFinal5016; NOT isolated to32K/twohot. Initial35 misidentified asFinal earlier; that attribution withdrawn.",
+    "new_scalar_matches_old_scalar": true,
+    "old64_MTP_equals_new32_MTP": true,
+    "attribution_to_new_batch_withdrawn": false,
+    "diagnosis_next": "Fix adopted existingLegacyCublas only for image sharedexpertBF16gate; wholefailing1024 cold/reuse exact, new seededGraphtests passed. Actualperformance revalidation3661731 active.",
+    "early35_MTP_sha256": "e3b43a7ff790a447ade7b755fb638587e4d2c96ed0e924c21b41733b8f660f29",
+    "cleanFinal_control_pid": 3579706,
+    "cleanFinal_control_elf_sha256": "50162419c3e253399a61c5bbf2d8194d90a8daf3ebe14a938fe2840a25a6eeed",
+    "cleanFinal_control_root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-single-clean-final-prepared-control",
+    "cleanFinal_scalar_sha256": "f43f20137be46b208b6e24e09c0277feee28aadaf188cd679b968ce9f7916806",
+    "cleanFinal_MTP_sha256": "f43f20137be46b208b6e24e09c0277feee28aadaf188cd679b968ce9f7916806",
+    "cleanFinal_new_genuine_keys": 20,
+    "old990keys_unchanged": true,
+    "actual_first_batch_feature_hashes": "all4 same-input rows hidden/finalnorm/headinput exact; onlylogits differ",
+    "initial35_oldFinal_label_withdrawn": true,
+    "earliest_visible_body_deviation": "logical398, batch395 row3 layer8 sharedgate; prenorm/router/ids/weights/sharedexpert exact, post571BF16values differ",
+    "head_only_hypothesis_rejected": true,
+    "same_input_head_oracle": {
+      "root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-single-head-oracle-rows",
+      "pid": 3593286,
+      "phase": "complete-lock-released",
+      "elf_sha256": "f397ca2a760560ff2c4e19b96ef410f8d0178fbe8c27ee6e629fb028546a3dd7",
+      "observed_argmax_differences": 0,
+      "candidate_output_unperturbed_sha256": "e3b43a7ff790a447ade7b755fb638587e4d2c96ed0e924c21b41733b8f660f29",
+      "no_diagnostic_dumps": true
+    },
+    "next_step": "Short2warm3 currentgatefixed image vs fastestoriginal/currenttext; ifpositive formal/scoperevalidation",
+    "moe_nodes": {
+      "pid": 3634634,
+      "phase": "complete-lock-released",
+      "elf_sha256": "e0e00eaa3f436fccbe2206848cb292672160a67cf19a0195da2ee82fe9d1a920",
+      "native_fatbin_unchanged": true,
+      "root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-single-moe-nodes",
+      "logical_position": 398,
+      "layer": 8,
+      "batch_start": 395,
+      "row": 3,
+      "shared_gate_scalar": -1.6796875,
+      "shared_gate_batch": -1.671875,
+      "router_sameinput_M1_all_exact": true,
+      "sharedexpert_output_exact": true,
+      "normalized_exact": true,
+      "route_ids_and_weights_exact": true,
+      "moe_output_changed_values": 1176,
+      "layer_post_changed_values": 571,
+      "performance_result": false
+    },
+    "resolved_in_minimum": true,
+    "commit_pending_revalidation": true,
+    "gate_fix": {
+      "root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-single-shared-gate-legacy",
+      "pid": 3658426,
+      "elf_sha256": "704e493d8ae5af874e03584687b7d53185018b9e39400e878e8f0f72a026a27d",
+      "paired_elf_sha256": "a892203d7806f985c3204072faacdbb92eb57b8bedd10d1641bc722a0c5dbf87",
+      "tests_elf_sha256": "28cc96f26c286d9bdeead610864bf592c566500db2701062501ffff63ba53a22",
+      "native_fatbin_unchanged": true,
+      "strict_model_requests": 3,
+      "cold_reuse_exact1024": true,
+      "frozen_scalar_gold_unchanged": true,
+      "n1_regression_eager_cases": 96,
+      "n1_regression_changed_graph_cases": 6,
+      "n32_regression_eager_cases": 96,
+      "n32_regression_changed_graph_cases": 6,
+      "input_and_weights_readonly": true,
+      "performance_accepted": false
+    }
+  },
+  "scalar_reference_provenance": {
+    "elf_sha256": "35f92d8a47e517a5961d521c41416f9cea30a35dafb28f28f073294aa2365fc4",
+    "source_manifest_sha256": "642170d7a888ec71bbdad1d0ad50dcfb4a043a0e730568c4c10d4f96556d3ef6",
+    "source_base": "10df090b plus initial production-candidate modifications",
+    "is_unmodified_Final": false,
+    "use": "independent native scalar reference; NOT evidence of originalFinal MTP behavior"
+  },
+  "current_shared_gate_fix_revalidation_pending": false,
+  "current_shared_gate_fix_source_manifest_sha256": "510b2698ca9f442cf96a4be1a74b6c78c293e54e47c23116a13be1461f84d077",
+  "primary13_preparation_comparison": {
+    "root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/candidates/shared-gate-primary13",
+    "pid": 263188,
+    "first_diff": 0,
+    "originalFinal_prepare_sha256": "802569ed8bea054333edd723a4ddf6b287b95ca8b6c0e0314d3b63c7fd068373",
+    "candidate_prepare_sha256": "f43f20137be46b208b6e24e09c0277feee28aadaf188cd679b968ce9f7916806",
+    "canonical_reference": false,
+    "classification": "Bothprep and freshstrict crossSDKFinal output802 observed/preserved; actualcurrentM1/MTP plus independent35M1 compiled13000 allf43. No newMTPfailure; compiler/source causality notisolated.",
+    "formal_advance_stopped": true,
+    "formal_cancelled_own_controllers": [
+      3669843,
+      3671044
+    ],
+    "math_change_from_this_comparison": false
+  },
+  "historical32K_pre_gate_fix_stage": {
+    "source_manifest_sha256": "8afa4dbab38e49945b8629a11a8333aaacf1a18e5ca6902722726995242a9f66",
+    "candidate_model_elf_sha256": "f19e83881c96dc3b725fbfe167f5784ce0bd88d99bf94892e783fb268bd3f241",
+    "paired_elf_sha256": "2db89cb6c080f1ce0d4bf63dfbdce2a457abefd470758e390f1cdbbf42f9d209",
+    "model_tests_elf_sha256": "6c81c06ab016c3ff80c4f16420f42d2a0b32b91a5881f0ec1d572722812c65f6",
+    "accepted_cases": {
+      "dynamic8K": {
+        "scope": "Private32/twohot Thor3 dynamicFP8 8K2images 1024output, strict2warm10; not full-goal acceptance",
+        "state_sha256": "6a69257208b76233fc8a6948480ed43d02975c17aa6f432a753b45c8f4f37fa2",
+        "recipe_map_sha256": "ef5fa2a05abd474ad6dff10674e920b7ae4cb1e1dc3674762bd6e237f67908a7",
+        "recipe_files": 904,
+        "all_requests": 60,
+        "warmup_requests": 10,
+        "measured_requests": 50,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "outputs_exact": true,
+        "clock_validation": {
+          "formal-candidate-TIT.resources": {
+            "samples": 270,
+            "gpc_mhz": 1575,
+            "frequencies": {
+              "/sys/class/devfreq/8188050000.vic/cur_freq": [
+                "1107000000"
+              ],
+              "/sys/class/devfreq/bwmgr/cur_freq": [
+                "4266000000"
+              ],
+              "/sys/class/devfreq/gpu-gpc-0/cur_freq": [
+                "1575000000"
+              ],
+              "/sys/class/devfreq/gpu-nvd-0/cur_freq": [
+                "1692000000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy10/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy12/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy2/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy6/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy8/scaling_cur_freq": [
+                "2601000"
+              ]
+            },
+            "no_foreign_gpu": true
+          },
+          "formal-original-text.resources": {
+            "samples": 105,
+            "gpc_mhz": 1575,
+            "frequencies": {
+              "/sys/class/devfreq/8188050000.vic/cur_freq": [
+                "1107000000"
+              ],
+              "/sys/class/devfreq/bwmgr/cur_freq": [
+                "4266000000"
+              ],
+              "/sys/class/devfreq/gpu-gpc-0/cur_freq": [
+                "1575000000"
+              ],
+              "/sys/class/devfreq/gpu-nvd-0/cur_freq": [
+                "1692000000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy10/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy12/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy2/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy6/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy8/scaling_cur_freq": [
+                "2601000"
+              ]
+            },
+            "no_foreign_gpu": true
+          },
+          "formal-stock-image.resources": {
+            "samples": 99,
+            "gpc_mhz": 1575,
+            "frequencies": {
+              "/sys/class/devfreq/8188050000.vic/cur_freq": [
+                "1107000000"
+              ],
+              "/sys/class/devfreq/bwmgr/cur_freq": [
+                "4266000000"
+              ],
+              "/sys/class/devfreq/gpu-gpc-0/cur_freq": [
+                "1575000000"
+              ],
+              "/sys/class/devfreq/gpu-nvd-0/cur_freq": [
+                "1692000000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy10/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy12/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy2/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy6/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy8/scaling_cur_freq": [
+                "2601000"
+              ]
+            },
+            "no_foreign_gpu": true
+          }
+        },
+        "arms": {
+          "formal-candidate-TIT/text-leading": {
+            "samples_ms": [
+              6.4677477741935485,
+              6.4850640752688165,
+              6.474169977517106,
+              6.462973593352884,
+              6.460998893450635,
+              6.456975086021505,
+              6.460971230694037,
+              6.458525499511241,
+              6.4730884056696,
+              6.461744521016618
+            ],
+            "median_ms": 6.4623590571847505,
+            "tokens_per_round": 3.9346153846153844,
+            "decode_ms_per_round": 25.426775550000002,
+            "output_sha256": "d8c2846069efef23941f1811cbf1b8913ab4132a01ad71c2d46bfa72676b926b"
+          },
+          "formal-candidate-TIT/image": {
+            "samples_ms": [
+              6.34538010459433,
+              6.344235096774193,
+              6.341629931573803,
+              6.343018063538612,
+              6.3552813567937445,
+              6.328020431085044,
+              6.328220221896383,
+              6.329745980449658,
+              6.327912250244379,
+              6.330974214076247
+            ],
+            "median_ms": 6.336302072825025,
+            "tokens_per_round": 3.904580152671756,
+            "decode_ms_per_round": 24.740471202290074,
+            "output_sha256": "e49df4e55f202b1f80658ac29ad34dcc952fb15c16763e5766aebe68fa191e26"
+          },
+          "formal-candidate-TIT/text-trailing": {
+            "samples_ms": [
+              6.447812985337243,
+              6.441134184750733,
+              6.439345110459433,
+              6.448264801564027,
+              6.43808685826002,
+              6.438346885630499,
+              6.440474626588465,
+              6.45616339198436,
+              6.4411172932551315,
+              6.438926119257087
+            ],
+            "median_ms": 6.4407959599217985,
+            "tokens_per_round": 3.9346153846153844,
+            "decode_ms_per_round": 25.341929763461536,
+            "output_sha256": "d8c2846069efef23941f1811cbf1b8913ab4132a01ad71c2d46bfa72676b926b"
+          },
+          "formal-original-text/native": {
+            "samples_ms": [
+              6.440824400782014,
+              6.444657589442815,
+              6.440077705767351,
+              6.43913149657869,
+              6.4435583313782985,
+              6.436568593352884,
+              6.441499165200391,
+              6.4391178035190615,
+              6.4397421915933535,
+              6.439130900293255
+            ],
+            "median_ms": 6.439909948680352,
+            "tokens_per_round": 3.9346153846153844,
+            "decode_ms_per_round": 25.33845563269231,
+            "output_sha256": "d8c2846069efef23941f1811cbf1b8913ab4132a01ad71c2d46bfa72676b926b"
+          },
+          "formal-stock-image/native": {
+            "samples_ms": [
+              6.460502840664712,
+              6.461820065493646,
+              6.459884096774193,
+              6.459637975562073,
+              6.457034283479961,
+              6.452482086999023,
+              6.456471349951125,
+              6.456190347018572,
+              6.468285317693059,
+              6.460460092864126
+            ],
+            "median_ms": 6.459761036168133,
+            "tokens_per_round": 3.904580152671756,
+            "decode_ms_per_round": 25.222537717557252,
+            "output_sha256": "e49df4e55f202b1f80658ac29ad34dcc952fb15c16763e5766aebe68fa191e26"
+          }
+        },
+        "summary": {
+          "medians_ms": {
+            "original_text": 6.439909948680352,
+            "stock_image": 6.459761036168133,
+            "text-leading": 6.4623590571847505,
+            "image": 6.336302072825025,
+            "text-trailing": 6.4407959599217985
+          },
+          "image_fastest_text_ratio": 0.9839115955532021,
+          "image_stock_image_ratio": 0.9808879983869585,
+          "case_parity_met": true,
+          "formal_warmups": 2,
+          "formal_measurements": 10
+        },
+        "artifact_sha256": {
+          "new_model": "f19e83881c96dc3b725fbfe167f5784ce0bd88d99bf94892e783fb268bd3f241",
+          "new_paired": "2db89cb6c080f1ce0d4bf63dfbdce2a457abefd470758e390f1cdbbf42f9d209",
+          "stock_image": "490e28ba6547c7a9064dd19895057c1c5e672ba71705d4ff92feede799ddf463",
+          "original_text": "50162419c3e253399a61c5bbf2d8194d90a8daf3ebe14a938fe2840a25a6eeed"
+        },
+        "source_manifest_sha256": "8afa4dbab38e49945b8629a11a8333aaacf1a18e5ca6902722726995242a9f66",
+        "native_fatbin_sha256": "d04f9b000aedb8755af4c8c77a95cbcb005c41c1432a9ca7fa878c1b1592b75d",
+        "native_fatbin_unchanged_from_stock": true,
+        "remote_root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-twohot-formal-dynamic",
+        "raw_retention_until": "2027-01-15",
+        "private_candidate_not_promoted": true,
+        "full_goal_accepted": false,
+        "pre_shared_gate_fix_candidate": true
+      },
+      "Chinese512": {
+        "scope": "Private32K/twohot representative scalar equality, frozen cold/reuse, stock/current/original-text short A/B; conditional2warm10. Not full-goal acceptance",
+        "case": "zh512-dynamic",
+        "kv": "fp8_dynamic",
+        "state_sha256": "255e8c74a11c0012554c1c207f2c0f8c7c0044de40638be4c36bc0dccfbea704",
+        "recipe_map_sha256": "ce3edc84d714ad71143c11a9c9f427d6d135c17438d3f9161993f6f646db394b",
+        "recipe_files": 934,
+        "original904keys_unchanged": true,
+        "all_formal_requests": 48,
+        "warmup_requests": 8,
+        "measured_requests": 40,
+        "output_tokens": 512,
+        "decode_intervals": 511,
+        "outputs_exact": true,
+        "clock_validation": {
+          "formal-candidate-TIT.resources": {
+            "samples": 146,
+            "gpc_mhz": 1575,
+            "frequencies": {
+              "/sys/class/devfreq/8188050000.vic/cur_freq": [
+                "1107000000"
+              ],
+              "/sys/class/devfreq/bwmgr/cur_freq": [
+                "4266000000"
+              ],
+              "/sys/class/devfreq/gpu-gpc-0/cur_freq": [
+                "1575000000"
+              ],
+              "/sys/class/devfreq/gpu-nvd-0/cur_freq": [
+                "1692000000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy10/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy12/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy2/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy6/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy8/scaling_cur_freq": [
+                "2601000"
+              ]
+            },
+            "no_foreign_gpu": true
+          },
+          "formal-original-text.resources": {
+            "samples": 62,
+            "gpc_mhz": 1575,
+            "frequencies": {
+              "/sys/class/devfreq/8188050000.vic/cur_freq": [
+                "1107000000"
+              ],
+              "/sys/class/devfreq/bwmgr/cur_freq": [
+                "4266000000"
+              ],
+              "/sys/class/devfreq/gpu-gpc-0/cur_freq": [
+                "1575000000"
+              ],
+              "/sys/class/devfreq/gpu-nvd-0/cur_freq": [
+                "1692000000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy10/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy12/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy2/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy6/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy8/scaling_cur_freq": [
+                "2601000"
+              ]
+            },
+            "no_foreign_gpu": true
+          }
+        },
+        "arms": {
+          "formal-candidate-TIT/text-leading": {
+            "samples_ms": [
+              7.0851741252446185,
+              7.086415925636008,
+              7.090090033268102,
+              7.081639530332681,
+              7.093635412915851,
+              7.114946475538161,
+              7.096405090019569,
+              7.103145702544031,
+              7.098027483365949,
+              7.099918549902153
+            ],
+            "median_ms": 7.0950202514677105,
+            "tokens_per_round": 3.361842105263158,
+            "decode_ms_per_round": 23.852144924342106,
+            "output_sha256": "95238d4304aff498fcc88e2b0b4982ff0812460a048cec1531b137371c51e56e"
+          },
+          "formal-candidate-TIT/image": {
+            "samples_ms": [
+              6.664917784735812,
+              6.654308816046966,
+              6.661607506849315,
+              6.662943158512721,
+              6.654684628180039,
+              6.666886784735812,
+              6.66046894520548,
+              6.649622639921722,
+              6.667430679060665,
+              6.64620967514677
+            ],
+            "median_ms": 6.661038226027397,
+            "tokens_per_round": 3.7573529411764706,
+            "decode_ms_per_round": 25.027695672794117,
+            "output_sha256": "08fff9812cbed6691a0e4ad3181b4d775fbb608265a6e73c31feb3a15c8ba1e3"
+          },
+          "formal-candidate-TIT/text-trailing": {
+            "samples_ms": [
+              7.069388436399217,
+              7.0721628962818,
+              7.066929313111546,
+              7.075893561643835,
+              7.065993375733855,
+              7.072942727984344,
+              7.068783731898239,
+              7.067236383561643,
+              7.070719518590998,
+              7.06700327592955
+            ],
+            "median_ms": 7.0690860841487275,
+            "tokens_per_round": 3.361842105263158,
+            "decode_ms_per_round": 23.764999467105262,
+            "output_sha256": "95238d4304aff498fcc88e2b0b4982ff0812460a048cec1531b137371c51e56e"
+          },
+          "formal-original-text/native": {
+            "samples_ms": [
+              7.094152823874755,
+              7.10316528962818,
+              7.100746444227005,
+              7.098401052837573,
+              7.101551256360078,
+              7.1003850704500975,
+              7.101547962818004,
+              7.113023504892368,
+              7.097263604696673,
+              7.091520442270059
+            ],
+            "median_ms": 7.100565757338551,
+            "tokens_per_round": 3.361842105263158,
+            "decode_ms_per_round": 23.870807861842106,
+            "output_sha256": "95238d4304aff498fcc88e2b0b4982ff0812460a048cec1531b137371c51e56e"
+          }
+        },
+        "summary": {
+          "formal_medians_ms": {
+            "text-leading": 7.0950202514677105,
+            "image": 6.661038226027397,
+            "text-trailing": 7.0690860841487275,
+            "original_text": 7.100565757338551
+          },
+          "image_fastest_text_ratio": 0.9422771411659123,
+          "case_parity_met": true,
+          "formal_warmups": 2,
+          "formal_measurements": 10,
+          "short_image_stock_ratio": 0.99967838855881,
+          "short_image_fastest_text_ratio": 0.9412051894110086
+        },
+        "new_model_sha256": "f19e83881c96dc3b725fbfe167f5784ce0bd88d99bf94892e783fb268bd3f241",
+        "new_paired_sha256": "2db89cb6c080f1ce0d4bf63dfbdce2a457abefd470758e390f1cdbbf42f9d209",
+        "old_stock_comparison_is_short_only": true,
+        "independent_original_scalar_exact": true,
+        "cross_domain_scalar_equal": true,
+        "remote_root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-twohot-scope/zh512-dynamic",
+        "raw_retention_until": "2027-01-15",
+        "private_candidate_not_promoted": true,
+        "full_goal_accepted": false,
+        "pre_shared_gate_fix_candidate": true
+      },
+      "BF16_8K": {
+        "scope": "Private32K/twohot representative scalar equality, frozen cold/reuse, stock/current/original-text short A/B; conditional2warm10. Not full-goal acceptance",
+        "case": "multi8k-bf16",
+        "kv": "bf16",
+        "state_sha256": "420fe5b46c82b5bd179df27b39658c412fc8672c3a805d6f2b5116743a069f29",
+        "recipe_map_sha256": "cdc062e59845e1aa72c699bbe2a1d65e971d84f1e6e3b6cc3309f8eb30007b19",
+        "recipe_files": 904,
+        "original904keys_unchanged": true,
+        "all_formal_requests": 48,
+        "warmup_requests": 8,
+        "measured_requests": 40,
+        "output_tokens": 1024,
+        "decode_intervals": 1023,
+        "outputs_exact": true,
+        "clock_validation": {
+          "formal-candidate-TIT.resources": {
+            "samples": 300,
+            "gpc_mhz": 1575,
+            "frequencies": {
+              "/sys/class/devfreq/8188050000.vic/cur_freq": [
+                "1107000000"
+              ],
+              "/sys/class/devfreq/bwmgr/cur_freq": [
+                "4266000000"
+              ],
+              "/sys/class/devfreq/gpu-gpc-0/cur_freq": [
+                "1575000000"
+              ],
+              "/sys/class/devfreq/gpu-nvd-0/cur_freq": [
+                "1692000000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy10/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy12/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy2/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy6/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy8/scaling_cur_freq": [
+                "2601000"
+              ]
+            },
+            "no_foreign_gpu": true
+          },
+          "formal-original-text.resources": {
+            "samples": 117,
+            "gpc_mhz": 1575,
+            "frequencies": {
+              "/sys/class/devfreq/8188050000.vic/cur_freq": [
+                "1107000000"
+              ],
+              "/sys/class/devfreq/bwmgr/cur_freq": [
+                "4266000000"
+              ],
+              "/sys/class/devfreq/gpu-gpc-0/cur_freq": [
+                "1575000000"
+              ],
+              "/sys/class/devfreq/gpu-nvd-0/cur_freq": [
+                "1692000000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy10/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy12/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy2/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy6/scaling_cur_freq": [
+                "2601000"
+              ],
+              "/sys/devices/system/cpu/cpufreq/policy8/scaling_cur_freq": [
+                "2601000"
+              ]
+            },
+            "no_foreign_gpu": true
+          }
+        },
+        "arms": {
+          "formal-candidate-TIT/text-leading": {
+            "samples_ms": [
+              7.352595036168133,
+              7.353222795698925,
+              7.354419980449658,
+              7.344349522971652,
+              7.354729544477028,
+              7.354699462365591,
+              7.3471905562072335,
+              7.343384131964809,
+              7.32952485826002,
+              7.339772887585532
+            ],
+            "median_ms": 7.349892796187683,
+            "tokens_per_round": 3.9498069498069497,
+            "decode_ms_per_round": 29.03053213320463,
+            "output_sha256": "d8c2846069efef23941f1811cbf1b8913ab4132a01ad71c2d46bfa72676b926b"
+          },
+          "formal-candidate-TIT/image": {
+            "samples_ms": [
+              6.86961706744868,
+              6.855477984359727,
+              6.862540014662756,
+              6.859770056695992,
+              6.84735703714565,
+              6.8478867331378295,
+              6.872985581622679,
+              6.85150712512219,
+              6.861040317693059,
+              6.843653959921799
+            ],
+            "median_ms": 6.85762402052786,
+            "tokens_per_round": 3.9346153846153844,
+            "decode_ms_per_round": 26.981992946153845,
+            "output_sha256": "fc9b0e3a47f931917fdd6b67a2c534640b6c958fcdb6d903dd30b10df4ef522a"
+          },
+          "formal-candidate-TIT/text-trailing": {
+            "samples_ms": [
+              7.317324357771261,
+              7.328072492668622,
+              7.3204130273704795,
+              7.312858123167155,
+              7.327626691104594,
+              7.3155100694037145,
+              7.319070469208211,
+              7.303839418377322,
+              7.322444131964809,
+              7.316114536656891
+            ],
+            "median_ms": 7.318197413489736,
+            "tokens_per_round": 3.9498069498069497,
+            "decode_ms_per_round": 28.905336411196913,
+            "output_sha256": "d8c2846069efef23941f1811cbf1b8913ab4132a01ad71c2d46bfa72676b926b"
+          },
+          "formal-original-text/native": {
+            "samples_ms": [
+              7.344925102639296,
+              7.347215815249267,
+              7.357104684261975,
+              7.347922068426197,
+              7.359139408602151,
+              7.370761059628544,
+              7.353663964809384,
+              7.358472958944282,
+              7.359309667644184,
+              7.345567133919843
+            ],
+            "median_ms": 7.355384324535679,
+            "tokens_per_round": 3.9498069498069497,
+            "decode_ms_per_round": 29.052231065637066,
+            "output_sha256": "d8c2846069efef23941f1811cbf1b8913ab4132a01ad71c2d46bfa72676b926b"
+          }
+        },
+        "summary": {
+          "formal_medians_ms": {
+            "text-leading": 7.349892796187683,
+            "image": 6.85762402052786,
+            "text-trailing": 7.318197413489736,
+            "original_text": 7.355384324535679
+          },
+          "image_fastest_text_ratio": 0.9370646394270677,
+          "case_parity_met": true,
+          "formal_warmups": 2,
+          "formal_measurements": 10,
+          "short_image_stock_ratio": 0.9880575495993179,
+          "short_image_fastest_text_ratio": 0.9387504997763053
+        },
+        "new_model_sha256": "f19e83881c96dc3b725fbfe167f5784ce0bd88d99bf94892e783fb268bd3f241",
+        "new_paired_sha256": "2db89cb6c080f1ce0d4bf63dfbdce2a457abefd470758e390f1cdbbf42f9d209",
+        "old_stock_comparison_is_short_only": true,
+        "independent_original_scalar_exact": true,
+        "cross_domain_scalar_equal": null,
+        "remote_root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-twohot-scope/multi8k-bf16",
+        "raw_retention_until": "2027-01-15",
+        "private_candidate_not_promoted": true,
+        "full_goal_accepted": false,
+        "pre_shared_gate_fix_candidate": true
+      }
+    },
+    "long32K_BF16_precision": {
+      "pid": 3512457,
+      "phase": "complete-lock-released",
+      "started": 1797377018.462844,
+      "scope": "Private32/twohot long16image1024 frozen oldscalar/coldreuse precision only; no model throughput acceptance",
+      "case": "sixteen-32768",
+      "kv": "bf16",
+      "predecessor_pid": 3509753,
+      "prompt_tokens": 32768,
+      "images": 16,
+      "output_tokens": 1024,
+      "decode_intervals": 1023,
+      "retention_until": "2027-01-15",
+      "artifacts": {
+        "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-qualification/bin/image-mtp-default-candidate": "35f92d8a47e517a5961d521c41416f9cea30a35dafb28f28f073294aa2365fc4",
+        "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-twohot-minimum/bin/twohot-model": "f19e83881c96dc3b725fbfe167f5784ce0bd88d99bf94892e783fb268bd3f241"
+      },
+      "command": [
+        "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-twohot-minimum/bin/twohot-model",
+        "/home/wwxq/public/models/Qwen3.6-35B-A3B-NVFP4",
+        "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-scope-inputs/sixteen-32768-image.bin",
+        "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-twohot-long-precision/sixteen-32768-bf16/recipes",
+        "mtp",
+        "1024",
+        "1",
+        "1"
+      ],
+      "child_pid": null,
+      "returncode": 0,
+      "original_scalar_exact": true,
+      "cold_reused_exact": true,
+      "reused_independent_reference": true,
+      "output_sha256": "128ec4f80693d4626d2ca7c829ae0bf027cba42d128ede5d55770301c765f553",
+      "new_genuine_recipe_keys": 5,
+      "recipes_unchanged": true,
+      "performance_accepted": false,
+      "full_goal_accepted": false,
+      "finished": 1797378303.5916054
+    },
+    "proposer_profiler": {
+      "scope": "Same1024imageoutput/262rounds, one newcandidate trace vs reused prior3416022 stock64trace. Counts/grid support mechanism; profiler times are not formal latency/fullcriticalpath. Baseline profiling clock sampling absent; no timing attribution beyond observation.",
+      "root": "/home/wwxq/users/ChenxiHe231/work/image-mtp-production-20261215/thor3-twohot-profile",
+      "full_goal_accepted": false,
+      "captures": [
+        {
+          "modality": "stock64-image",
+          "elf_sha256": "490e28ba6547c7a9064dd19895057c1c5e672ba71705d4ff92feede799ddf463",
+          "fixture_sha256": "53a35718c725e62892699133d0b9368be15010365650ce5e29856a96edad39b5",
+          "report_sha256": "f260ee334cde4cf27d55d81a03d34b3091a105eb171c4aff7f97456b9e5887a0",
+          "database_sha256": "29c6e3129dd42b42658026adb9657c75c94bbebcae0e2cf46773fb335fa63b01"
+        },
+        {
+          "modality": "candidate32-image",
+          "elf_sha256": "f19e83881c96dc3b725fbfe167f5784ce0bd88d99bf94892e783fb268bd3f241",
+          "fixture_sha256": "53a35718c725e62892699133d0b9368be15010365650ce5e29856a96edad39b5",
+          "report_sha256": "33c800bd91374822eee936781c5e9ec0698a899e433a56c228047d4585f998a5",
+          "database_sha256": "b623be3acea3ecacb15d4c4dd658454b9f562086f4511da7901193a8b915e770"
+        }
+      ],
+      "head_grid_summary": {
+        "stock64-image": {
+          "void apxinf::cuda_new::mlp_ops::<unnamed>::nvfp4_a16_blackwell_gemv_bf16<(int)1, (int)32>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int) grid=(512, 1, 1)": {
+            "count": 771,
+            "sum_ms": 232.21065600000026
+          },
+          "void apxinf::cuda_new::gemm::<unnamed>::nvfp4_a16_blackwell_gemv_bf16<(int)1, (int)8, (int)16, (bool)1, (int)0>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int, float, float) grid=(32, 1, 1)": {
+            "count": 771,
+            "sum_ms": 5.761696000000027
+          },
+          "void apxinf::cuda_new::gemm::<unnamed>::nvfp4_a16_blackwell_gemv_bf16<(int)1, (int)8, (int)16, (bool)1, (int)0>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int, float, float) grid=(8, 1, 1)": {
+            "count": 771,
+            "sum_ms": 4.8745919999999625
+          },
+          "apxinf::cuda_new::elementwise_ops::<unnamed>::argmax_remap_bf16_kernel(const __nv_bfloat16 *, unsigned int, const unsigned int *, unsigned int *) grid=(1, 1, 1)": {
+            "count": 771,
+            "sum_ms": 39.95875199999994
+          },
+          "apxinf::cuda_new::mlp_ops::<unnamed>::nvfp4_a16_blackwell_m1_stage_all_bf16(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int) grid=(1940, 1, 1)": {
+            "count": 15,
+            "sum_ms": 16.821407999999998
+          }
+        },
+        "candidate32-image": {
+          "void apxinf::cuda_new::mlp_ops::<unnamed>::nvfp4_a16_blackwell_gemv_bf16<(int)1, (int)32>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int) grid=(256, 1, 1)": {
+            "count": 771,
+            "sum_ms": 127.02895999999994
+          },
+          "void apxinf::cuda_new::gemm::<unnamed>::nvfp4_a16_blackwell_gemv_bf16<(int)1, (int)8, (int)16, (bool)1, (int)0>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int, float, float) grid=(32, 1, 1)": {
+            "count": 771,
+            "sum_ms": 5.855904000000017
+          },
+          "void apxinf::cuda_new::gemm::<unnamed>::nvfp4_a16_blackwell_gemv_bf16<(int)1, (int)8, (int)16, (bool)1, (int)0>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int, float, float) grid=(8, 1, 1)": {
+            "count": 1542,
+            "sum_ms": 9.747999999999953
+          },
+          "apxinf::cuda_new::elementwise_ops::<unnamed>::argmax_remap_bf16_kernel(const __nv_bfloat16 *, unsigned int, const unsigned int *, unsigned int *) grid=(1, 1, 1)": {
+            "count": 771,
+            "sum_ms": 20.991039999999984
+          },
+          "apxinf::cuda_new::mlp_ops::<unnamed>::nvfp4_a16_blackwell_m1_stage_all_bf16(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int) grid=(1940, 1, 1)": {
+            "count": 15,
+            "sum_ms": 16.90912
+          }
+        }
+      },
+      "profile_span_ms": {
+        "stock64-image": 6865.327424,
+        "candidate32-image": 6773.958144
+      },
+      "gpu_active_union_ms": {
+        "stock64-image": 6417.374346,
+        "candidate32-image": 6301.401255
+      },
+      "rounds": 262,
+      "no_acceptance_or_output_length_gain": true,
+      "same_native_fatbin": true
+    }
+  },
+  "maintained_forward_sha256": "105b602acbd69795cae35290d66cf338ae91c9c88294c72cd76ff73553125660",
+  "maintained_decoder_sha256": "1252c36d72d671a7dff9820f2a6890d24b9c1bd7d7474f4ca2c32fd0094e4f11",
+  "primary13_single212_precision": {
+    "current_scalar_mtp_exact": true,
+    "independent35_scalar_exact": true,
+    "output_sha256": "f43f20137be46b208b6e24e09c0277feee28aadaf188cd679b968ce9f7916806",
+    "requests": 4,
+    "full1024": true,
+    "cold_reuse_exact": true,
+    "cross_sdk_Final_output_preserved": true,
+    "cross_sdk_Final_sha256": "802569ed8bea054333edd723a4ddf6b287b95ca8b6c0e0314d3b63c7fd068373",
+    "candidate_native_toolkit": 13000,
+    "independent35_native_toolkit": 13000,
+    "cleanFinal5016_native_toolkit": 13020,
+    "cuda_runtime": 13000,
+    "cublaslt": 130000,
+    "reference_policy": "Independent35 is not cleanFinal. ActualsamecompilerSDK selectedM1 exactness, existingf43 unchanged. CrossSDKFinal802 is valid observedoutput but not used to infer verifier regression; causal source/compiler isolation not claimed.",
+    "performance_result": false,
+    "full_goal_accepted": false,
+    "created": 1797384079.946563
+  },
+  "current_formal_total_requests": 192,
+  "current_formal_total_resources": 1378
+}
