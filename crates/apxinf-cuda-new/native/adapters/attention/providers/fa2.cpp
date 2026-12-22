@@ -526,6 +526,18 @@ bool fa2_packed_gqa_requested(const Spec& spec) {
     return -1;
   }();
   if(mode<0)throw Failure(APXINF_STATUS_INVALID_ARGUMENT,"APXINF_FA2_PACKED_GQA requires0/1");
+  if (spec.numerics == APXINF_ATTENTION_NUMERICS_SCALAR_ROWS) {
+    return spec.semantic == APXINF_ATTENTION_SEMANTIC_KV_CACHE &&
+      spec.dtype == APXINF_DTYPE_BF16 && spec.output_dtype == spec.dtype &&
+      spec.qkv_layout == APXINF_ATTENTION_QKV_LAYOUT_SEPARATE &&
+      spec.batch == 1 && spec.query_heads == 16 && spec.kv_heads == 2 && spec.head_dim == 256 &&
+      spec.query_tokens >= 2 && spec.query_tokens <= 4 &&
+      spec.key_tokens >= 4097 && spec.key_tokens <= 65536 &&
+      spec.key_capacity == spec.key_tokens && spec.scale_is_default == 1 &&
+      spec.mask == APXINF_ATTENTION_MASK_CAUSAL && spec.dynamic_decode == 0 &&
+      spec.query_start == spec.key_tokens - spec.query_tokens &&
+      spec.query_start / 64 == (spec.key_tokens - 1) / 64;
+  }
   if(mode==0)return false;
   return spec.dtype==APXINF_DTYPE_BF16 && spec.output_dtype==APXINF_DTYPE_BF16 &&
     spec.batch==1 && spec.query_heads==16 && spec.kv_heads==2 && spec.head_dim==256 &&

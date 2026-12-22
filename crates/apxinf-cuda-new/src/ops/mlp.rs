@@ -302,17 +302,13 @@ pub fn quantize_activation_per_tensor(
     }
 }
 
-/// Single-token FP8 projection: `y[n] = alpha * sum_k weight[n,k] * a[k]`.
+/// FP8 projection(s): `y[r,n] = alpha * sum_k weight[n,k] * a[r,k]`.
 ///
-/// `weight` is `[N, K]`, the orientation a checkpoint stores.
-///
-/// **Measured slower than the general GEMM at M=1** -- 0.94 ms against
-/// 0.358 ms on a 10240x5120 projection. One row per block with a scalar FP8
-/// conversion per element leaves each thread ~20 bytes of work, so launch and
-/// conversion overhead dominate. The GEMM path itself only reaches ~146 GB/s
-/// here, so a vectorized GEMV (16-byte loads, one warp per row, several rows
-/// per block) should beat both; this one does not, and callers should prefer
-/// the GEMM until that exists.
+/// Weight is checkpoint-order `[N,K]`, with K divisible by16. The original
+/// single-vector storage shapes remain supported. Batched input `[M,K]` and
+/// BF16 or FP16 output `[M,N]` admit 2..4 independent rows with disjoint output storage.
+/// Each row uses the scalar FP32 accumulation and warp-reduction order. This
+/// fixed primitive has no allocation, autotuning or persistent resources.
 pub fn scaled_gemv(
     ctx: &CudaContext,
     weight: &Tensor,
@@ -322,10 +318,13 @@ pub fn scaled_gemv(
 ) -> Result<()> {
     let storage = storage_dtype(output)?;
     let weight_dims = weight.shape().dims().to_vec();
-    if weight_dims.len() != 2 {
-        return Err(invalid("FP8 GEMV weight must be [N, K]"));
+    if weight_dims.len() != 2 || weight_dims.contains(&0) {
+        return Err(invalid("FP8 GEMV weight must be nonempty [N,K]"));
     }
     let (n, k) = (weight_dims[0], weight_dims[1]);
+    if k % 16 != 0 || n > i32::MAX as usize || k > i32::MAX as usize {
+        return Err(invalid("FP8 GEMV requires K divisible by16 and native integer extents"));
+    }
     let weight_buffer = tensor_storage(ctx, weight, DType::F8E4M3, &weight_dims)?;
     let activation_dims = activation.shape().dims().to_vec();
     let elements = activation_dims.iter().product::<usize>();
@@ -333,9 +332,9 @@ pub fn scaled_gemv(
         return Err(invalid("FP8 projection row size is invalid"));
     }
     let rows = elements / k;
-    if rows > 1 && (storage != DType::F16 || rows > 4 || activation_dims != vec![rows, k]) {
+    if rows > 1 && (rows > 4 || activation_dims != vec![rows, k]) {
         return Err(invalid(
-            "small-row FP8 projection supports only FP16 [2..4,K]",
+            "small-row FP8 projection supports only [2..4,K]",
         ));
     }
     if rows == 1 && elements != k {
@@ -363,7 +362,11 @@ pub fn scaled_gemv(
         }
         crate::workspace::validate_capture_target(ctx.device_id(), ctx.stream().handle() as usize)?;
         return unsafe {
-            status::check(abi::apxinf_fp8_gemv_rows_f16(
+            status::check((if storage == DType::F16 {
+                abi::apxinf_fp8_gemv_rows_f16
+            } else {
+                abi::apxinf_fp8_gemv_rows_bf16
+            })(
                 weight_buffer.ptr(),
                 activation_buffer.ptr(),
                 output_buffer.ptr(),

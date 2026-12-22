@@ -16,6 +16,7 @@
 #include <math_constants.h>
 #include <mma.h>
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <climits>
@@ -1332,17 +1333,17 @@ using apxinf::cuda_new::qwen35_mr::mr_smem;
 using apxinf::cuda_new::qwen35_mr::Bf16Fp8IO;
 using apxinf::cuda_new::qwen35_mr::F16IO;
 
-template <int kSplit, int kRows, class IO = Bf16Fp8IO>
+template <int kSplit, int kRows, class IO = Bf16Fp8IO, bool kScalarOrder = false>
 void launch_dynamic_mr(const apxinf_qwen35_dynamic_decode_spec_t& spec,
                        const apxinf_qwen35_dynamic_decode_bindings_t& bindings,
                        cudaStream_t stream, int num_splits, const int32_t* decode_meta = nullptr) {
   static const cudaError_t attribute = cudaFuncSetAttribute(
-      dynamic_mr_kernel<kSplit, kRows, IO::kUnitCache, IO>,
+      dynamic_mr_kernel<kSplit, kRows, IO::kUnitCache, IO, kScalarOrder>,
       cudaFuncAttributeMaxDynamicSharedMemorySize,
-      static_cast<int>(mr_smem<kSplit, kRows, IO::kUnitCache>()));
+      static_cast<int>(mr_smem<kSplit, kRows, IO::kUnitCache, kScalarOrder>()));
   apxinf::framework::check_cuda(attribute);
-  dynamic_mr_kernel<kSplit, kRows, IO::kUnitCache, IO>
-      <<<dim3(num_splits, kKvHeads), 256, mr_smem<kSplit, kRows, IO::kUnitCache>(), stream>>>(
+  dynamic_mr_kernel<kSplit, kRows, IO::kUnitCache, IO, kScalarOrder>
+      <<<dim3(num_splits, kKvHeads), 256, mr_smem<kSplit, kRows, IO::kUnitCache, kScalarOrder>(), stream>>>(
           static_cast<const typename IO::Scalar*>(bindings.query),
           static_cast<const typename IO::Cache*>(bindings.key_cache),
           static_cast<const typename IO::Cache*>(bindings.value_cache),
@@ -1362,8 +1363,18 @@ void launch_dynamic_mr_rows(const apxinf_qwen35_dynamic_decode_spec_t& spec,
   switch (spec.rows) {
     case 1: return launch_dynamic_mr<kSplit, 1, IO>(spec, bindings, stream, num_splits, decode_meta);
     case 2: return launch_dynamic_mr<kSplit, 2, IO>(spec, bindings, stream, num_splits, decode_meta);
-    case 3: return launch_dynamic_mr<kSplit, 3, IO>(spec, bindings, stream, num_splits, decode_meta);
-    default: return launch_dynamic_mr<kSplit, 4, IO>(spec, bindings, stream, num_splits, decode_meta);
+    case 3:
+      if constexpr (!IO::kUnitCache) {
+        if (spec.numerics == APXINF_QWEN35_DYNAMIC_DECODE_SCALAR_ORDER)
+          return launch_dynamic_mr<kSplit, 3, IO, true>(spec, bindings, stream, num_splits);
+      }
+      return launch_dynamic_mr<kSplit, 3, IO>(spec, bindings, stream, num_splits, decode_meta);
+    default:
+      if constexpr (!IO::kUnitCache) {
+        if (spec.numerics == APXINF_QWEN35_DYNAMIC_DECODE_SCALAR_ORDER)
+          return launch_dynamic_mr<kSplit, 4, IO, true>(spec, bindings, stream, num_splits);
+      }
+      return launch_dynamic_mr<kSplit, 4, IO>(spec, bindings, stream, num_splits, decode_meta);
   }
 }
 
@@ -1565,6 +1576,7 @@ bool valid_dynamic_decode_spec(
       (static_cast<uint64_t>(spec.valid_tokens) + APXINF_QWEN35_MIN_DECODE_SPLIT_TOKENS - 1) /
       APXINF_QWEN35_MIN_DECODE_SPLIT_TOKENS;
   return spec.version == APXINF_QWEN35_DYNAMIC_DECODE_SPEC_VERSION &&
+         spec.numerics <= APXINF_QWEN35_DYNAMIC_DECODE_SCALAR_ORDER &&
          spec.rows > 0 && spec.rows <= APXINF_QWEN35_DYNAMIC_DECODE_MAX_ROWS &&
          spec.valid_tokens >= spec.rows && spec.valid_tokens <= spec.cache_capacity &&
          spec.cache_capacity <= INT_MAX && spec.max_splits > 0 &&
@@ -1856,22 +1868,11 @@ apxinf_status_t qwen35_dynamic_kv_prepare(
   });
 }
 
-apxinf_status_t qwen35_dynamic_decode_attention(
-    apxinf_runtime_t runtime, const apxinf_qwen35_dynamic_decode_spec_t* spec,
-    const apxinf_qwen35_dynamic_decode_bindings_t* bindings) {
-  return apxinf::framework::abi_boundary([&] {
-    if (runtime == nullptr || spec == nullptr || bindings == nullptr ||
-        !valid_dynamic_decode_spec(*spec) ||
-        !valid_dynamic_decode_bindings(*bindings)) {
-      throw Failure(APXINF_STATUS_INVALID_ARGUMENT,
-                    "invalid Qwen3.5 dynamic FP8 decode arguments");
-    }
-    apxinf::framework::check_cuda(cudaSetDevice(runtime->device));
-    auto stream = static_cast<cudaStream_t>(bindings->stream);
-    const auto& options = decode_options();
-    if (options.error) {
-      throw Failure(APXINF_STATUS_INVALID_ARGUMENT, options.error);
-    }
+// One causal group; ScalarOrder grouping is decided by the native boundary.
+static void enqueue_dynamic_decode_group(
+    const apxinf_qwen35_dynamic_decode_spec_t* spec,
+    const apxinf_qwen35_dynamic_decode_bindings_t* bindings,
+    cudaStream_t stream, const DecodeOptions& options) {
     // Short prefixes need more CTAs to fill the device. Long prefixes default
     // to 256-token splits, with process-level alternatives for device tuning.
     const int split_tokens =
@@ -1926,6 +1927,66 @@ apxinf_status_t qwen35_dynamic_decode_attention(
         static_cast<__nv_bfloat16*>(bindings->output), num_splits,
         spec->max_splits);
     apxinf::framework::check_cuda(cudaGetLastError());
+}
+
+apxinf_status_t qwen35_dynamic_decode_attention(
+    apxinf_runtime_t runtime, const apxinf_qwen35_dynamic_decode_spec_t* spec,
+    const apxinf_qwen35_dynamic_decode_bindings_t* bindings) {
+  return apxinf::framework::abi_boundary([&] {
+    if (runtime == nullptr || spec == nullptr || bindings == nullptr ||
+        !valid_dynamic_decode_spec(*spec) ||
+        !valid_dynamic_decode_bindings(*bindings)) {
+      throw Failure(APXINF_STATUS_INVALID_ARGUMENT,
+                    "invalid Qwen3.5 dynamic FP8 decode arguments");
+    }
+    apxinf::framework::check_cuda(cudaSetDevice(runtime->device));
+    auto stream = static_cast<cudaStream_t>(bindings->stream);
+    const auto& options = decode_options();
+    if (options.error) {
+      throw Failure(APXINF_STATUS_INVALID_ARGUMENT, options.error);
+    }
+    if (spec->numerics == APXINF_QWEN35_DYNAMIC_DECODE_SCALAR_ORDER && spec->rows > 1) {
+      const uint32_t start = spec->valid_tokens - spec->rows;
+      for (uint32_t row = 0; row < spec->rows;) {
+        // Each row keeps the scalar tile count and split schedule. Explicit
+        // alternative scalar kernels retain one-row execution.
+        uint32_t count = options.kernel == DecodeKernel::MultiRow
+            ? std::min(spec->rows - row, 32u - ((start + row) % 32u)) : 1u;
+        if (count > 2) {
+          // Device metadata only: larger query tiles must fit the device's
+          // opt-in shared-memory budget. Otherwise retain the exact MR2 path.
+          static thread_local int cached_device = -1;
+          static thread_local int shared_limit = 0;
+          if (cached_device != runtime->device) {
+            apxinf::framework::check_cuda(cudaDeviceGetAttribute(
+                &shared_limit, cudaDevAttrMaxSharedMemoryPerBlockOptin, runtime->device));
+            cached_device = runtime->device;
+          }
+          const int split = start + row + count <= 8192 ? 128 : options.split_tokens;
+          const size_t required = split == 128 ? mr_smem<128, 4, false, true>()
+              : split == 256 ? mr_smem<256, 4, false, true>()
+              : mr_smem<512, 4, false, true>();
+          if (required > static_cast<size_t>(shared_limit)) count = 2;
+        }
+        auto group = *spec;
+        group.rows = count;
+        group.valid_tokens = start + row + count;
+        auto slices = *bindings;
+        const size_t elements = size_t(row) * kQHeads * kHeadDim;
+        const size_t statistics = size_t(row) * kQHeads * spec->max_splits;
+        slices.query = static_cast<const __nv_bfloat16*>(bindings->query) + elements;
+        slices.gate = bindings->gate
+            ? static_cast<const __nv_bfloat16*>(bindings->gate) + elements : nullptr;
+        slices.output = static_cast<__nv_bfloat16*>(bindings->output) + elements;
+        slices.partial_max = static_cast<float*>(bindings->partial_max) + statistics;
+        slices.partial_sum = static_cast<float*>(bindings->partial_sum) + statistics;
+        slices.partial_output = static_cast<float*>(bindings->partial_output) + statistics * kHeadDim;
+        enqueue_dynamic_decode_group(&group, &slices, stream, options);
+        row += count;
+      }
+    } else {
+      enqueue_dynamic_decode_group(spec, bindings, stream, options);
+    }
   });
 }
 

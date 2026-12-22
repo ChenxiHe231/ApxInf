@@ -285,6 +285,62 @@ fn kv_cache_attention_all_candidates_match_reference() {
     super::attention_execution::validate_candidates(&ctx, &normalized, &expected).unwrap();
 }
 
+
+#[test]
+fn kv_cache_attention_scalar_order_all_candidates_match_torch() {
+    let ctx = CudaContext::new_with_autotune(0, false).unwrap();
+    let upload = |shape: Vec<usize>, bits: &[u16]| {
+        let values: Vec<half::bf16> = bits.iter().map(|&v| half::bf16::from_bits(v)).collect();
+        crate::transfers::to_cuda_on_stream(&ctx, Tensor::from_bf16(shape, &values).unwrap())
+            .unwrap()
+    };
+    let query = upload(vec![1, 4, 4, 16], torch_fixture::KV_SCALAR_ORDER_Q);
+    let key = upload(vec![1, 9, 2, 16], torch_fixture::KV_SCALAR_ORDER_K);
+    let value = upload(vec![1, 9, 2, 16], torch_fixture::KV_SCALAR_ORDER_V);
+    let input_bits = [&query, &key, &value].map(|t| {
+        crate::transfers::to_cpu(t)
+            .unwrap()
+            .as_bf16()
+            .unwrap()
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>()
+    });
+    let mut out = zeros_tensor(0, vec![1, 4, 4, 16], DType::BF16);
+    let mut args = KvCacheAttentionArgs::new(&query, &key, &value, &mut out);
+    args.valid_key_tokens = 7;
+    args.query_start = 3;
+    args.policy.online_tune = false;
+    args.policy.cache_dir = Some(String::new());
+    // This geometry exercises the generic prefix-row fallback against Torch;
+    // the qualified packed path also has exact M1/changed-Graph bit tests.
+    super::kv_cache_attention_scalar_order(&ctx, args).unwrap();
+    ctx.synchronize().unwrap();
+    for (index, (actual, expected)) in values(&out)
+        .iter()
+        .zip(torch_fixture::KV_SCALAR_ORDER_EXPECTED)
+        .enumerate()
+    {
+        assert!(
+            actual.is_finite() && (actual - expected).abs() < 0.01,
+            "scalar-order KV[{index}]={actual}, Torch={expected}"
+        );
+    }
+    for (tensor, expected) in [&query, &key, &value].into_iter().zip(input_bits) {
+        let actual = crate::transfers::to_cpu(tensor)
+            .unwrap()
+            .as_bf16()
+            .unwrap()
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            actual, expected,
+            "Q/K/V remain read-only, including NaN padding"
+        );
+    }
+}
+
 #[test]
 fn kv_cache_cold_fa2_fallback_matches_reference_without_autotune() {
     let ctx = CudaContext::new_with_autotune(0, false).unwrap();

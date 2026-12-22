@@ -55,8 +55,17 @@ void validate_spec(const Spec& spec) {
       spec.head_dim > INT32_MAX || spec.query_start > INT32_MAX ||
       spec.segments > INT32_MAX || spec.max_segment_tokens > INT32_MAX ||
       spec.scale_is_default > 1 || spec.dynamic_decode > 1 ||
-      spec.numerics > APXINF_ATTENTION_NUMERICS_STAGED_BF16) {
+      spec.numerics > APXINF_ATTENTION_NUMERICS_SCALAR_ROWS) {
     throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "invalid Attention Spec");
+  }
+  if (spec.numerics == APXINF_ATTENTION_NUMERICS_SCALAR_ROWS &&
+      (spec.semantic != APXINF_ATTENTION_SEMANTIC_KV_CACHE ||
+       spec.dtype != APXINF_DTYPE_BF16 || spec.output_dtype != spec.dtype ||
+       spec.batch != 1 || spec.query_tokens < 2 || spec.query_tokens > 4 ||
+       spec.dynamic_decode != 0 || spec.mask != APXINF_ATTENTION_MASK_CAUSAL ||
+       spec.query_start != spec.key_tokens - spec.query_tokens ||
+       spec.key_capacity != spec.key_tokens)) {
+    throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "invalid scalar-row Attention child");
   }
   if (spec.numerics == APXINF_ATTENTION_NUMERICS_STAGED_BF16 &&
       (spec.semantic != APXINF_ATTENTION_SEMANTIC_SEGMENTED ||
@@ -213,6 +222,60 @@ const apxinf::attention::Implementation* find_implementation(
 }
 
 bool parse(const std::string& value, Recipe& recipe);
+
+// Resolve exactly the M1 selection used by ordinary prepare. This only reads
+// metadata; the grouped child must never silently replace a different scalar
+// profile with a convenient parent recipe or a newly tuned reduction.
+bool scalar_rows_compatible(apxinf_runtime_t runtime, const Spec& group,
+                            const apxinf_attention_policy_t& policy) {
+#if defined(APXINF_ATTENTION_FA2)
+  if (!apxinf::attention::fa2_packed_gqa_requested(group)) return false;
+  cudaDeviceProp properties{};
+  apxinf::attention::check_cuda(cudaGetDeviceProperties(&properties, runtime->device));
+  int runtime_version = 0;
+  apxinf::attention::check_cuda(cudaRuntimeGetVersion(&runtime_version));
+  if (properties.major != 11 || properties.minor != 0 ||
+      properties.multiProcessorCount != 20 ||
+      (runtime_version != 13000 && runtime_version != 13020) ||
+      group.q_alignment < 16 || group.k_alignment < 16 ||
+      group.v_alignment < 16 || group.output_alignment < 16) return false;
+  Spec scalar = group;
+  scalar.numerics = APXINF_ATTENTION_NUMERICS_FLEXIBLE;
+  scalar.query_tokens = 1;
+  scalar.query_start = scalar.key_tokens - 1;
+  const auto keys = apxinf::attention::tuning_keys(scalar, policy, runtime->device);
+  const std::string cache_dir = policy.cache_dir != nullptr
+      ? policy.cache_dir : runtime->default_cache_dir;
+  std::lock_guard<std::mutex> lock(runtime->attention_mutex);
+  const auto admissible = [&](const Recipe& recipe) {
+    const auto* impl = find_implementation(recipe, scalar, runtime->device);
+    return impl != nullptr &&
+      apxinf::attention::supports_alignment(*impl, scalar) &&
+      (!policy.graph_safe || impl->graph_safe) &&
+      (!policy.deterministic || impl->deterministic) &&
+      impl->resource_requirements(scalar, recipe.configuration) <= policy.workspace_limit;
+  };
+  const auto matches = [&](const Recipe& recipe) {
+    return recipe.provider_id == 2 && recipe.implementation_id == 3 &&
+      recipe.implementation_version == 1 && recipe.configuration == 5 &&
+      apxinf::attention::fa2_packed_gqa_resource_requirements(group, 5) <= policy.workspace_limit;
+  };
+  Recipe recipe{};
+  if (const auto it = runtime->attention_recipes.find(keys.key);
+      it != runtime->attention_recipes.end() && admissible(it->second)) {
+    return matches(it->second);
+  }
+  for (const auto* key : {&keys.key, &keys.parent_key, &keys.legacy_key}) {
+    if (key->empty()) continue;
+    if (parse(apxinf::framework::read_recipe(cache_dir, *key), recipe) && admissible(recipe)) {
+      runtime->attention_recipes[keys.key] = recipe;
+      return matches(recipe);
+    }
+  }
+#endif
+  return false;
+}
+
 
 // Only static causal KV Prefill is eligible. The four varying fields are
 // query length, valid key length, key capacity and query start. All remaining
@@ -528,6 +591,25 @@ CandidateGraph capture_candidate(
 
 }  // namespace
 
+extern "C" apxinf_status_t apxinf_attention_scalar_rows_compatible(
+    apxinf_runtime_t runtime, const apxinf_attention_spec_t* spec,
+    const apxinf_attention_policy_t* policy,
+    const apxinf_attention_bindings_t* bindings, uint32_t* compatible) {
+  if (compatible != nullptr) *compatible = 0;
+  return apxinf::attention::abi_boundary([&] {
+    if (!runtime || !spec || !policy || !bindings || !compatible)
+      throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "null scalar-row Attention query");
+    Spec normalized{};
+    static_cast<apxinf_attention_spec_t&>(normalized) = *spec;
+    validate_spec(normalized);
+    validate_policy(*policy);
+    validate_bindings(normalized, *bindings);
+    if (normalized.numerics != APXINF_ATTENTION_NUMERICS_SCALAR_ROWS)
+      throw Failure(APXINF_STATUS_INVALID_ARGUMENT, "expected scalar-row Attention child");
+    *compatible = scalar_rows_compatible(runtime, normalized, *policy) ? 1 : 0;
+  });
+}
+
 extern "C" apxinf_status_t apxinf_attention_prepare(
     apxinf_runtime_t runtime, const apxinf_attention_spec_t* spec,
     const apxinf_attention_policy_t* policy,
@@ -553,6 +635,11 @@ extern "C" apxinf_status_t apxinf_attention_prepare(
                     "prepare Attention executions before graph capture");
     }
     apxinf::attention::check_cuda(cudaSetDevice(runtime->device));
+    if (normalized.numerics == APXINF_ATTENTION_NUMERICS_SCALAR_ROWS &&
+        !scalar_rows_compatible(runtime, normalized, *policy)) {
+      throw Failure(APXINF_STATUS_UNSUPPORTED,
+                    "scalar-row Attention requires a compatible actual M1 recipe");
+    }
     const auto keys =
         apxinf::attention::tuning_keys(normalized, *policy, runtime->device);
     const std::string& key = keys.key;

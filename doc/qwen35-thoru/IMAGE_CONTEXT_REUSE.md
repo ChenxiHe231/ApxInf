@@ -54,8 +54,37 @@ a fresh request-local schedule rather than resuming old generation bookkeeping.
 When reuse is disabled, image inputs retain the original packed visual forward
 and full prompt prefill, without content hashing or additional host downloads.
 Four-row image prefix chunks use temporary decoder bindings and cannot borrow
-the persistent text-verifier projection execution session. Decode preparation
-and the image rowwise verification policy remain unchanged.
+the persistent verifier projection execution sessions. Text and image verification share
+scalar-ordered batched profiles for BF16 and dynamic FP8 KV. The small BF16
+GDN A/B and shared-expert gate projections batch independent rows with the existing LegacyCublas
+numerical policy, checked against selected M1 output before forming FP32 decay/beta;
+wide projections, recurrence and MoE remain batched, with one Graph per shape and physical state bank.
+Publishing swaps the banks and their bound Graphs together. BF16 attention requests the scalar-order
+KV semantic API: qualified groups retain the actual single-row reduction profile,
+while other profiles use exact prefix-limited single rows. The backend owns the
+physical grouping and its disjoint numerical-policy recipe keys. Fixed-scale FP8
+KV uses rowwise verification for both input types until its batched reductions
+are qualified against scalar decode. Generated image continuations use equal three-axis
+positions with a constant compression offset. Dynamic FP8 small profiles reuse
+their prepared integer position table and persistent verifier projection
+sessions for these rows; ordinary image prompt chunks retain 3D uploads and
+temporary bindings. The proposer starts with the same 32,768-row prefix for all
+eligible requests. A third distinct out-of-prefix, out-of-tail 128-row tile
+widens the prefix to 131,072. This hint is committed, copied and restored with
+MTP state. Reset clears it and a discarded draft cannot publish it. Both
+widths are prepared before prefill and retain the last 512 rows. The narrow
+head has two independently projected 128-row hot tiles, the wide head one.
+The pending token selects full-head fallback if outside the selected prefix
+and tail. Execution tapes are keyed by width and depth, independent of modality.
+Views retain the original weights without copying or requantization; rebinding
+weights invalidates both head widths. Target verification still computes the
+full vocabulary. The narrower projection needs its own N=32,768 recipe;
+prepare it before strict execution rather than reusing the N=131,072 key. Dynamic FP8 attention
+requests the backend ScalarOrder policy; compatible queries share K/V reads
+while retaining the scalar reduction schedule. Native grouping handles tile
+boundaries, explicit scalar kernels and device shared-memory limits. These production
+profiles require their own device and throughput acceptance; diagnostic results
+from the preceding experiment do not establish that acceptance.
 
 ## Precision and validation boundaries
 

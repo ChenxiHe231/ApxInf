@@ -606,7 +606,139 @@ __global__ void fp8_gemv_kernel(const uint4* __restrict__ weight,
   if (lane == 0) output[row] = Precision::round(alpha * sum);
 }
 
-#if APXINF_STORAGE_FP16
+#if !APXINF_STORAGE_FP16
+template <int Rows>
+__global__ void fp8_gemv_rows_kernel(const uint4* __restrict__ weight,
+                                   const uint4* __restrict__ activation,
+                                   __nv_bfloat16* __restrict__ output, int n,
+                                   int k_vectors, float alpha) {
+  const int lane = threadIdx.x & 31;
+  const int row = blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
+  if (row >= n) return;
+  const uint4* weight_row = weight + (long long)row * k_vectors;
+  float sum[Rows]{};
+  int index = lane;
+  uint4 w = index < k_vectors ? weight_row[index] : uint4{0, 0, 0, 0};
+  uint4 a[Rows];
+#pragma unroll
+  for (int r = 0; r < Rows; ++r)
+    a[r] = index < k_vectors ? activation[(long long)r * k_vectors + index]
+                            : uint4{0, 0, 0, 0};
+  while (index < k_vectors) {
+    const int next = index + 32;
+    uint4 w_next = next < k_vectors ? weight_row[next] : uint4{0, 0, 0, 0};
+    uint4 a_next[Rows];
+#pragma unroll
+    for (int r = 0; r < Rows; ++r)
+      a_next[r] = next < k_vectors ? activation[(long long)r * k_vectors + next]
+                                  : uint4{0, 0, 0, 0};
+    const auto* wp = reinterpret_cast<const __nv_fp8x2_storage_t*>(&w);
+#pragma unroll
+    for (int pair = 0; pair < 8; ++pair) {
+      const __half2 wh = __half2(__nv_cvt_fp8x2_to_halfraw2(wp[pair], __NV_E4M3));
+#pragma unroll
+      for (int r = 0; r < Rows; ++r) {
+        const auto* ap = reinterpret_cast<const __nv_fp8x2_storage_t*>(&a[r]);
+        const __half2 ah = __half2(__nv_cvt_fp8x2_to_halfraw2(ap[pair], __NV_E4M3));
+        sum[r] += __low2float(wh) * __low2float(ah);
+        sum[r] += __high2float(wh) * __high2float(ah);
+      }
+    }
+    w = w_next;
+#pragma unroll
+    for (int r = 0; r < Rows; ++r) a[r] = a_next[r];
+    index = next;
+  }
+#pragma unroll
+  for (int r = 0; r < Rows; ++r) {
+    for (int offset = 16; offset > 0; offset >>= 1)
+      sum[r] += __shfl_down_sync(0xFFFFFFFFu, sum[r], offset);
+    if (lane == 0)
+      output[(long long)r * n + row] = __float2bfloat16(alpha * sum[r]);
+  }
+}
+
+// Two output channels share activation conversion in registers. The K-lane
+// ownership, FMA pair order and shuffle tree of each result remain M=1's.
+template <int Rows>
+__global__ void fp8_gemv_output_pair_kernel(
+    const uint4* __restrict__ weight,
+    const uint4* __restrict__ activation,
+    __nv_bfloat16* __restrict__ output, int n, int k_vectors, float alpha) {
+  const int lane = threadIdx.x & 31;
+  const int first =
+      (blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5)) * 2;
+  if (first >= n) return;
+  float sum[2][Rows]{};
+  int index = lane;
+  uint4 w[2], a[Rows];
+#pragma unroll
+  for (int c = 0; c < 2; ++c)
+    w[c] = index < k_vectors && first + c < n
+        ? weight[static_cast<long long>(first + c) * k_vectors + index]
+        : uint4{0, 0, 0, 0};
+#pragma unroll
+  for (int r = 0; r < Rows; ++r)
+    a[r] = index < k_vectors
+        ? activation[static_cast<long long>(r) * k_vectors + index]
+        : uint4{0, 0, 0, 0};
+  while (index < k_vectors) {
+    const int next = index + 32;
+    uint4 w_next[2], a_next[Rows];
+#pragma unroll
+    for (int c = 0; c < 2; ++c)
+      w_next[c] = next < k_vectors && first + c < n
+          ? weight[static_cast<long long>(first + c) * k_vectors + next]
+          : uint4{0, 0, 0, 0};
+#pragma unroll
+    for (int r = 0; r < Rows; ++r)
+      a_next[r] = next < k_vectors
+          ? activation[static_cast<long long>(r) * k_vectors + next]
+          : uint4{0, 0, 0, 0};
+#pragma unroll
+    for (int pair = 0; pair < 8; ++pair) {
+      float low[Rows], high[Rows];
+#pragma unroll
+      for (int r = 0; r < Rows; ++r) {
+        const auto* ap = reinterpret_cast<const __nv_fp8x2_storage_t*>(&a[r]);
+        const __half2 ah =
+            __half2(__nv_cvt_fp8x2_to_halfraw2(ap[pair], __NV_E4M3));
+        low[r] = __low2float(ah);
+        high[r] = __high2float(ah);
+      }
+#pragma unroll
+      for (int c = 0; c < 2; ++c) {
+        const auto* wp = reinterpret_cast<const __nv_fp8x2_storage_t*>(&w[c]);
+        const __half2 wh =
+            __half2(__nv_cvt_fp8x2_to_halfraw2(wp[pair], __NV_E4M3));
+        const float wl = __low2float(wh), whi = __high2float(wh);
+#pragma unroll
+        for (int r = 0; r < Rows; ++r) {
+          sum[c][r] += wl * low[r];
+          sum[c][r] += whi * high[r];
+        }
+      }
+    }
+#pragma unroll
+    for (int c = 0; c < 2; ++c) w[c] = w_next[c];
+#pragma unroll
+    for (int r = 0; r < Rows; ++r) a[r] = a_next[r];
+    index = next;
+  }
+#pragma unroll
+  for (int c = 0; c < 2; ++c) {
+#pragma unroll
+    for (int r = 0; r < Rows; ++r) {
+      for (int offset = 16; offset > 0; offset >>= 1)
+        sum[c][r] += __shfl_down_sync(0xFFFFFFFFu, sum[c][r], offset);
+      if (lane == 0 && first + c < n)
+        output[static_cast<long long>(r) * n + first + c] =
+            __float2bfloat16(alpha * sum[c][r]);
+    }
+  }
+}
+
+#else
 // One warp per output channel, exactly the scalar GEMV's FP32 accumulation
 // order. Multiple token rows share each weight load; no whole-model row replay.
 template<int M>
@@ -1038,7 +1170,49 @@ int bf16_gemv(const void* activation, const void* weight, void* output, int n,
 }
 
 int fp8_gemv(const void* weight, const void* activation, void* output, int n,
-             int k, float alpha, cudaStream_t stream) {
+             int k,
+#if !APXINF_STORAGE_FP16
+             int rows,
+#endif
+             float alpha, cudaStream_t stream) {
+#if !APXINF_STORAGE_FP16
+  if (k % 16 != 0 || rows < 1 || rows > 4) return -2;
+  if (rows > 1) {
+    constexpr int threads = 128;
+    const int blocks = (n - 1) / (threads / 32) + 1;
+    const auto* w = static_cast<const uint4*>(weight);
+    const auto* a = static_cast<const uint4*>(activation);
+    auto* y = static_cast<__nv_bfloat16*>(output);
+    // Restrict the faster physical mapping to the measured Thor projection
+    // shapes. The original one-row kernel and other shapes remain available.
+    if (rows == 4 &&
+        ((k == 2048 && (n == 512 || n == 4096 || n == 8192)) ||
+         (k == 4096 && n == 2048))) {
+      int device = 0;
+      if (cudaGetDevice(&device) != cudaSuccess) return -3;
+      static thread_local int cached_device = -1;
+      static thread_local bool output_pairs = false;
+      if (cached_device != device) {
+        cudaDeviceProp properties{};
+        if (cudaGetDeviceProperties(&properties, device) != cudaSuccess) return -3;
+        output_pairs = properties.major == 11 && properties.minor == 0 &&
+                       properties.multiProcessorCount == 20;
+        cached_device = device;
+      }
+      if (output_pairs) {
+        fp8_gemv_output_pair_kernel<4><<<(n + 7) / 8, threads, 0, stream>>>(
+            w, a, y, n, k / 16, alpha);
+        return cudaGetLastError() == cudaSuccess ? 0 : -3;
+      }
+    }
+    switch (rows) {
+      case 2: fp8_gemv_rows_kernel<2><<<blocks, threads, 0, stream>>>(w,a,y,n,k/16,alpha); break;
+      case 3: fp8_gemv_rows_kernel<3><<<blocks, threads, 0, stream>>>(w,a,y,n,k/16,alpha); break;
+      case 4: fp8_gemv_rows_kernel<4><<<blocks, threads, 0, stream>>>(w,a,y,n,k/16,alpha); break;
+    }
+    return cudaGetLastError() == cudaSuccess ? 0 : -3;
+  }
+#endif
   if (n <= 0 || k <= 0) return -1;
   // 16-byte loads need K to be a multiple of 16. Every projection in this
   // model satisfies that; reject rather than silently scalarize.

@@ -41,9 +41,10 @@ __device__ __forceinline__ void e4m3x4_to_bf16(unsigned int w, uint2& out) {
   out.y = *reinterpret_cast<unsigned int*>(&b);
 }
 constexpr int kMrTile = 32, kMrLd = 264, kMrPld = 40;
-template <int kSplit, int kRows, bool kUnitDraft = false> constexpr size_t mr_smem() {
+template <int kSplit, int kRows, bool kUnitDraft = false, bool kScalarOrder = false> constexpr size_t mr_smem() {
   constexpr int MP = (kRows * 8 + 15) / 16 * 16;
-  constexpr size_t parts = 2 * MP * kMrPld * 2 > 8192 ? 2 * MP * kMrPld * 2 : 8192;
+  constexpr size_t qk = kScalarOrder ? 8192 * (MP / 16) : 8192;
+  constexpr size_t parts = 2 * MP * kMrPld * 2 > qk ? 2 * MP * kMrPld * 2 : qk;
   return size_t(MP) * kMrLd * 2 + size_t(kMrTile) * kMrLd * 2 + size_t(MP) * (kSplit + 4) * 4 + parts + (kUnitDraft ? 0 : 2 * kSplit * 4) + MP * 4;
 }
 __device__ __forceinline__ void mr_load(const __nv_fp8_e4m3* base, int first, int count, int kv, uint4* r) {
@@ -89,7 +90,7 @@ struct F16IO {
     for(int j=0;j<4;++j) { int c=threadIdx.x+j*256,t=c>>5,d=(c&31)*8; *reinterpret_cast<uint4*>(p+t*kMrLd+d)=r[j]; }
   }
 };
-template <int kSplit, int kRows, bool kUnitDraft = false, class IO = Bf16Fp8IO>
+template <int kSplit, int kRows, bool kUnitDraft = false, class IO = Bf16Fp8IO, bool kScalarOrder = false>
 __global__ __launch_bounds__(256) void dynamic_mr_kernel(
     const typename IO::Scalar* __restrict__ query, const typename IO::Cache* __restrict__ key_cache,
     const typename IO::Cache* __restrict__ value_cache, const float* __restrict__ key_scales,
@@ -99,7 +100,7 @@ __global__ __launch_bounds__(256) void dynamic_mr_kernel(
   namespace wmma = nvcuda::wmma;
   using Scalar = typename IO::Scalar;
   using Precision = apxinf::cuda_new::StoragePrecision<Scalar>;
-  constexpr int M = kRows * 8, MP = (M + 15) / 16 * 16, MT = MP / 16, NT = MT * 2, NP = IO::kStableRows ? 2 : 8 / NT;
+  constexpr int M = kRows * 8, MP = (M + 15) / 16 * 16, MT = MP / 16, NT = kScalarOrder ? 2 : MT * 2, NP = IO::kStableRows ? 2 : 8 / NT;
   constexpr int SLD = kSplit + 4;
   extern __shared__ __align__(128) unsigned char sm[];
   auto* q = reinterpret_cast<Scalar*>(sm);
@@ -107,7 +108,8 @@ __global__ __launch_bounds__(256) void dynamic_mr_kernel(
   auto* sc = reinterpret_cast<float*>(kvs + kMrTile * kMrLd);
   auto* pr = reinterpret_cast<Scalar*>(sc + MP * SLD);
   auto* red = reinterpret_cast<float*>(pr);
-  constexpr int kPartBytes = 2 * MP * kMrPld * 2 > 8192 ? 2 * MP * kMrPld * 2 : 8192;
+  constexpr int kQkBytes = kScalarOrder ? 8192 * MT : 8192;
+  constexpr int kPartBytes = 2 * MP * kMrPld * 2 > kQkBytes ? 2 * MP * kMrPld * 2 : kQkBytes;
   auto* ks = reinterpret_cast<float*>(reinterpret_cast<unsigned char*>(pr) + kPartBytes);
   auto* vs = ks + kSplit;
   auto* wsc = kUnitDraft ? ks : vs + kSplit;
@@ -142,7 +144,24 @@ __global__ __launch_bounds__(256) void dynamic_mr_kernel(
     if (tile + 1 < tiles) IO::load(key_cache, begin + t0 + kMrTile, min(kMrTile, count - t0 - kMrTile), kv, reg);
     else IO::load(value_cache, begin, min(kMrTile, count), kv, reg);
     __syncthreads();
-    if (warp < NT * NP) {
+    if constexpr (kScalarOrder) {
+      // Keep scalar's four K partitions for every independent query tile.
+      const int nt = warp % 2, kp = warp / 2;
+#pragma unroll
+      for (int mt = 0; mt < MT; ++mt) {
+        wmma::fragment<wmma::matrix_a, 16, 16, 16, Scalar, wmma::row_major> a;
+        wmma::fragment<wmma::matrix_b, 16, 16, 16, Scalar, wmma::col_major> b;
+        wmma::fragment<wmma::accumulator, 16, 16, 16, float> c;
+        wmma::fill_fragment(c, 0.0F);
+#pragma unroll
+        for (int d = kp * 64; d < (kp + 1) * 64; d += 16) {
+          wmma::load_matrix_sync(a, q + mt * 16 * kMrLd + d, kMrLd);
+          wmma::load_matrix_sync(b, kvs + nt * 16 * kMrLd + d, kMrLd);
+          wmma::mma_sync(c, a, b, c);
+        }
+        wmma::store_matrix_sync(red + (mt * 8 + warp) * 256, c, 16, wmma::mem_row_major);
+      }
+    } else if (warp < NT * NP) {
       const int ot = warp % NT, kp = warp / NT, mt = ot >> 1, nt = ot & 1;
       wmma::fragment<wmma::matrix_a, 16, 16, 16, Scalar, wmma::row_major> a;
       wmma::fragment<wmma::matrix_b, 16, 16, 16, Scalar, wmma::col_major> b;
@@ -161,7 +180,13 @@ __global__ __launch_bounds__(256) void dynamic_mr_kernel(
       const int m = e >> 5, tok = e & 31, ot = (m >> 4) * 2 + (tok >> 4), idx = (m & 15) * 16 + (tok & 15);
       float s = 0.0F;
 #pragma unroll
-      for (int kp = 0; kp < NP; ++kp) s += red[(kp * NT + ot) * 256 + idx];
+      for (int kp = 0; kp < NP; ++kp) {
+        if constexpr (kScalarOrder) {
+          s += red[((m >> 4) * 8 + kp * 2 + (tok >> 4)) * 256 + idx];
+        } else {
+          s += red[(kp * NT + ot) * 256 + idx];
+        }
+      }
       sc[m * SLD + t0 + tok] = (kUnitDraft ? s : s * ks[t0 + tok]) * 0.0625F;
     }
   }

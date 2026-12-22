@@ -685,8 +685,18 @@ pub fn qwen35_dynamic_kv_prepare(
     }
 }
 
-/// Decode 1..=4 causal query rows ending at `valid_tokens` directly from dynamic E4M3 K/V. Cache values are
-/// converted only in registers/shared memory; no BF16 cache is materialized.
+/// Numerical contract for direct dynamic FP8 causal decode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Qwen35DecodeNumerics {
+    #[default]
+    Default = 0,
+    /// Match each row's selected scalar decoder, including its split schedule.
+    ScalarOrder = 1,
+}
+
+/// Decode 1..=4 causal query rows ending at `valid_tokens` directly from dynamic
+/// E4M3 K/V without materializing a BF16 cache.
 pub fn qwen35_dynamic_decode_attention(
     ctx: &CudaContext,
     valid_tokens: usize,
@@ -695,7 +705,9 @@ pub fn qwen35_dynamic_decode_attention(
     scratch: Qwen35DynamicDecodeScratch<'_>,
     output: &Tensor,
 ) -> Result<()> {
-    dynamic_decode_attention(ctx, valid_tokens, query, None, cache, scratch, output)
+    qwen35_dynamic_decode_attention_with_numerics(
+        ctx, valid_tokens, query, None, cache, scratch, output, Qwen35DecodeNumerics::Default,
+    )
 }
 
 /// Direct dynamic FP8 decode with sigmoid gate fused into split reduction.
@@ -710,11 +722,16 @@ pub fn qwen35_dynamic_decode_attention_gated(
     scratch: Qwen35DynamicDecodeScratch<'_>,
     output: &Tensor,
 ) -> Result<()> {
-    dynamic_decode_attention(ctx, valid_tokens, query, Some(gate), cache, scratch, output)
+    qwen35_dynamic_decode_attention_with_numerics(
+        ctx, valid_tokens, query, Some(gate), cache, scratch, output, Qwen35DecodeNumerics::Default,
+    )
 }
 
+/// Direct dynamic attention with an explicit numerical contract. ScalarOrder
+/// preserves scalar query-row arithmetic; grouping and boundary selection are
+/// private native implementation details. Scratch remains [rows*16,max_splits].
 #[allow(clippy::too_many_arguments)]
-fn dynamic_decode_attention(
+pub fn qwen35_dynamic_decode_attention_with_numerics(
     ctx: &CudaContext,
     valid_tokens: usize,
     query: &Tensor,
@@ -722,6 +739,7 @@ fn dynamic_decode_attention(
     cache: Qwen35DynamicFp8KvCache<'_>,
     scratch: Qwen35DynamicDecodeScratch<'_>,
     output: &Tensor,
+    numerics: Qwen35DecodeNumerics,
 ) -> Result<()> {
     let (capacity, key_cache, value_cache, key_scales, value_scales) =
         dynamic_cache_storage(ctx, cache)?;
@@ -785,6 +803,7 @@ fn dynamic_decode_attention(
         cache_capacity: capacity as u32,
         max_splits: max_splits as u32,
         rows: rows as u32,
+        numerics: numerics as u32,
     };
     let bindings = abi::DynamicDecodeBindings {
         query: query.ptr(),
@@ -1036,6 +1055,7 @@ fn f16_decode_attention_impl(
         cache_capacity: capacity as u32,
         max_splits: max_splits as u32,
         rows: rows as u32,
+        numerics: Qwen35DecodeNumerics::Default as u32,
     };
     let bindings = abi::F16DecodeBindings {
         base: abi::DynamicDecodeBindings {

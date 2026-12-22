@@ -44,6 +44,7 @@ pub use attention::{
 };
 pub use attention::{
     attention, decode_attention, decode_attention_workspace_bytes, kv_cache_attention,
+    kv_cache_attention_scalar_order,
     segmented_attention, AttentionArgs, AttentionInput, AttentionMask, AttentionNumerics,
     AttentionPolicy, KvCacheAttentionArgs, KvCacheDecodeMeta, SegmentedAttentionArgs,
 };
@@ -109,7 +110,8 @@ pub use qwen35_attention::{
     decode_cache_element, encode_cache_element, qwen35_attention_draft_cache,
     qwen35_attention_reference, qwen35_attention_static_cache, qwen35_decode_attention, qwen35_decode_attention_append,
     qwen35_draft_attention_workspace_elements, qwen35_dynamic_decode_attention,
-    qwen35_dynamic_decode_attention_gated, qwen35_dynamic_decode_max_splits,
+    qwen35_dynamic_decode_attention_gated, qwen35_dynamic_decode_attention_with_numerics,
+    qwen35_dynamic_decode_max_splits, Qwen35DecodeNumerics,
     qwen35_dynamic_kv_append, qwen35_dynamic_kv_dequant, qwen35_dynamic_kv_prepare,
     qwen35_query_prepare, qwen35_static_kv_append, qwen35_suffix_fmha,
     Qwen35AttentionReferenceArgs, Qwen35AttentionReferenceOutput, Qwen35AttentionScratch,

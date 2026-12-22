@@ -122,8 +122,8 @@ pub struct Qwen35Fp8AttentionBackend {
     image_positions: Option<Rc<super::vision_input::ImagePositions>>,
     kv_cache_dtype: Qwen35KvCacheDType,
     scratch: HashMap<(usize, usize, usize, bool), AttentionScratch>,
-    pre_projection_sessions: HashMap<(usize, usize, usize), Rc<PreparedExecution>>,
-    post_projection_sessions: HashMap<(usize, usize, usize), Rc<PreparedExecution>>,
+    pre_projection_sessions: HashMap<(usize, usize, usize, bool), Rc<PreparedExecution>>,
+    post_projection_sessions: HashMap<(usize, usize, usize, bool), Rc<PreparedExecution>>,
 }
 
 struct PreparedExecution {
@@ -260,19 +260,20 @@ impl Qwen35Fp8AttentionBackend {
     }
 
     fn projection_session(
-        sessions: &mut HashMap<(usize, usize, usize), Rc<PreparedExecution>>,
+        sessions: &mut HashMap<(usize, usize, usize, bool), Rc<PreparedExecution>>,
         ctx: &CudaContext,
         layer_index: usize,
         phase: DecoderPhase,
         tokens: usize,
         persistent_bindings: bool,
+        scalar_projection_order: bool,
     ) -> Result<Option<Rc<PreparedExecution>>> {
         let fixed_profile = phase == DecoderPhase::Decode
             || (phase == DecoderPhase::Prefill && tokens == ops::QWEN35_MTP_DRAFT_STEPS + 1);
         if !fixed_profile || !persistent_bindings {
             return Ok(None);
         }
-        let key = (ctx.device_id(), layer_index, tokens);
+        let key = (ctx.device_id(), layer_index, tokens, scalar_projection_order);
         if !sessions.contains_key(&key) {
             sessions.insert(key, Rc::new(PreparedExecution::new(ctx.device_id())?));
         }
@@ -290,9 +291,11 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
     }
 
     fn requires_rowwise_verification(&self) -> bool {
-        // Text FP16 verification uses the batch core; image arithmetic remains
-        // scalar-equivalent through the existing rowwise contract.
-        self.image_positions.is_some()
+        self.kv_cache_dtype == Qwen35KvCacheDType::Fp8
+    }
+
+    fn uses_scalar_order_verification(&self) -> bool {
+        matches!(self.kv_cache_dtype, Qwen35KvCacheDType::Bf16 | Qwen35KvCacheDType::Fp8Dynamic)
     }
 
     type Cache = Qwen35AttentionCache;
@@ -442,8 +445,10 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
         // All ordinary prefix chunks own temporary decoder bindings, even
         // when they happen to have the verifier's four-row shape. Retain
         // sessions only for the decoder's explicitly persistent scratch.
-        let image_prefill =
-            self.image_positions.is_some() && request.phase == DecoderPhase::Prefill;
+        let continuation = self.image_positions.as_ref()
+            .is_some_and(|plan| request.start_position >= plan.prompt.len());
+        let image_prefill = self.image_positions.is_some()
+            && request.phase == DecoderPhase::Prefill && !continuation;
         if fp16_attention_graph_enabled()
             && storage == DType::F16
             && cache.dtype == Qwen35KvCacheDType::Fp16
@@ -464,6 +469,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
             request.phase,
             tokens,
             request.persistent_projection_bindings && !image_prefill,
+            request.scalar_projection_order,
         )?;
         let post_projection = Self::projection_session(
             &mut self.post_projection_sessions,
@@ -472,6 +478,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
             request.phase,
             tokens,
             request.persistent_projection_bindings && !image_prefill,
+            request.scalar_projection_order,
         )?;
         let image_positions = self.image_positions.clone();
         let scratch = self.scratch(ctx, tokens, cache.capacity, request.phase)?;
@@ -506,6 +513,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
         let attention_core_started = std::time::Instant::now();
 
         if cache.dtype == Qwen35KvCacheDType::Fp8Dynamic {
+            let scalar_attention = tokens > 1 && request.scalar_projection_order;
             return run_dynamic_fp8_attention(
                 ctx,
                 &request,
@@ -514,6 +522,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
                 tokens,
                 rope_theta,
                 post_projection,
+                scalar_attention,
             );
         }
 
@@ -591,6 +600,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
                     &scratch.fp8_output_input,
                     &mut output,
                     tokens,
+                    request.scalar_projection_order,
                 )
             };
             let result = if let Some(session) = post_projection {
@@ -909,6 +919,12 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
             && tokens > 4
         {
             ops::qwen35_suffix_fmha(ctx, &query_fa2, &key_prefix, &value_prefix, &mut attn_out)?;
+        } else if cache.dtype == Qwen35KvCacheDType::Bf16
+            && tokens > 1 && request.scalar_projection_order
+        {
+            // Preserve independent scalar attention arithmetic while allowing
+            // backend-qualified groups to share one attention execution.
+            ops::kv_cache_attention_scalar_order(ctx, fa2_args)?;
         } else {
             ops::kv_cache_attention(ctx, fa2_args)?;
         }
@@ -964,6 +980,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
                 &scratch.fp8_output_input,
                 &mut output,
                 tokens,
+                request.scalar_projection_order,
             )
         };
         if let Some(session) = post_projection {
@@ -1033,6 +1050,7 @@ fn project_attention_qkv(
                 &scratch.fp8_projection_input,
                 output,
                 tokens,
+                request.scalar_projection_order,
             )?;
         }
     }
@@ -1218,6 +1236,7 @@ fn run_fp16_attention_phase(
         &scratch.fp8_output_input,
         &mut request.output.clone(),
         4,
+        false,
     )
 }
 
@@ -1231,6 +1250,7 @@ fn run_dynamic_fp8_attention(
     tokens: usize,
     rope_theta: f32,
     post_projection: Option<Rc<PreparedExecution>>,
+    scalar_attention: bool,
 ) -> Result<()> {
     let query_gate = view(
         &scratch.projected_query_gate,
@@ -1283,14 +1303,16 @@ fn run_dynamic_fp8_attention(
 
     let valid = request.start_position + tokens;
     if tokens <= ops::QWEN35_MTP_DRAFT_STEPS + 1 {
-        ops::qwen35_dynamic_decode_attention_gated(
+        ops::qwen35_dynamic_decode_attention_with_numerics(
             ctx,
             valid,
             &scratch.query,
-            &scratch.gate,
+            Some(&scratch.gate),
             cache.dynamic_fp8_cache()?,
             scratch.dynamic_decode_scratch()?,
             &scratch.attention_output,
+            if scalar_attention { ops::Qwen35DecodeNumerics::ScalarOrder }
+            else { ops::Qwen35DecodeNumerics::Default },
         )?;
     } else {
         let key_bf16 = scratch.fp8_prefix_view(true, valid)?;
@@ -1378,6 +1400,7 @@ fn run_dynamic_fp8_attention(
             &scratch.fp8_output_input,
             &mut output,
             tokens,
+            request.scalar_projection_order,
         )
     };
     if let Some(session) = post_projection {
@@ -1631,6 +1654,16 @@ impl AttentionScratch {
         start: usize,
         plan: &super::vision_input::ImagePositions,
     ) -> Result<()> {
+        // A text continuation has equal T/H/W coordinates. Reuse the existing
+        // integer table; ordinary image prompt rows keep their original plan.
+        if let (Some(table), Some(effective)) = (
+            self.position_table.as_ref(), plan.text_continuation_start(start, self.tokens)?,
+        ) {
+            if effective < table.shape().dims()[0] {
+                self.image_positions = None;
+                return self.ensure_text_positions(ctx, effective);
+            }
+        }
         if self.positions_start == Some(start) && self.positions_are_image {
             return Ok(());
         }
@@ -1727,7 +1760,17 @@ impl AttentionScratch {
                 .ok_or_else(|| invalid("missing dynamic decode output scratch"))?,
         })
     }
+
 }
+
+fn attention_rows_view(tensor: &Tensor, row: usize, rows: usize) -> Result<Tensor> {
+    let shape = vec![rows, ops::QWEN35_ATTENTION_Q_HEADS, ops::QWEN35_ATTENTION_HEAD_DIM];
+    let bytes = ops::QWEN35_ATTENTION_Q_HEADS * ops::QWEN35_ATTENTION_HEAD_DIM * DType::BF16.size_in_bytes();
+    CudaBuffer::from_tensor(tensor).map_err(Error::Cuda)?
+        .view(row * bytes, rows * bytes).map_err(Error::Cuda)?
+        .as_tensor(Shape::new(shape), DType::BF16).map_err(Error::Cuda)
+}
+
 
 fn validate_request(
     ctx: &CudaContext,
@@ -2251,13 +2294,30 @@ mod tests {
                         text_position_values(start, rows)?.as_slice()
                     );
                 }
-                assert_eq!(transfers::to_cpu(&table)?.as_i32()?, before.as_slice());
-                assert!(scratch
-                    .ensure_text_positions(&ctx, capacity - rows + 1)
-                    .is_err());
-                println!(
-                    "{}",
-                    serde_json::json!({"schema":"apxinf.verify.position_table.v1",
+                // A compressed image suffix selects a text-table view, then
+                // switches back to prompt 3D positions and ordinary text.
+                // Revisit identical indices to exercise both cache-kind flags.
+                let compressed = super::super::vision_input::ImagePositions {
+                    prompt: (0..16).map(|i| [i, i + 1, i + 2]).collect(),
+                    delta: -7,
+                };
+                for start in [16, 31, capacity - rows, 16] {
+                    scratch.ensure_image_positions(&ctx, start, &compressed)?;
+                    assert_eq!(transfers::to_cpu(&scratch.positions)?.as_i32()?,
+                        compressed.values(start, rows)?.as_slice());
+                    assert!(!scratch.positions_are_image);
+                    assert!(scratch.image_positions.is_none());
+                    scratch.ensure_image_positions(&ctx, 0, &compressed)?;
+                    assert_eq!(transfers::to_cpu(&scratch.positions)?.as_i32()?,
+                        compressed.values(0, rows)?.as_slice());
+                    assert!(scratch.positions_are_image);
+                    scratch.ensure_text_positions(&ctx, start - 7)?;
+                    assert_eq!(transfers::to_cpu(&scratch.positions)?.as_i32()?,
+                        text_position_values(start - 7, rows)?.as_slice());
+                }
+                assert_eq!(transfers::to_cpu(&table)?.as_i32()?,before.as_slice());
+                assert!(scratch.ensure_text_positions(&ctx,capacity-rows+1).is_err());
+                println!("{}",serde_json::json!({"schema":"apxinf.verify.position_table.v1",
                     "capacity":capacity,"rows":rows,"exact_positions":true,
                     "table_readonly":true,"same_input_cosine":1.0})
                 );
@@ -2360,6 +2420,29 @@ mod tests {
     }
 
     #[test]
+    fn verifier_policy_depends_only_on_kv_format() {
+        let config = super::super::config::tests::valid_config();
+        for (dtype, scales, supports_batch) in [
+            (Qwen35KvCacheDType::Bf16, None, true),
+            (Qwen35KvCacheDType::Fp8Dynamic, None, true),
+            (Qwen35KvCacheDType::Fp8,
+             Some(KvCacheScales { key: 1.0 / 448.0, value: 1.0 / 448.0 }), false),
+        ] {
+            let mut backend = Qwen35Fp8AttentionBackend::with_kv_cache(&config, dtype, scales).unwrap();
+            assert_eq!(backend.uses_scalar_order_verification(), supports_batch);
+            assert_eq!(backend.requires_rowwise_verification(), !supports_batch);
+            backend.set_image_positions(Some(Rc::new(super::super::vision_input::ImagePositions {
+                prompt: vec![[0, 0, 0]], delta: 0,
+            })));
+            assert_eq!(backend.uses_scalar_order_verification(), supports_batch);
+            assert_eq!(backend.requires_rowwise_verification(), !supports_batch);
+            backend.set_image_positions(None);
+            assert_eq!(backend.uses_scalar_order_verification(), supports_batch);
+            assert_eq!(backend.requires_rowwise_verification(), !supports_batch);
+        }
+    }
+
+    #[test]
     fn decode_contract_is_single_row_but_prefill_can_be_chunked() {
         validate_phase_tokens(DecoderPhase::Decode, 1).unwrap();
         assert!(validate_phase_tokens(DecoderPhase::Decode, 2).is_err());
@@ -2372,49 +2455,25 @@ mod tests {
         let mut sessions = HashMap::new();
         for (phase, rows) in [(DecoderPhase::Prefill, 4), (DecoderPhase::Decode, 1)] {
             assert!(Qwen35Fp8AttentionBackend::projection_session(
-                &mut sessions,
-                &ctx,
-                3,
-                phase,
-                rows,
-                false,
-            )
-            .unwrap()
-            .is_none());
+                &mut sessions, &ctx, 3, phase, rows, false, false,
+            ).unwrap().is_none());
         }
         assert!(sessions.is_empty());
         let first = Qwen35Fp8AttentionBackend::projection_session(
-            &mut sessions,
-            &ctx,
-            3,
-            DecoderPhase::Prefill,
-            4,
-            true,
-        )
-        .unwrap()
-        .unwrap();
+            &mut sessions, &ctx, 3, DecoderPhase::Prefill, 4, true, false,
+        ).unwrap().unwrap();
         assert!(Qwen35Fp8AttentionBackend::projection_session(
-            &mut sessions,
-            &ctx,
-            3,
-            DecoderPhase::Prefill,
-            4,
-            false,
-        )
-        .unwrap()
-        .is_none());
+            &mut sessions, &ctx, 3, DecoderPhase::Prefill, 4, false, false,
+        ).unwrap().is_none());
         let next = Qwen35Fp8AttentionBackend::projection_session(
-            &mut sessions,
-            &ctx,
-            3,
-            DecoderPhase::Prefill,
-            4,
-            true,
-        )
-        .unwrap()
-        .unwrap();
+            &mut sessions, &ctx, 3, DecoderPhase::Prefill, 4, true, false,
+        ).unwrap().unwrap();
         assert!(Rc::ptr_eq(&first, &next));
-        assert_eq!(sessions.len(), 1);
+        let scalar = Qwen35Fp8AttentionBackend::projection_session(
+            &mut sessions, &ctx, 3, DecoderPhase::Prefill, 4, true, true,
+        ).unwrap().unwrap();
+        assert!(!Rc::ptr_eq(&first, &scalar));
+        assert_eq!(sessions.len(), 2);
     }
 
     #[test]
@@ -2488,6 +2547,7 @@ mod tests {
                         layer_index: 3,
                         phase,
                         persistent_projection_bindings: false,
+                        scalar_projection_order: false,
                         start_position: start,
                         geometry: geom,
                         weights: &weights,

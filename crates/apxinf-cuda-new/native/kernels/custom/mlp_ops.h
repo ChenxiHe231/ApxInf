@@ -67,7 +67,7 @@ int bf16_gemv(const void* activation, const void* weight, void* output, int n,
 // `weight` is [N, K] -- the checkpoint's own orientation, so this path also
 // skips the transpose the [K, N] GEMM contract requires.
 int fp8_gemv(const void* weight, const void* activation, void* output, int n,
-             int k, float alpha, cudaStream_t stream);
+             int k, int rows, float alpha, cudaStream_t stream);
 
 // y[n] = alpha * sum_k dequant(weight[n,k]) * dequant(activation[k]), NVFP4
 // operands with one E4M3 scale per 16 elements, BF16 out.

@@ -59,6 +59,17 @@ unsafe extern "C" {
         alpha: f32,
         stream: CudaStream,
     ) -> i32;
+
+    pub(crate) fn apxinf_fp8_gemv_rows_bf16(
+        weight: *const c_void,
+        activation: *const c_void,
+        output: *mut c_void,
+        rows: i64,
+        n: i64,
+        k: i64,
+        alpha: f32,
+        stream: CudaStream,
+    ) -> i32;
     pub(crate) fn apxinf_bf16_gemv(
         activation: *const c_void,
         weight: *const c_void,

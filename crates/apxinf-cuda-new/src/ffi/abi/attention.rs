@@ -5,6 +5,7 @@ use super::types::{CudaStream, Runtime};
 use crate::ffi::raw::cuda_runtime::{cudaError_t, cudaStream_t};
 
 pub(crate) const SPEC_VERSION: u32 = 6;
+pub(crate) const NUMERICS_SCALAR_ROWS: u32 = 3;
 pub(crate) const SEMANTIC_DENSE: u32 = 0;
 pub(crate) const SEMANTIC_KV_CACHE: u32 = 1;
 pub(crate) const SEMANTIC_SEGMENTED: u32 = 2;
@@ -111,6 +112,13 @@ unsafe extern "C" {
         key_tokens: i64,
         scale: f32,
         stream: CudaStream,
+    ) -> i32;
+    pub(crate) fn apxinf_attention_scalar_rows_compatible(
+        runtime: Runtime,
+        spec: *const Spec,
+        policy: *const Policy,
+        bindings: *const Bindings,
+        compatible: *mut u32,
     ) -> i32;
     pub(crate) fn apxinf_attention_prepare(
         runtime: Runtime,
