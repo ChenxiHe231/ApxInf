@@ -583,7 +583,11 @@ The Norm Spec version is 10; its layout and the GEMM recipe contract are unchang
 2–4 independent activation rows `[M,K]` with BF16 output `[M,N]` over the same
 checkpoint-order FP8 `[N,K]` weight. K is divisible by16. Every row retains the
 scalar pair-accumulation order and warp reduction; the batched kernel shares
-weight loads and conversions. Batched output must be disjoint from both inputs.
+weight loads and conversions. On SM110 with 20 SMs, four-row projections for
+N/K = 8192/2048, 4096/2048, 2048/4096 and 512/2048 additionally share activation
+conversions between two output channels per warp. Selection stays in the native
+fixed operator; other shapes/devices and M=1 retain their original mapping.
+Batched output must be disjoint from both inputs.
 This is a shape extension of the existing fixed building block, with zero
 workspace, no persistent resource and no tuning selection; model phases own
 Graph capture. The separate general GEMM numerical policy is unchanged.

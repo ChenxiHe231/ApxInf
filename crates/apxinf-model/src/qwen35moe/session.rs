@@ -280,8 +280,6 @@ struct VerifyProfile {
     scratch: DecoderScratch,
     committed_phases: Option<Vec<Qwen35VerifyPhase>>,
     shadow_phases: Option<Vec<Qwen35VerifyPhase>>,
-    scalar_committed_phases: Option<Vec<Qwen35VerifyPhase>>,
-    scalar_shadow_phases: Option<Vec<Qwen35VerifyPhase>>,
     predictions: Tensor,
     acceptance: Tensor,
 }
@@ -409,8 +407,6 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
                 scratch: decoder.allocate_verify_scratch(ctx, rows)?,
                 committed_phases: None,
                 shadow_phases: None,
-                scalar_committed_phases: None,
-                scalar_shadow_phases: None,
                 predictions: transfers::to_cuda_on_stream(ctx, prediction_zeros)?,
                 acceptance: transfers::to_cuda_on_stream(ctx, acceptance_zeros)?,
             });
@@ -455,6 +451,12 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
         }
         if let Some(mode) = VerifyPhaseMode::from_flags(cuda_graphs, eager_verify_sessions) {
             for profile in &mut session.verify_profiles {
+                if session.attention.requires_rowwise_verification() {
+                    continue;
+                }
+                profile.scratch.set_scalar_projection_order(
+                    session.attention.uses_scalar_order_verification(),
+                );
                 profile.committed_phases = Some(decoder.prepare_verify_phases(
                     ctx,
                     weights,
@@ -479,22 +481,6 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
                     &mut profile.scratch,
                     mode,
                 )?);
-                if session.attention.supports_scalar_order_verification() {
-                    profile.scratch.set_scalar_projection_order(true);
-                    profile.scalar_committed_phases = Some(decoder.prepare_verify_phases(
-                        ctx, weights, &mut session.attention,
-                        &mut session.committed_attention, &session.committed_gdn,
-                        &profile.gdn_checkpoints, profile.rows, 0,
-                        &mut profile.scratch, mode,
-                    )?);
-                    profile.scalar_shadow_phases = Some(decoder.prepare_verify_phases(
-                        ctx, weights, &mut session.attention,
-                        &mut session.shadow_attention, &session.shadow_gdn,
-                        &profile.gdn_checkpoints, profile.rows, 0,
-                        &mut profile.scratch, mode,
-                    )?);
-                    profile.scratch.set_scalar_projection_order(false);
-                }
             }
         }
         if cuda_graphs {
@@ -1094,11 +1080,7 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
                 token_ids,
                 start_position,
                 &mut profile.scratch,
-                if scalar_order {
-                    profile.scalar_shadow_phases.as_deref()
-                } else {
-                    profile.shadow_phases.as_deref()
-                },
+                profile.shadow_phases.as_deref(),
             )?
         };
         final_output.enqueue_greedy_token_ids(ctx, &profile.predictions, 0)?;
@@ -1358,7 +1340,6 @@ impl<B: FullAttentionBackend> Qwen35Session<B> {
         );
         for profile in &mut self.verify_profiles {
             std::mem::swap(&mut profile.committed_phases, &mut profile.shadow_phases);
-            std::mem::swap(&mut profile.scalar_committed_phases, &mut profile.scalar_shadow_phases);
         }
         self.position = position;
         self.epoch = next_epoch;
@@ -1920,12 +1901,12 @@ pub(super) mod gpu_raw_protocol {
                 {
                     // A second round now writes the opposite physical bank and
                     // replays the other captured verifier graph set. The image
-                    // gate also switches arithmetic profiles after the swap,
+                    // gate changes position metadata without changing arithmetic,
                     // then switches back for the next reset/restore cycle.
                     let image_plan = if rowwise {
                         let previous = target.attention.replace_image_positions(None);
                         assert!(previous.is_some());
-                        assert!(!target.attention.uses_scalar_order_verification());
+                        assert!(target.attention.uses_scalar_order_verification());
                         previous
                     } else {
                         None

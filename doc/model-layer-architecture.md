@@ -390,7 +390,11 @@ SM101/110 draft split-KV attention are static defaults. The compatibility
 constructor retains legacy policy outside that profile; transactional reset,
 snapshots and cache revisions do not carry or change this runtime policy. The
 verifier retains full-vocabulary logits. Selection is automatic for eligible
-text and image contexts, with separate 131,072/32,768 prefix views and width-specific draft Graph tapes; excluded tokens retain full draft-head fallback. See the
+text and image contexts. Both start at 32,768 and widen to 131,072 based on
+pending token history, sharing width-specific draft Graph tapes and full-head
+fallback. The KV format fixes verifier arithmetic before Graph preparation.
+BF16 and dynamic FP8 share scalar-ordered batched verification across modalities.
+Fixed-scale FP8 uses rowwise verification. See the
 [draft-head capability and measured scope](qwen35-thoru/APXINF4_MTP_DRAFT_SHORTLIST.md).
 `attention_backend.rs` owns prepared integer position views for dynamic-FP8
 short text rows. Generated image continuations reuse that table at their

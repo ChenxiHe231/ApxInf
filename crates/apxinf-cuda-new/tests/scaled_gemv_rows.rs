@@ -45,6 +45,7 @@ fn fp8_rows_preserve_scalar_arithmetic_guards_and_graph_replay(
         (8192, 2048),
         (4096, 2048),
         (2048, 4096),
+        (512, 2048),
     ] {
         let weight_codes = codes(n * k);
         let w = transfers::to_cuda_on_stream(
@@ -190,6 +191,103 @@ fn fp8_rows_preserve_scalar_arithmetic_guards_and_graph_replay(
             weight_codes.as_slice()
         );
     }
-    assert_eq!(cases, 54);
+    assert_eq!(cases, 63);
+    Ok(())
+}
+
+#[test]
+fn fp8_rows_changed_inputs_keep_scalar_bits() -> Result<(), Box<dyn std::error::Error>> {
+    use apxinf_core::{DType, Device, Shape, Tensor};
+    use apxinf_cuda_new::{capture, ops, transfers, CudaBuffer, CudaContext};
+    let ctx = CudaContext::new(0)?;
+    let mut seed = 0x37ab91u32;
+    let mut codes = |count: usize| -> Vec<u8> {
+        (0..count)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let code = (seed >> 24) as u8;
+                if code & 127 == 127 {
+                    code ^ 1
+                } else {
+                    code
+                }
+            })
+            .collect()
+    };
+    for (n, k) in [
+        (8192usize, 2048usize),
+        (4096, 2048),
+        (2048, 4096),
+        (512, 2048),
+    ] {
+        let weight_codes = codes(n * k);
+        let w = transfers::to_cuda_on_stream(
+            &ctx,
+            Tensor::from_raw(
+                Shape::new(vec![n, k]),
+                DType::F8E4M3,
+                Device::Cpu,
+                weight_codes.clone(),
+            )?,
+        )?;
+        let initial = codes(4 * k);
+        let a = transfers::to_cuda_on_stream(
+            &ctx,
+            Tensor::from_raw(Shape::new(vec![4, k]), DType::F8E4M3, Device::Cpu, initial)?,
+        )?;
+        let output = transfers::to_cuda_on_stream(
+            &ctx,
+            Tensor::from_raw(
+                Shape::new(vec![4, n]),
+                DType::BF16,
+                Device::Cpu,
+                vec![0; 8 * n],
+            )?,
+        )?;
+        let reference = transfers::to_cuda_on_stream(
+            &ctx,
+            Tensor::from_raw(
+                Shape::new(vec![4, n]),
+                DType::BF16,
+                Device::Cpu,
+                vec![0; 8 * n],
+            )?,
+        )?;
+        let alpha = 0.00013;
+        ops::scaled_gemv(&ctx, &w, &a, &output, alpha)?;
+        let graph = capture(&ctx, || ops::scaled_gemv(&ctx, &w, &a, &output, alpha))?;
+        for _ in 0..3 {
+            let changed = codes(4 * k);
+            transfers::copy_cpu_to_cuda_on_stream(
+                &ctx,
+                Tensor::from_raw(
+                    Shape::new(vec![4, k]),
+                    DType::F8E4M3,
+                    Device::Cpu,
+                    changed.clone(),
+                )?,
+                &a,
+            )?;
+            for row in 0..4 {
+                let ar = CudaBuffer::from_tensor(&a)?
+                    .view(row * k, k)?
+                    .as_tensor(Shape::new(vec![k]), DType::F8E4M3)?;
+                let yr = CudaBuffer::from_tensor(&reference)?
+                    .view(row * n * 2, n * 2)?
+                    .as_tensor(Shape::new(vec![n]), DType::BF16)?;
+                ops::scaled_gemv(&ctx, &w, &ar, &yr, alpha)?;
+            }
+            graph.replay()?;
+            assert_eq!(
+                transfers::to_cpu(&output)?.storage().as_cpu().unwrap(),
+                transfers::to_cpu(&reference)?.storage().as_cpu().unwrap()
+            );
+            assert_eq!(transfers::to_cpu(&a)?.storage().as_cpu().unwrap(), changed);
+        }
+        assert_eq!(
+            transfers::to_cpu(&w)?.storage().as_cpu().unwrap(),
+            weight_codes
+        );
+    }
     Ok(())
 }

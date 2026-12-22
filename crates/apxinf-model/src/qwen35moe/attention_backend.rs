@@ -272,15 +272,11 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
     }
 
     fn requires_rowwise_verification(&self) -> bool {
-        self.image_positions.is_some() && !self.supports_scalar_order_verification()
-    }
-
-    fn supports_scalar_order_verification(&self) -> bool {
-        matches!(self.kv_cache_dtype, Qwen35KvCacheDType::Bf16 | Qwen35KvCacheDType::Fp8Dynamic)
+        self.kv_cache_dtype == Qwen35KvCacheDType::Fp8
     }
 
     fn uses_scalar_order_verification(&self) -> bool {
-        self.image_positions.is_some() && self.supports_scalar_order_verification()
+        matches!(self.kv_cache_dtype, Qwen35KvCacheDType::Bf16 | Qwen35KvCacheDType::Fp8Dynamic)
     }
 
     type Cache = Qwen35AttentionCache;
@@ -505,9 +501,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
         let attention_core_started = std::time::Instant::now();
 
         if cache.dtype == Qwen35KvCacheDType::Fp8Dynamic {
-            let scalar_attention = tokens > 1
-                && image_positions.as_ref().is_some_and(|p| request.start_position >= p.prompt.len())
-                && request.scalar_projection_order;
+            let scalar_attention = tokens > 1 && request.scalar_projection_order;
             return run_dynamic_fp8_attention(
                 ctx,
                 &request,
@@ -851,7 +845,7 @@ impl FullAttentionBackend for Qwen35Fp8AttentionBackend {
         // cache: keep the stable projection sessions, but launch attention from
         // the exact live view so the optimized FA2 provider remains eligible.
         if cache.dtype == Qwen35KvCacheDType::Bf16
-            && tokens > 1 && request.scalar_projection_order && continuation
+            && tokens > 1 && request.scalar_projection_order
         {
             // Preserve independent scalar attention arithmetic while allowing
             // backend-qualified groups to share one attention execution.
@@ -1979,7 +1973,7 @@ mod tests {
     }
 
     #[test]
-    fn image_verifier_policy_preserves_text_and_static_fp8_modes() {
+    fn verifier_policy_depends_only_on_kv_format() {
         let config = super::super::config::tests::valid_config();
         for (dtype, scales, supports_batch) in [
             (Qwen35KvCacheDType::Bf16, None, true),
@@ -1988,17 +1982,16 @@ mod tests {
              Some(KvCacheScales { key: 1.0 / 448.0, value: 1.0 / 448.0 }), false),
         ] {
             let mut backend = Qwen35Fp8AttentionBackend::with_kv_cache(&config, dtype, scales).unwrap();
-            assert_eq!(backend.supports_scalar_order_verification(), supports_batch);
-            assert!(!backend.uses_scalar_order_verification());
-            assert!(!backend.requires_rowwise_verification());
+            assert_eq!(backend.uses_scalar_order_verification(), supports_batch);
+            assert_eq!(backend.requires_rowwise_verification(), !supports_batch);
             backend.set_image_positions(Some(Rc::new(super::super::vision_input::ImagePositions {
                 prompt: vec![[0, 0, 0]], delta: 0,
             })));
             assert_eq!(backend.uses_scalar_order_verification(), supports_batch);
             assert_eq!(backend.requires_rowwise_verification(), !supports_batch);
             backend.set_image_positions(None);
-            assert!(!backend.uses_scalar_order_verification());
-            assert!(!backend.requires_rowwise_verification());
+            assert_eq!(backend.uses_scalar_order_verification(), supports_batch);
+            assert_eq!(backend.requires_rowwise_verification(), !supports_batch);
         }
     }
 

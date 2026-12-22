@@ -259,12 +259,7 @@ pub trait FullAttentionBackend {
         false
     }
 
-    /// Prepare both arithmetic profiles before any prompt state is committed.
-    fn supports_scalar_order_verification(&self) -> bool {
-        false
-    }
-
-    /// Select the profile for this sequence without changing text arithmetic.
+    /// Fixed for the lifetime of the backend, including graph preparation.
     fn uses_scalar_order_verification(&self) -> bool {
         false
     }

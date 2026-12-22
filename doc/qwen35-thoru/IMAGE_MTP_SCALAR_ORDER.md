@@ -1,9 +1,51 @@
 # 带图 MTP：标量顺序批量验证
 
-当前维护分支恢复带图请求的批量 target verifier 和 proposer shortlist，并修复
-批量共享专家门控造成的贪心分歧。完整范围和 Final 集成仍在验收，不能宣布整个目标完成。
+## 统一图文 Decode
 
-## 当前正式结果
+图文使用同一套候选词表、投影、门控和 attention 策略。位置参数仍按输入计算。
+BF16 和动态 FP8 KV 采用按标量顺序计算的批量 verifier，每种行数只准备一组
+双缓冲执行计划。固定尺度 FP8 KV 的两端都逐行验证，纯文本由此失去原来的
+批量路径，尚未在此配置上测量性能。部署前检查两种词表宽度和标量顺序
+attention 所需的配方，详见[执行策略](IMAGE_CONTEXT_REUSE.md)。
+
+### Thor-3 同输入对照
+
+Qwen3.6-35B-A3B-NVFP4，NVFP4 激活，动态 FP8 KV。8,128 输入 token、两张图，
+各预热 2 次、测量 10 次。两版每次都生成相同的 1,024 个 token、262 轮，
+首 token 归 TTFT。复用完整输入时，Decode 中位耗时从 6.331107 降至
+6.152642 ms/token，下降 2.82%。新版包含 SM110 20 SM 的四行 FP8 投影优化。
+旧版带图已经使用标量顺序验证和窄词表，不能把此收益单独归因于策略统一。
+
+### 同进程切换初筛
+
+各区段预热 2 次、测量 3 次。表中是 Decode 中位耗时换算的 tok/s。
+同长度输入内容不同，每种输入独立校验，不能把跨列差值当作加速收益。
+
+| 输入与 KV | 文本 | 带图 | 切回文本 |
+|---|---:|---:|---:|
+| 8,128，两图，动态 FP8 | 159.7 | 163.1 | 160.6 |
+| 8,128，两图，BF16 | 147.2 | 151.0 | 147.7 |
+| 54,272，16 图，动态 FP8 | 129.2 | 127.1 | 130.2 |
+
+45 次输出均通过逐 token 比较。带图使用既有冻结标量参考，文本使用同一构建
+独立运行的标量输出。旧文本 MTP 在三组分别从第 2、19、50 个 token 起与标量
+不同，不能声称与旧文本输出一致。单图 212-token 公开回归通过，标量、冷启动和
+复用均与历史标量摘要相同。未改变精度阈值。以上均为构造输入，未计视觉塔和 TTFT。
+两个词表宽度在 CUDA Graph 开启和关闭时均通过独立测试，候选投影与完整
+词表对应位置的最低余弦为 1.0。测试首次直接检查宽词表前须按推理流程填入
+热点词块。测试还覆盖权重重绑、部分提交、恢复和回退。复现时配置
+`APXINF_QWEN35_CHECKPOINT` 和 `APXINF_QWEN35_PARITY_TUNING_DIR`，
+在独占设备上分别用 `APXINF_QWEN35_PROTOCOL_GRAPHS=0` 和 `1` 运行以下命令。
+
+```sh
+cargo test --release -p apxinf-model --features qwen35-cuda --lib \
+  qwen35moe::mtp_runtime::gpu_raw_protocol::real_checkpoint_shortlist_head_and_state_contract \
+  -- --exact --ignored --nocapture --test-threads=1
+```
+
+[样本、构建及输入标识](results/unified-mtp-thor3-20261222.json)。
+
+## 统一前的正式结果
 
 Qwen3.6-35B-A3B-NVFP4，NVFP4 激活，Thor-3 SM110／20 SM，CUDA runtime 13.2。
 每组 2 次预热、10 次测量，以中位数计分；同一模型执行文本／图像／文本区段，
