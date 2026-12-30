@@ -65,6 +65,24 @@ apxinf_status_t apxinf_moe_source_exact_workspace_size(size_t* workspace_bytes);
 apxinf_status_t apxinf_moe_source_exact(apxinf_runtime_t runtime,
     const apxinf_moe_edge_nvfp4_spec_t* spec,
     const apxinf_moe_edge_nvfp4_bindings_t* bindings);
+/* Single-row source-exact decode whose combine kernel writes the shared
+ * write result (`WriteWithSharedLogits`, groups == 1) directly to
+ * shared_bindings->output instead of materialising the routed vector. */
+apxinf_status_t apxinf_moe_source_exact_shared_write(apxinf_runtime_t runtime,
+    const apxinf_moe_edge_nvfp4_spec_t* spec,
+    const apxinf_moe_edge_nvfp4_bindings_t* bindings,
+    const apxinf_moe_source_exact_shared_bindings_t* shared);
+/* Split single-row decode: the expert chain (quantize + FC1 + SwiGLU/QDQ +
+ * FC2) and the combining shared write may be enqueued as two stages so the
+ * caller can schedule independent peer work between them. Both use the same
+ * workspace and stream, and must run in order. */
+apxinf_status_t apxinf_moe_source_exact_decode_experts(apxinf_runtime_t runtime,
+    const apxinf_moe_edge_nvfp4_spec_t* spec,
+    const apxinf_moe_edge_nvfp4_bindings_t* bindings);
+apxinf_status_t apxinf_moe_source_exact_decode_combine(apxinf_runtime_t runtime,
+    const apxinf_moe_edge_nvfp4_spec_t* spec,
+    const apxinf_moe_edge_nvfp4_bindings_t* bindings,
+    const apxinf_moe_source_exact_shared_bindings_t* shared);
 /* Two/four-row verification preserves single-token GEMM reductions while
  * sharing expert QDQ and unpacked weights. Same workspace, eager only. */
 apxinf_status_t apxinf_moe_source_exact_verifier(apxinf_runtime_t runtime,

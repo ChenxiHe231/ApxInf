@@ -222,7 +222,7 @@ fn merge_adjacent_free_blocks(free_blocks: &mut BTreeMap<usize, usize>) {
 /// storage; a common capture stream does not serialize their replay.
 #[derive(Clone, Default)]
 pub struct ProviderWorkspace {
-    buffers: Rc<RefCell<HashMap<(usize, usize), CudaBuffer>>>,
+    buffers: Rc<RefCell<HashMap<(usize, usize, usize), CudaBuffer>>>,
 }
 
 // Type-erased caches retain typed lookup while supporting generation pruning.
@@ -409,6 +409,7 @@ impl ExecutionSession {
 }
 
 thread_local! {
+    static SCRATCH_GROUP: Cell<usize> = const { Cell::new(0) };
     static ACTIVE_SESSION: Cell<*const ExecutionSessionInner> = const { Cell::new(std::ptr::null()) };
     static PREPARING: Cell<bool> = const { Cell::new(false) };
     static CAPTURE_FAILURE: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -730,6 +731,23 @@ pub(crate) fn output_buffer_tail_zeroed(
 /// shared block itself cannot be allocated for lack of device memory, this
 /// returns `None` and the execution keeps its private scratch instead of
 /// failing prepare; any other allocation error still propagates.
+/// Select a provider scratch pool for the duration of `operation`.
+///
+/// Operators prepared inside the same group share one provider scratch block
+/// and therefore must be serialized. Independent graph branches must use
+/// distinct groups (or a private-scratch session).
+pub fn with_scratch_group<T>(group: usize, operation: impl FnOnce() -> T) -> T {
+    struct Restore(usize);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SCRATCH_GROUP.with(|active| active.set(self.0));
+        }
+    }
+    let previous = SCRATCH_GROUP.with(|active| active.replace(group));
+    let _restore = Restore(previous);
+    operation()
+}
+
 pub(crate) fn provider_scratch(
     ctx: &crate::CudaContext,
     bytes: usize,
@@ -746,7 +764,11 @@ pub(crate) fn provider_scratch(
         let Some(pool) = &inner.scratch else {
             return Ok(None);
         };
-        let key = (ctx.device_id(), ctx.stream().handle() as usize);
+        let key = (
+            ctx.device_id(),
+            ctx.stream().handle() as usize,
+            SCRATCH_GROUP.with(Cell::get),
+        );
         let mut scratch = pool.buffers.borrow_mut();
         if !scratch
             .get(&key)

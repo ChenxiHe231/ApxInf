@@ -37,7 +37,7 @@ pub use ops::{
     paged_gated_qkv_prepare, PagedGatedQkvArgs,
     PagedSparseAttentionArgs, PreparedPagedSparseAttention,
     gdn_staged_prepare, GdnStagedPrepareArgs,
-    PreparedRoutedMoe, PreparedRoutedMoeArgs, SourceExactMoeWorkspace,
+    PreparedRoutedMoe, PreparedRoutedMoeArgs, PreparedSourceExactMultiMoe, SourceExactMoeWorkspace,
     dilated_causal_conv4, DilatedCausalConv4Args,
     attention, channel_l2_norm, channel_l2_norm_silu, concat_rows, decode_cache_element,
     decode_rope, decode_rotation, encode_cache_element, fused_add_channel_l2_norm_silu,
@@ -72,7 +72,12 @@ pub use ops::{
 };
 pub use phase::PreparedPhase;
 pub use stream::{CudaEvent, CudaStream};
-pub use workspace::ProviderWorkspace;
+pub use workspace::{with_scratch_group, ProviderWorkspace};
+
+/// Whether a CUDA graph capture is currently active on this thread.
+pub fn is_capturing() -> bool {
+    workspace::is_capturing()
+}
 
 pub mod ops;
 pub use ops::{Conv3dArgs, Conv3dPolicy, PreparedConv3d, Unfold3dGeometry};

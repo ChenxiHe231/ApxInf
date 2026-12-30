@@ -69,7 +69,13 @@ static apxinf_status_t recurrent_impl(apxinf_runtime_t runtime,
       require(a.begin<=UINTPTR_MAX-a.bytes && b.begin<=UINTPTR_MAX-b.bytes);
       require(a.begin+a.bytes<=b.begin || b.begin+b.bytes<=a.begin);
     };
-    for(size_t i=0;i<(b.checkpoints ? 3u : 2u);++i){for(auto r:reads)disjoint(writes[i],r);
+    // Scalar source-order scan may update the committed state in place: each
+    // thread reads its own 32 state elements before writing them back.
+    const bool in_place = source_order && !b.checkpoints && s.tokens==1 && b.state==b.source;
+    for(size_t i=0;i<(b.checkpoints ? 3u : 2u);++i){for(auto r:reads) {
+        if(in_place && i==0 && r.begin==reinterpret_cast<uintptr_t>(b.source))continue;
+        disjoint(writes[i],r);
+      }
       for(size_t j=0;j<i;++j)disjoint(writes[i],writes[j]);}
     const auto stream=static_cast<cudaStream_t>(b.stream);
     auto launch=[&](auto scalar) {

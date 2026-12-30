@@ -14,13 +14,15 @@ extern "C" apxinf_status_t apxinf_block_indexer_select(apxinf_runtime_t runtime,
     require(s.dtype == APXINF_DTYPE_F16 || s.dtype == APXINF_DTYPE_BF16);
     require(s.rows > 0 && s.rows <= 128 && s.capacity >= s.rows && s.capacity <= 1048576);
     require(s.row_offset >= 0 && s.row_offset <= s.capacity - s.rows);
+    require(s.group_limit >= 0 && s.group_limit <= (s.capacity + 3) / 4);
     require(b.query && b.compressed_cache && b.position && b.scores && b.indices && b.error_flags);
     auto stream = reinterpret_cast<cudaStream_t>(b.stream);
     auto launch = [&](auto* scalar) {
       using T = std::remove_pointer_t<decltype(scalar)>;
       return apxinf::cuda_new::block_indexer::launch_selection<T>(
           static_cast<const T*>(b.query), static_cast<const T*>(b.compressed_cache),
-          b.position, b.scores, b.indices, b.error_flags, s.rows, s.capacity, s.row_offset, stream);
+          b.position, b.scores, b.indices, b.error_flags, s.rows, s.capacity, s.row_offset,
+          s.group_limit, stream);
     };
     auto result = s.dtype == APXINF_DTYPE_F16
         ? launch(static_cast<__half*>(nullptr)) : launch(static_cast<__nv_bfloat16*>(nullptr));
@@ -41,6 +43,7 @@ extern "C" apxinf_status_t apxinf_block_indexer_rank_source(apxinf_runtime_t run
     require(s.version == APXINF_BLOCK_INDEXER_SPEC_VERSION);
     require(s.rows > 0 && s.rows <= 128 && s.capacity >= s.rows && s.capacity <= 33792);
     require(s.row_offset >= 0 && s.row_offset <= s.capacity - s.rows);
+    require(s.group_limit >= 0 && s.group_limit <= (s.capacity + 3) / 4);
     require(prefix >= 0 && prefix <= s.capacity - s.rows - s.row_offset);
     require(b.position && b.scores && b.indices && b.error_flags);
     const int groups = (prefix + s.row_offset + s.rows + 3) / 4;

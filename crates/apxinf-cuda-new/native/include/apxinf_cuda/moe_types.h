@@ -140,6 +140,16 @@ typedef struct {
   apxinf_cuda_stream_t stream;
 } apxinf_moe_edge_nvfp4_bindings_t;
 
+// Single-row source-exact decode only: fuses the expert combine with the
+// single-group shared-expert write (`WriteWithSharedLogits`). `block` is the
+// shared projection [hidden], `shared_logits` the scalar shared gate logit,
+// and `output` the combined [hidden] vector.
+typedef struct {
+  const void* block;
+  const void* shared_logits;
+  void* output;
+} apxinf_moe_source_exact_shared_bindings_t;
+
 // TensorRT-Edge-LLM CuTeDSL homogeneous grouped-GEMM contract specialized
 // for one-token BF16 decode. FC1 applies SwiGLU and FC2 applies the top-k
 // weights, producing one token-major routed contribution.

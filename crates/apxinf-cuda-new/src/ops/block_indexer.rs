@@ -142,7 +142,8 @@ pub struct BlockIndexerSelectArgs<'a> {
 /// visible scores set bit2 and invalidate that row. No implicit state commit.
 /// Scratch is caller-owned; no allocation, JIT, tuning or synchronization.
 pub fn block_indexer_select(ctx: &CudaContext, args: BlockIndexerSelectArgs<'_>) -> Result<()> {
-    let (spec, bindings) = select_bindings(ctx, &args)?;
+    let limit = (args.capacity as i64 + 3) / 4;
+    let (spec, bindings) = select_bindings(ctx, &args, limit)?;
     unsafe {
         status::check(abi::apxinf_block_indexer_select(
             ctx.runtime(),
@@ -155,6 +156,7 @@ pub fn block_indexer_select(ctx: &CudaContext, args: BlockIndexerSelectArgs<'_>)
 fn select_bindings(
     ctx: &CudaContext,
     args: &BlockIndexerSelectArgs<'_>,
+    group_limit: i64,
 ) -> Result<(abi::SelectSpec, abi::SelectBindings)> {
     let shape = args.query.shape().dims();
     if shape.len() != 3
@@ -213,6 +215,7 @@ fn select_bindings(
         rows: rows as i64,
         capacity: capacity as i64,
         row_offset: args.row_offset as i64,
+        group_limit,
     };
     let bindings = abi::SelectBindings {
         query: query.ptr(),
@@ -256,8 +259,7 @@ impl SourceBlockIndexerWorkspace {
         args: BlockIndexerSelectArgs<'_>,
         prefix: usize,
     ) -> Result<()> {
-        let (spec, bindings) = select_bindings(ctx, &args)?;
-        let rows = spec.rows as usize;
+        let rows = args.query.shape().dims()[0];
         let end = prefix
             .checked_add(args.row_offset)
             .and_then(|start| start.checked_add(rows))
@@ -265,6 +267,8 @@ impl SourceBlockIndexerWorkspace {
             .ok_or_else(|| invalid("source indexer position exceeds capacity"))?;
         let complete = end / 4;
         if complete <= 512 {
+            let limit = ((args.capacity as i64 + 3) / 4).min(512);
+            let (spec, bindings) = select_bindings(ctx, &args, limit)?;
             return unsafe {
                 status::check(abi::apxinf_block_indexer_select(
                     ctx.runtime(),
@@ -273,6 +277,7 @@ impl SourceBlockIndexerWorkspace {
                 ))
             };
         }
+        let (spec, bindings) = select_bindings(ctx, &args, (args.capacity as i64 + 3) / 4)?;
 
         let groups = end.div_ceil(4);
         let query = matrix_rows(ctx, &self.query, 0, rows)?.reshape(vec![rows, 4, 128])?;

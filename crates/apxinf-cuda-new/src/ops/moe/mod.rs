@@ -29,7 +29,7 @@ pub use execution::{
 };
 pub use packing::{prepare_expert_fc1, prepare_expert_scales, rescale_expert_weights};
 pub use reference::{combine_reference, route_topk_reference};
-pub use prepared::{PreparedRoutedMoe, PreparedRoutedMoeArgs, SourceExactMoeWorkspace};
+pub use prepared::{PreparedRoutedMoe, PreparedRoutedMoeArgs, PreparedSourceExactMultiMoe, SourceExactMoeWorkspace};
 
 mod dense;
 pub use dense::{PreparedDenseRoutedMoe,PreparedDenseRoutedMoeArgs};

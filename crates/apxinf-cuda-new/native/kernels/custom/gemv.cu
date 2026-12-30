@@ -4,6 +4,8 @@
 
 #include <cuda_bf16.h>
 #include <cuda_fp8.h>
+#include <cuda_runtime.h>
+#include <cmath>
 
 #include <cstdint>
 #include <cstdlib>
@@ -297,4 +299,275 @@ int fp8_gemv(const void* weight, const void* activation, void* output, int n,
   return cudaGetLastError() == cudaSuccess ? 0 : -3;
 }
 
+
+// Bit-exact BF16 GEMV matching cuBLAS PEDANTIC m=1 GEMM for NK weights
+// [N, K] (CUBLAS_GEMM_DEFAULT, single K pass). Exact rule recovered from F32
+// probes (scratch/probe_c2.cu, probe_groups.cu, probe_hc3.cu):
+// K is consumed in ascending 16-element groups. For each group, with incoming
+// FP32 accumulator C, the grid exponent is
+//   E = max( floor_log2|C| (if C != 0),
+//            max_i ( floor_log2|w_i| + floor_log2|x_i| ) )
+// computed from the bf16 exponent fields. Every addend (C and the 16 exact
+// bf16 products) is truncated toward zero on grid 2^(E-25), summed exactly in
+// int32, and the sum converts back to FP32 round-toward-zero on the same grid.
+// The fast path is branchless; out-of-range exponents (or subnormal inputs)
+// are recomputed by a cold slow path. Weights are staged through shared memory
+// with coalesced 16-byte loads (256 rows/block, KC=128).
+
+__device__ __noinline__ float hc_wide16_slow_row(
+    const __nv_bfloat16* w, const __nv_bfloat16* x, int k) {
+  double C = 0.0;
+  for (int t = 0; t < k; t += 16) {
+    int E = -100000;
+    double p[16];
+    for (int i = 0; i < 16; ++i) {
+      double wv = (double)__bfloat162float(w[t + i]);
+      double xv = (double)__bfloat162float(x[t + i]);
+      p[i] = wv * xv;
+      if (wv != 0.0 && xv != 0.0) {
+        int e = (int)ilogb(fabs(wv)) + (int)ilogb(fabs(xv));
+        if (e > E) E = e;
+      }
+    }
+    if (C != 0.0) { int Ec = (int)ilogb(fabs(C)); if (Ec > E) E = Ec; }
+    if (E < -100000) { C = 0.0; continue; }
+    const double scale = ldexp(1.0, 25 - E);
+    long long s = 0;
+    if (C != 0.0) s += (long long)trunc(C * scale);
+    for (int i = 0; i < 16; ++i) s += (long long)trunc(p[i] * scale);
+    C = (double)__double2float_rz(ldexp((double)s, E - 25));
+  }
+  return (float)C;
+}
+
+__device__ __forceinline__ float hc_wide16_fast(
+    float C, const uint32_t* wr, const uint32_t* xr, int& bad) {
+  float p[16];
+  int E = -1000;
+#pragma unroll
+  for (int j = 0; j < 8; ++j) {
+    const uint32_t wd = wr[j], xd = xr[j];
+    const uint32_t w0 = wd & 0xffffu, w1 = wd >> 16;
+    const uint32_t x0 = xd & 0xffffu, x1 = xd >> 16;
+    p[2 * j] = __uint_as_float(w0 << 16) * __uint_as_float(x0 << 16);
+    p[2 * j + 1] = __uint_as_float(w1 << 16) * __uint_as_float(x1 << 16);
+    uint32_t s = ((wd >> 7) & 0x00ff00ffu) + ((xd >> 7) & 0x00ff00ffu);
+    const uint32_t nzw = ((wd & 0x7fff7fffu) + 0x7fff7fffu) & 0x80008000u;
+    const uint32_t nzx = ((xd & 0x7fff7fffu) + 0x7fff7fffu) & 0x80008000u;
+    s &= ((nzw & nzx) >> 15) * 0xffffu;
+    const int e0 = (int)(s & 0xffffu) - 254;
+    const int e1 = (int)(s >> 16) - 254;
+    E = e0 > E ? e0 : E;
+    E = e1 > E ? e1 : E;
+  }
+  const uint32_t mc = __float_as_uint(fabsf(C));
+  if (mc != 0u) {
+    const int Ec = (int)((mc >> 23) & 0xffu) - 127;
+    if (Ec > E) E = Ec;
+  }
+  if (E <= -60 || E > 60) { bad = 1; return C; }
+  const float scale = __uint_as_float((uint32_t)(127 + 25 - E) << 23);
+  int s = (mc != 0u) ? __float2int_rz(C * scale) : 0;
+#pragma unroll
+  for (int i = 0; i < 16; ++i) s += __float2int_rz(p[i] * scale);
+  return __int2float_rz(s) * __uint_as_float((uint32_t)(127 + E - 25) << 23);
+}
+
+constexpr int kStagedRows = 256;
+constexpr int kStagedKc = 128;
+constexpr int kStagedStride = kStagedKc + 2;
+constexpr int kStagedChunks16 = kStagedKc / 8;
+constexpr size_t kStagedXBytes = 2048 * 2;  // bf16 x staged as 4 KB
+constexpr size_t kStagedSmemBytes =
+    kStagedXBytes + kStagedRows * kStagedStride * sizeof(__nv_bfloat16);
+
+__global__ __launch_bounds__(256) void bf16_gemv_exact_staged_kernel(
+    const __nv_bfloat16* __restrict__ W, const __nv_bfloat16* __restrict__ x,
+    __nv_bfloat16* __restrict__ y, int n, int k) {
+  extern __shared__ __align__(16) char smem[];
+  uint16_t* sxb = reinterpret_cast<uint16_t*>(smem);
+  __nv_bfloat16* sw =
+      reinterpret_cast<__nv_bfloat16*>(smem + kStagedXBytes);
+  {
+    const uint4 xv = *reinterpret_cast<const uint4*>(x + threadIdx.x * 8);
+    uint32_t* xd = reinterpret_cast<uint32_t*>(sxb + threadIdx.x * 8);
+    xd[0] = xv.x; xd[1] = xv.y; xd[2] = xv.z; xd[3] = xv.w;
+  }
+  __syncthreads();
+  const int row_base = blockIdx.x * kStagedRows;
+  const int tid = threadIdx.x;
+  float acc = 0.0f;
+  int bad = 0;
+  for (int kc = 0; kc < k; kc += kStagedKc) {
+#pragma unroll
+    for (int i = tid; i < kStagedRows * kStagedChunks16; i += 256) {
+      const int r = i / kStagedChunks16, c16 = i % kStagedChunks16;
+      if (row_base + r >= n) continue;
+      const uint4 v = *reinterpret_cast<const uint4*>(
+          W + (size_t)(row_base + r) * k + kc + c16 * 8);
+      uint32_t* d =
+          reinterpret_cast<uint32_t*>(sw + r * kStagedStride + c16 * 8);
+      d[0] = v.x; d[1] = v.y; d[2] = v.z; d[3] = v.w;
+    }
+    __syncthreads();
+    if (row_base + tid < n) {
+      const uint32_t* wr =
+          reinterpret_cast<const uint32_t*>(sw + tid * kStagedStride);
+      const uint32_t* xr = reinterpret_cast<const uint32_t*>(sxb + kc);
+#pragma unroll 2
+      for (int g = 0; g < kStagedKc / 16; ++g)
+        acc = hc_wide16_fast(acc, wr + g * 8, xr + g * 8, bad);
+    }
+    __syncthreads();
+  }
+  if (row_base + tid < n) {
+    if (bad) acc = hc_wide16_slow_row(W + (size_t)(row_base + tid) * k, x, k);
+    y[row_base + tid] = __float2bfloat16_rn(acc);
+  }
+}
+
+// Per-row symmetric INT8 quantization of the BF16 vocabulary head
+// (`[N, 2048]` NK storage). One block per row, 256 threads, 8 elements per
+// thread. `scales[row] = amax(row) / 127`, stored as FP32.
+__global__ __launch_bounds__(256) void bf16_to_int8_head_kernel(
+    const __nv_bfloat16* __restrict__ W, int8_t* __restrict__ Q,
+    float* __restrict__ S, int n, int k) {
+  const int row = blockIdx.x;
+  if (row >= n) return;
+  const int base = threadIdx.x * 8;
+  const size_t offset = (size_t)row * k + base;
+  const uint4 raw = *reinterpret_cast<const uint4*>(W + offset);
+  const uint32_t words[4] = {raw.x, raw.y, raw.z, raw.w};
+  float vals[8];
+  float lmax = 0.0f;
+#pragma unroll
+  for (int j = 0; j < 4; ++j) {
+    const __nv_bfloat162 p = *reinterpret_cast<const __nv_bfloat162*>(&words[j]);
+    const float2 f = __bfloat1622float2(p);
+    vals[2 * j] = f.x;
+    vals[2 * j + 1] = f.y;
+    lmax = fmaxf(lmax, fmaxf(fabsf(f.x), fabsf(f.y)));
+  }
+  for (int off = 16; off > 0; off >>= 1)
+    lmax = fmaxf(lmax, __shfl_xor_sync(0xffffffffu, lmax, off));
+  __shared__ float smax[8];
+  const int lane = threadIdx.x & 31;
+  const int warp = threadIdx.x >> 5;
+  if (lane == 0) smax[warp] = lmax;
+  __syncthreads();
+  float mx = smax[0];
+#pragma unroll
+  for (int w = 1; w < 8; ++w) mx = fmaxf(mx, smax[w]);
+  const float inv = mx > 0.0f ? 127.0f / mx : 0.0f;
+  const float scale = mx > 0.0f ? mx / 127.0f : 0.0f;
+  int q[8];
+#pragma unroll
+  for (int j = 0; j < 8; ++j) {
+    int v = __float2int_rn(vals[j] * inv);
+    v = v < -127 ? -127 : (v > 127 ? 127 : v);
+    q[j] = v;
+  }
+  const uint32_t lo = ((uint32_t)(uint8_t)(int8_t)q[0]) |
+                      ((uint32_t)(uint8_t)(int8_t)q[1] << 8) |
+                      ((uint32_t)(uint8_t)(int8_t)q[2] << 16) |
+                      ((uint32_t)(uint8_t)(int8_t)q[3] << 24);
+  const uint32_t hi = ((uint32_t)(uint8_t)(int8_t)q[4]) |
+                      ((uint32_t)(uint8_t)(int8_t)q[5] << 8) |
+                      ((uint32_t)(uint8_t)(int8_t)q[6] << 16) |
+                      ((uint32_t)(uint8_t)(int8_t)q[7] << 24);
+  uint32_t* dst = reinterpret_cast<uint32_t*>(Q + offset);
+  dst[0] = lo;
+  dst[1] = hi;
+  if (threadIdx.x == 0) S[row] = scale;
+}
+
+// Single-token BF16 activation times per-row INT8 weight `[N, 2048]`.
+// 8 warps per block, one row per warp; the activation is staged once per
+// block as FP32 (8 KB) and read with conflict-free float4 patterns while the
+// weights stream as coalesced uint32 (4 INT8) loads.
+__global__ __launch_bounds__(256) void bf16_int8_gemv_nk_kernel(
+    const __nv_bfloat16* __restrict__ x, const int8_t* __restrict__ Q,
+    const float* __restrict__ S, __nv_bfloat16* __restrict__ y, int n, int k) {
+  __shared__ float sx[2048];
+  {
+    const int base = threadIdx.x * 8;
+    const uint4 raw = *reinterpret_cast<const uint4*>(x + base);
+    const uint32_t words[4] = {raw.x, raw.y, raw.z, raw.w};
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+      const __nv_bfloat162 p = *reinterpret_cast<const __nv_bfloat162*>(&words[j]);
+      const float2 f = __bfloat1622float2(p);
+      sx[base + 2 * j] = f.x;
+      sx[base + 2 * j + 1] = f.y;
+    }
+  }
+  __syncthreads();
+  const int lane = threadIdx.x & 31;
+  const int warp = threadIdx.x >> 5;
+  const int row = blockIdx.x * 8 + warp;
+  if (row >= n) return;
+  const int8_t* qr = Q + (size_t)row * k;
+  float acc = 0.0f;
+#pragma unroll 4
+  for (int it = 0; it < k / 128; ++it) {
+    const int off = it * 128 + lane * 4;
+    const uint32_t w = *reinterpret_cast<const uint32_t*>(qr + off);
+    const float4 xf = *reinterpret_cast<const float4*>(sx + off);
+    const float q0 = (float)(int8_t)(w & 0xffu);
+    const float q1 = (float)(int8_t)((w >> 8) & 0xffu);
+    const float q2 = (float)(int8_t)((w >> 16) & 0xffu);
+    const float q3 = (float)(int8_t)((w >> 24) & 0xffu);
+    acc = fmaf(q0, xf.x, acc);
+    acc = fmaf(q1, xf.y, acc);
+    acc = fmaf(q2, xf.z, acc);
+    acc = fmaf(q3, xf.w, acc);
+  }
+#pragma unroll
+  for (int off = 16; off > 0; off >>= 1)
+    acc += __shfl_xor_sync(0xffffffffu, acc, off);
+  if (lane == 0) y[row] = __float2bfloat16_rn(acc * S[row]);
+}
+
 }  // namespace apxinf::cuda_new::gemm
+
+extern "C" int32_t apxinf_head_int8_quantize(
+    const void* weight, void* qweight, void* scales,
+    long long n, long long k, cudaStream_t stream) {
+  using namespace apxinf::cuda_new::gemm;
+  if (n <= 0 || k != 2048) return -1;
+  bf16_to_int8_head_kernel<<<(int)n, 256, 0, stream>>>(
+      static_cast<const __nv_bfloat16*>(weight),
+      static_cast<int8_t*>(qweight), static_cast<float*>(scales),
+      (int)n, (int)k);
+  return cudaGetLastError() == cudaSuccess ? 0 : -3;
+}
+
+extern "C" int32_t apxinf_bf16_int8_gemv_nk(
+    const void* activation, const void* qweight, const void* scales,
+    void* output, long long n, long long k, cudaStream_t stream) {
+  using namespace apxinf::cuda_new::gemm;
+  if (n <= 0 || k != 2048) return -1;
+  const int blocks = (int)((n + 7) / 8);
+  bf16_int8_gemv_nk_kernel<<<blocks, 256, 0, stream>>>(
+      static_cast<const __nv_bfloat16*>(activation),
+      static_cast<const int8_t*>(qweight),
+      static_cast<const float*>(scales),
+      static_cast<__nv_bfloat16*>(output), (int)n, (int)k);
+  return cudaGetLastError() == cudaSuccess ? 0 : -3;
+}
+
+extern "C" int32_t apxinf_bf16_gemv_exact_staged(
+    const void* activation, const void* weight, void* output,
+    long long n, long long k, cudaStream_t stream) {
+  using namespace apxinf::cuda_new::gemm;
+  if (n <= 0 || k != 2048) return -1;
+  (void)cudaFuncSetAttribute(bf16_gemv_exact_staged_kernel,
+                             cudaFuncAttributeMaxDynamicSharedMemorySize,
+                             (int)kStagedSmemBytes);
+  const int blocks = (int)((n + kStagedRows - 1) / kStagedRows);
+  bf16_gemv_exact_staged_kernel<<<blocks, 256, kStagedSmemBytes, stream>>>(
+      static_cast<const __nv_bfloat16*>(weight),
+      static_cast<const __nv_bfloat16*>(activation),
+      static_cast<__nv_bfloat16*>(output), (int)n, (int)k);
+  return cudaGetLastError() == cudaSuccess ? 0 : -3;
+}

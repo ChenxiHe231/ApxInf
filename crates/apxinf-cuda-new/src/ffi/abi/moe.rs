@@ -149,6 +149,16 @@ pub(crate) struct EdgeNvfp4Bindings {
     pub stream: CudaStream,
 }
 
+/// Single-row source-exact decode: combine fused with the single-group
+/// shared-expert write (`WriteWithSharedLogits`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SourceExactSharedBindings {
+    pub block: *const c_void,
+    pub shared_logits: *const c_void,
+    pub output: *mut c_void,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct EdgeBf16DecodeSpec {
@@ -258,6 +268,46 @@ unsafe extern "C" {
         runtime: Runtime,
         spec: *const EdgeNvfp4Spec,
         bindings: *const EdgeNvfp4Bindings,
+    ) -> i32;
+
+    pub(crate) fn apxinf_moe_source_exact_multi_workspace_size(
+        tiles: i32,
+        rows: i32,
+        workspace_bytes: *mut usize,
+    ) -> i32;
+
+    pub(crate) fn apxinf_moe_source_exact_multi(
+        runtime: Runtime,
+        spec: *const EdgeNvfp4Spec,
+        base: *const EdgeNvfp4Bindings,
+        tiles: i32,
+        rows: i32,
+        input_tiles: *const c_void,
+        ids_tiles: *const i32,
+        weight_tiles: *const f32,
+        output_tiles: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+    ) -> i32;
+
+    pub(crate) fn apxinf_moe_source_exact_shared_write(
+        runtime: Runtime,
+        spec: *const EdgeNvfp4Spec,
+        bindings: *const EdgeNvfp4Bindings,
+        shared: *const SourceExactSharedBindings,
+    ) -> i32;
+
+    pub(crate) fn apxinf_moe_source_exact_decode_experts(
+        runtime: Runtime,
+        spec: *const EdgeNvfp4Spec,
+        bindings: *const EdgeNvfp4Bindings,
+    ) -> i32;
+
+    pub(crate) fn apxinf_moe_source_exact_decode_combine(
+        runtime: Runtime,
+        spec: *const EdgeNvfp4Spec,
+        bindings: *const EdgeNvfp4Bindings,
+        shared: *const SourceExactSharedBindings,
     ) -> i32;
 
     pub(crate) fn apxinf_moe_edge_nvfp4_concurrent(

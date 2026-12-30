@@ -116,10 +116,10 @@ __global__ void make_schedule(const int* keys, unsigned short* offsets, unsigned
   for (int i = thread; i < kReferenceThreads; i += kThreads) mask[i] = 0;
   __syncthreads();
   for (int i = thread; i < kSparseKeys; i += kThreads) {
-    if (keys[i] >= 0) {
-      const auto address = layout.address(keys[i]);
-      atomicOr(mask + address.lane, 1ull << address.rank);
-    }
+    // metadata.cuh guarantees a packed valid prefix followed by -1s.
+    if (keys[i] < 0) break;
+    const auto address = layout.address(keys[i]);
+    atomicOr(mask + address.lane, 1ull << address.rank);
   }
   __syncthreads();
 
@@ -134,11 +134,10 @@ __global__ void make_schedule(const int* keys, unsigned short* offsets, unsigned
   }
   __syncthreads();
   for (int i = thread; i < kSparseKeys; i += kThreads) {
-    if (keys[i] >= 0) {
-      const auto address = layout.address(keys[i]);
-      const auto before = mask[address.lane] & ((1ull << address.rank) - 1);
-      slots[offsets[address.lane] + __popcll(before)] = i;
-    }
+    if (keys[i] < 0) break;
+    const auto address = layout.address(keys[i]);
+    const auto before = mask[address.lane] & ((1ull << address.rank) - 1);
+    slots[offsets[address.lane] + __popcll(before)] = i;
   }
 }
 
@@ -164,7 +163,8 @@ __global__ void sparse(const T* scores, const int* keys, const unsigned short* o
 
   float maximum = -CUDART_INF_F;
   for (int slot = thread; slot < kSparseKeys; slot += kThreads) {
-    if (keys[slot] >= 0) maximum = fmaxf(maximum, read(scores[slot]));
+    if (keys[slot] < 0) break;
+    maximum = fmaxf(maximum, read(scores[slot]));
   }
   maximum = fold_warp<true>(maximum);
   if (lane == 0) folds[warp] = maximum;
@@ -176,7 +176,8 @@ __global__ void sparse(const T* scores, const int* keys, const unsigned short* o
   maximum = folds[0];
 
   for (int slot = thread; slot < kSparseKeys; slot += kThreads) {
-    if (keys[slot] >= 0) weights[slot] = expf(__fsub_rn(read(scores[slot]), maximum));
+    if (keys[slot] < 0) break;
+    weights[slot] = expf(__fsub_rn(read(scores[slot]), maximum));
   }
   __syncthreads();
 

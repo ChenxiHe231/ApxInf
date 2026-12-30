@@ -55,6 +55,15 @@ template<class T, bool SourceOrder = false> __global__ void convolution(
       }
     }
   }
+  if(head<32 && lane==0){
+    const int index=token*32+head;
+    const float shifted=__fadd_rn(value(static_cast<const T*>(b.a)[index]),
+        value(static_cast<const T*>(b.dt_bias)[head]));
+    const float softplus=shifted>20.f?shifted:log1pf(expf(shifted));
+    b.gate_log[index]=__fmul_rn(-expf(value(static_cast<const T*>(b.a_log)[head])),softplus);
+    const float raw=value(static_cast<const T*>(b.b)[index]);
+    b.beta[index]=value(cast<T>(1.f/(1.f+expf(-raw))));
+  }
   const float inverse=head<32?rsqrtf(__fadd_rn(sum(squares),1e-6f)):0;
   for(int i=0;i<4;++i){
     const int d=lane+i*32;
@@ -71,24 +80,10 @@ template<class T, bool SourceOrder = false> __global__ void convolution(
     }
   }
 }
-template<class T> __global__ void gates(
-    apxinf_gdn_staged_prepare_spec_t s,apxinf_gdn_staged_prepare_bindings_t b){
-  const int index=blockIdx.x*blockDim.x+threadIdx.x;
-  if(index>=s.tokens*32)return;
-  const int head=index%32;
-  const float shifted=__fadd_rn(value(static_cast<const T*>(b.a)[index]),
-      value(static_cast<const T*>(b.dt_bias)[head]));
-  const float softplus=shifted>20.f?shifted:log1pf(expf(shifted));
-  b.gate_log[index]=__fmul_rn(-expf(value(static_cast<const T*>(b.a_log)[head])),softplus);
-  const float raw=value(static_cast<const T*>(b.b)[index]);
-  b.beta[index]=value(cast<T>(1.f/(1.f+expf(-raw))));
-}
 template<class T, bool SourceOrder = false> cudaError_t launch(const apxinf_gdn_staged_prepare_spec_t& s,
     const apxinf_gdn_staged_prepare_bindings_t& b){
   const auto stream=reinterpret_cast<cudaStream_t>(b.stream);
   convolution<T,SourceOrder><<<dim3(s.tokens,64),32,0,stream>>>(s,b);
-  auto status=cudaGetLastError();if(status!=cudaSuccess)return status;
-  gates<T><<<(s.tokens*32+255)/256,256,0,stream>>>(s,b);
   return cudaGetLastError();
 }
 }

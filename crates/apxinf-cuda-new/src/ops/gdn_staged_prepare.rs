@@ -43,6 +43,7 @@ pub fn gdn_recurrent_verify_separate(
             checkpoints: Some(args.checkpoints),
         },
         false,
+        false,
     )
 }
 
@@ -69,13 +70,29 @@ pub fn gdn_recurrent_scan_separate(
     ctx: &CudaContext,
     args: GdnRecurrentScanArgs<'_>,
 ) -> Result<()> {
-    recurrent_separate(ctx, args, true)
+    recurrent_separate(ctx, args, true, false)
+}
+
+/// Scalar (one-row) source-order scan that writes the new state back into
+/// `source` (`args.state` must alias `args.source`). The kernel reads each
+/// thread's state elements before writing them, so in-place is exact.
+pub fn gdn_recurrent_scan_in_place(
+    ctx: &CudaContext,
+    args: GdnRecurrentScanArgs<'_>,
+) -> Result<()> {
+    if args.checkpoints.is_some() || args.value.shape().dims().first() != Some(&1) {
+        return Err(invalid(
+            "in-place GDN scan requires one token without checkpoints",
+        ));
+    }
+    recurrent_separate(ctx, args, true, true)
 }
 
 fn recurrent_separate(
     ctx: &CudaContext,
     args: GdnRecurrentScanArgs<'_>,
     source_order: bool,
+    allow_in_place: bool,
 ) -> Result<()> {
     let shape = args.value.shape().dims();
     let dt = args.value.dtype();
@@ -95,6 +112,11 @@ fn recurrent_separate(
     let gate_log = get(args.gate_log, DType::F32, &[rows, 32])?;
     let beta = get(args.beta, DType::F32, &[rows, 32])?;
     let state = get(args.state, DType::F32, &[32, 128, 128])?;
+    if allow_in_place && (rows != 1 || state.ptr() != source.ptr()) {
+        return Err(invalid(
+            "in-place GDN scan requires one token and state aliasing source",
+        ));
+    }
     let output = get(args.output, dt, shape)?;
     let checkpoints = args
         .checkpoints
@@ -135,6 +157,9 @@ fn recurrent_separate(
         };
         let (start, end) = range(buffer, tensor)?;
         for (other, tensor) in reads.iter().chain(writes[..i].iter().flatten()) {
+            if allow_in_place && i == 0 && other.ptr() == source.ptr() {
+                continue;
+            }
             let (lo, hi) = range(other, tensor)?;
             if start < hi && lo < end {
                 return Err(invalid(
@@ -207,7 +232,7 @@ pub struct GdnStagedPrepareArgs<'a> {
 /// explicitly; enqueue does not advance position or alter the old history.
 /// All buffers are preallocated and device work is asynchronous/capture-safe.
 pub fn gdn_staged_prepare(ctx: &CudaContext, args: GdnStagedPrepareArgs<'_>) -> Result<()> {
-    staged_prepare(ctx, args, false)
+    staged_prepare(ctx, args, false, false)
 }
 
 /// Retains all source profile rounding boundaries while matching the source
@@ -216,13 +241,24 @@ pub fn gdn_staged_prepare_source_order(
     ctx: &CudaContext,
     args: GdnStagedPrepareArgs<'_>,
 ) -> Result<()> {
-    staged_prepare(ctx, args, true)
+    staged_prepare(ctx, args, true, false)
+}
+
+/// Scalar (one-row) source-order preparation that shifts `history` in place
+/// (`args.proposed_history` must alias `args.history`). Each thread reads its
+/// history taps before writing the shifted rows, so in-place is exact.
+pub fn gdn_staged_prepare_source_order_in_place(
+    ctx: &CudaContext,
+    args: GdnStagedPrepareArgs<'_>,
+) -> Result<()> {
+    staged_prepare(ctx, args, true, true)
 }
 
 fn staged_prepare(
     ctx: &CudaContext,
     args: GdnStagedPrepareArgs<'_>,
     source_order: bool,
+    allow_in_place: bool,
 ) -> Result<()> {
     let shape = args.qkv.shape().dims();
     let dt = args.qkv.dtype();
@@ -248,6 +284,11 @@ fn staged_prepare(
     let gate_log = get(args.gate_log, DType::F32, &[rows, 32])?;
     let beta = get(args.beta, DType::F32, &[rows, 32])?;
     let proposal = get(args.proposed_history, dt, &[4, 8192])?;
+    if allow_in_place && (rows != 1 || proposal.ptr() != history.ptr()) {
+        return Err(invalid(
+            "in-place GDN prepare requires one token and history aliasing proposal",
+        ));
+    }
     let reads = [
         (&qkv, args.qkv),
         (&conv, args.conv_weight),
@@ -277,6 +318,9 @@ fn staged_prepare(
     for (i, (output, tensor)) in writes.iter().enumerate() {
         let (start, end) = range(output, tensor)?;
         for (input, tensor) in reads.iter().chain(writes[..i].iter()) {
+            if allow_in_place && i == 5 && input.ptr() == history.ptr() {
+                continue;
+            }
             let (other_start, other_end) = range(input, tensor)?;
             if start < other_end && other_start < end {
                 return Err(invalid("staged GDN outputs overlap another operand"));

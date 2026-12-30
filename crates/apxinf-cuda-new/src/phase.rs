@@ -80,6 +80,11 @@ impl PreparedPhase {
         })
     }
 
+    /// Whether this phase owns a captured graph that can be replayed.
+    pub fn is_captured(&self) -> bool {
+        self.graph.is_some()
+    }
+
     /// Replay the prepared phase on its original stream.
     pub fn replay(&self) -> Result<()> {
         self.graph.as_ref().ok_or(Error::UnsupportedOp("This prepared phase uses eager CUDA"))?.replay()

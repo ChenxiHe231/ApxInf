@@ -10,8 +10,8 @@ use apxinf_cuda_new::ops::{
 };
 use apxinf_cuda_new::transfers::to_cuda_on_stream;
 use apxinf_cuda_new::{
-    grouped_mixer, SourceExactMoeWorkspace, CudaContext, EdgeNvfp4MoeWeights, GroupedMixerArgs, PreparedRoutedMoe,
-    PreparedRoutedMoeArgs,
+    grouped_mixer, CudaContext, EdgeNvfp4MoeWeights, GroupedMixerArgs, PreparedRoutedMoe,
+    PreparedRoutedMoeArgs, PreparedSourceExactMultiMoe, SourceExactMoeWorkspace,
 };
 
 pub struct DenseWeights {
@@ -72,7 +72,7 @@ enum PreparedExperts {
     Dense(PreparedDenseRoutedMoe),
 }
 pub struct MoeBuffers {
-    input: Tensor,
+    pub(super) input: Tensor,
     logits: Tensor,
     pub expert_ids: Tensor,
     route_f32: Tensor,
@@ -81,19 +81,34 @@ pub struct MoeBuffers {
     pub routed: Tensor,
     routed_bus: Tensor,
     prepared: PreparedExperts,
+    pub(super) multi: Option<PreparedSourceExactMultiMoe>,
     gate: Tensor,
     up: Tensor,
     activated: Tensor,
     shared_intermediate: Tensor,
     pub shared: Tensor,
-    shared_gate: Tensor,
+    pub(super) shared_gate: Tensor,
     shared_gate_groups: Tensor,
     ones: Tensor,
-    sigmoid_gate: Tensor,
+    pub(super) sigmoid_gate: Tensor,
     output_bus: Tensor,
     pub output: Tensor,
+    // Single-row source-exact decode binds raw route logits as expert weights
+    // and rounds them inside the combine kernel, skipping both cast launches.
+    fused_route: bool,
 }
 impl MoeBuffers {
+    /// Point the routed output (and its bus view) at a multi-tile slice.
+    pub(super) fn retarget_routed(&mut self, routed: Tensor) -> Result<()> {
+        let dims = routed.shape().dims();
+        if dims != self.routed.shape().dims() || routed.dtype() != self.routed.dtype() {
+            return Err(Error::Contract("retargeted MoE routed shape/dtype mismatch"));
+        }
+        let rows = dims[0];
+        self.routed_bus = routed.reshape(vec![rows, 1, 2048])?;
+        self.routed = routed;
+        Ok(())
+    }
     pub(super) fn diagnostic_tensors(&self) -> Vec<(&'static str, Tensor)> {
         vec![
             ("router_logits", self.logits.clone()),
@@ -156,9 +171,11 @@ impl MoeBuffers {
         let allocate = |cols, dt| ctx.allocate_output(vec![rows, cols].into(), dt);
         let ids = allocate(8, DType::I32)?;
         let probabilities = allocate(8, DType::F32)?;
+        let route_f32 = allocate(8, DType::F32)?;
         let routed = allocate(2048, dt)?;
         let shared_gate = allocate(1, dt)?;
         let output = allocate(2048, dt)?;
+        let fused_route = rows == 1 && matches!(&experts, ExpertBindings::Nvfp4(_, Some(_), false));
         let one_bits: u16 = if dt == DType::F16 { 0x3c00 } else { 0x3f80 };
         let ones_host = Tensor::from_raw(
             vec![rows, 1, 1].into(),
@@ -166,14 +183,31 @@ impl MoeBuffers {
             apxinf_core::Device::Cpu,
             (0..rows).flat_map(|_| one_bits.to_le_bytes()).collect(),
         )?;
-        let prepared = match experts {
+        let (prepared, multi) = match experts {
             ExpertBindings::Nvfp4(experts, workspace, verifier) => {
+                let weights_binding = if fused_route { &route_f32 } else { &probabilities };
+                let multi = match workspace {
+                    Some(workspace) if !verifier => Some(PreparedSourceExactMultiMoe::new(
+                        ctx,
+                        PreparedRoutedMoeArgs {
+                            config: RoutedMoeConfig::new(256, 8),
+                            intermediate: 512,
+                            input,
+                            expert_ids: &ids,
+                            expert_weights: &probabilities,
+                            weights: experts,
+                            output: &routed,
+                        },
+                        workspace,
+                    )?),
+                    _ => None,
+                };
                 let args = PreparedRoutedMoeArgs {
                     config: RoutedMoeConfig::new(256, 8),
                     intermediate: 512,
                     input,
                     expert_ids: &ids,
-                    expert_weights: &probabilities,
+                    expert_weights: weights_binding,
                     weights: experts,
                     output: &routed,
                 };
@@ -184,36 +218,40 @@ impl MoeBuffers {
                     Some(workspace) => PreparedRoutedMoe::new_source_exact(ctx, args, workspace)?,
                     None => PreparedRoutedMoe::new_source_profile(ctx, args)?,
                 };
-                PreparedExperts::Nvfp4(prepared)
+                (PreparedExperts::Nvfp4(prepared), multi)
             }
             ExpertBindings::Dense {
                 gate_up,
                 down,
                 flags,
-            } => PreparedExperts::Dense(PreparedDenseRoutedMoe::new(
-                ctx,
-                PreparedDenseRoutedMoeArgs {
-                    config: RoutedMoeConfig::new(256, 8),
-                    input,
-                    expert_ids: &ids,
-                    expert_weights: &probabilities,
-                    gate_up_weight: gate_up,
-                    down_weight: down,
-                    output: &routed,
-                    error_flags: flags,
-                },
-            )?),
+            } => (
+                PreparedExperts::Dense(PreparedDenseRoutedMoe::new(
+                    ctx,
+                    PreparedDenseRoutedMoeArgs {
+                        config: RoutedMoeConfig::new(256, 8),
+                        input,
+                        expert_ids: &ids,
+                        expert_weights: &probabilities,
+                        gate_up_weight: gate_up,
+                        down_weight: down,
+                        output: &routed,
+                        error_flags: flags,
+                    },
+                )?),
+                None,
+            ),
         };
         Ok(Self {
             input: input.clone(),
             logits: allocate(256, dt)?,
             expert_ids: ids,
-            route_f32: allocate(8, DType::F32)?,
+            route_f32,
             route_profile: allocate(8, dt)?,
             expert_weights: probabilities,
             routed_bus: routed.reshape(vec![rows, 1, 2048])?,
             routed,
             prepared,
+            multi,
             gate: allocate(512, dt)?,
             up: allocate(512, dt)?,
             activated: allocate(512, dt)?,
@@ -225,6 +263,7 @@ impl MoeBuffers {
             sigmoid_gate: allocate(1, dt)?,
             output_bus: output.reshape(vec![rows, 1, 2048])?,
             output,
+            fused_route,
         })
     }
 }
@@ -233,9 +272,12 @@ fn project(ctx: &CudaContext, input: &Tensor, weight: &Tensor, output: &mut Tens
     args.weight_layout = GemmWeightLayout::OutputMajor;
     gemm(ctx, args)
 }
-/// Consume the input allocation bound by `MoeBuffers::new`. Callers update its
-/// contents on the stream; a different allocation requires a new prepared phase.
-pub fn forward(ctx: &CudaContext, weights: &DenseWeights, buffers: &mut MoeBuffers) -> Result<()> {
+/// Router projection, top-k routing and explicit profile casts.
+pub(super) fn prepare_inputs(
+    ctx: &CudaContext,
+    weights: &DenseWeights,
+    buffers: &mut MoeBuffers,
+) -> Result<()> {
     let input = &buffers.input;
     let dt = weights.validate()?;
     if input.dtype() != dt || input.shape().dims() != buffers.routed.shape().dims() {
@@ -255,27 +297,31 @@ pub fn forward(ctx: &CudaContext, weights: &DenseWeights, buffers: &mut MoeBuffe
     // back to logits dtype before applying them to the expert contribution.
     cast(ctx, &buffers.route_f32, &buffers.route_profile)?;
     cast(ctx, &buffers.route_profile, &buffers.expert_weights)?;
-    match &buffers.prepared {
-        PreparedExperts::Nvfp4(experts) => experts.enqueue(ctx)?,
-        PreparedExperts::Dense(experts) => experts.enqueue(ctx)?,
+    Ok(())
+}
+
+/// Shared expert projections and its sigmoid output gate.
+pub(super) fn prepare_shared(
+    ctx: &CudaContext,
+    weights: &DenseWeights,
+    buffers: &mut MoeBuffers,
+) -> Result<()> {
+    let input = &buffers.input;
+    let dt = weights.validate()?;
+    if input.dtype() != dt || input.shape().dims() != buffers.routed.shape().dims() {
+        return Err(Error::Contract("invalid MoE input/profile"));
     }
     project(ctx, input, &weights.shared_gate, &mut buffers.gate)?;
     project(ctx, input, &weights.shared_up, &mut buffers.up)?;
     grouped_mixer(
         ctx,
-        GroupedMixerArgs::ScaledSilu {
+        GroupedMixerArgs::ScaledSiluMultiply {
             input: &buffers.gate,
+            auxiliary: &buffers.up,
             groups: 1,
-            output: &buffers.activated,
+            output: &buffers.shared_intermediate,
         },
     )?;
-    let mut multiply = PointwiseArgs::new(
-        PointwiseSemantic::Multiply,
-        &buffers.activated,
-        &mut buffers.shared_intermediate,
-    );
-    multiply.secondary = Some(&buffers.up);
-    pointwise(ctx, multiply)?;
     project(
         ctx,
         &buffers.shared_intermediate,
@@ -288,21 +334,163 @@ pub fn forward(ctx: &CudaContext, weights: &DenseWeights, buffers: &mut MoeBuffe
         &weights.shared_output_gate,
         &mut buffers.shared_gate,
     )?;
+    Ok(())
+}
+
+/// Combine routed and shared expert outputs with the shared sigmoid gate.
+pub(super) fn finish(ctx: &CudaContext, buffers: &mut MoeBuffers) -> Result<()> {
     grouped_mixer(
         ctx,
-        GroupedMixerArgs::Read {
-            normalized: &buffers.ones,
-            logits: &buffers.shared_gate_groups,
-            output: &buffers.sigmoid_gate,
-        },
-    )?;
-    grouped_mixer(
-        ctx,
-        GroupedMixerArgs::Write {
+        GroupedMixerArgs::WriteWithSharedLogits {
             residual: &buffers.routed_bus,
             block: &buffers.shared,
-            gates: &buffers.sigmoid_gate,
+            logits: &buffers.shared_gate,
             output: &buffers.output_bus,
         },
     )
+}
+
+/// Consume the input allocation bound by `MoeBuffers::new`. Callers update its
+/// contents on the stream; a different allocation requires a new prepared phase.
+pub fn forward(ctx: &CudaContext, weights: &DenseWeights, buffers: &mut MoeBuffers) -> Result<()> {
+    let dt = weights.validate()?;
+    if buffers.input.dtype() != dt
+        || buffers.input.shape().dims() != buffers.routed.shape().dims()
+    {
+        return Err(Error::Contract("invalid MoE input/profile"));
+    }
+    // Single-row source-exact decode rounds the raw route logits inside the
+    // combine kernel and fuses that combine with the shared-expert write, so
+    // the shared projections are enqueued first and the fused experts call
+    // writes `buffers.output` directly.
+    if buffers.fused_route {
+        // The router/route_topk chain plus the routed expert chain and the
+        // shared-expert projections are independent given the same input and
+        // write disjoint buffers; during graph capture fork them into parallel
+        // branches (same host order, same arithmetic). The combine/shared write
+        // then depends on both branches and is enqueued after the join.
+        // Eager/preparation keeps the serial order.
+        let captured = apxinf_cuda_new::capture_independent(
+            ctx,
+            buffers,
+            |bufs| {
+                apxinf_cuda_new::with_scratch_group(1, || {
+                    project(
+                        ctx,
+                        &bufs.input,
+                        &weights.shared_output_gate,
+                        &mut bufs.shared_gate,
+                    )?;
+                    project(ctx, &bufs.input, &weights.router, &mut bufs.logits)?;
+                    routed_moe_route_topk_source_order(
+                        ctx,
+                        RoutedMoeRouteTopkArgs {
+                            config: RoutedMoeConfig::new(256, 8),
+                            logits: &bufs.logits,
+                            expert_ids: &mut bufs.expert_ids,
+                            expert_weights: &mut bufs.route_f32,
+                        },
+                    )?;
+                    match &bufs.prepared {
+                        PreparedExperts::Nvfp4(experts) => {
+                            experts.enqueue_source_exact_decode_experts(ctx)
+                        }
+                        PreparedExperts::Dense(_) => Err(Error::Contract(
+                            "fused MoE route requires source-exact NVFP4 experts",
+                        )),
+                    }
+                })
+            },
+            |bufs| {
+                apxinf_cuda_new::with_scratch_group(2, || {
+                    project(ctx, &bufs.input, &weights.shared_gate, &mut bufs.gate)?;
+                    project(ctx, &bufs.input, &weights.shared_up, &mut bufs.up)?;
+                    grouped_mixer(
+                        ctx,
+                        GroupedMixerArgs::ScaledSiluMultiply {
+                            input: &bufs.gate,
+                            auxiliary: &bufs.up,
+                            groups: 1,
+                            output: &bufs.shared_intermediate,
+                        },
+                    )?;
+                    project(
+                        ctx,
+                        &bufs.shared_intermediate,
+                        &weights.shared_down,
+                        &mut bufs.shared,
+                    )?;
+                    Ok::<(), Error>(())
+                })
+            },
+        )?;
+        if !captured {
+            apxinf_cuda_new::with_scratch_group(1, || {
+                project(
+                    ctx,
+                    &buffers.input,
+                    &weights.shared_output_gate,
+                    &mut buffers.shared_gate,
+                )?;
+                project(ctx, &buffers.input, &weights.router, &mut buffers.logits)?;
+                routed_moe_route_topk_source_order(
+                    ctx,
+                    RoutedMoeRouteTopkArgs {
+                        config: RoutedMoeConfig::new(256, 8),
+                        logits: &buffers.logits,
+                        expert_ids: &mut buffers.expert_ids,
+                        expert_weights: &mut buffers.route_f32,
+                    },
+                )?;
+                match &buffers.prepared {
+                    PreparedExperts::Nvfp4(experts) => {
+                        experts.enqueue_source_exact_decode_experts(ctx)
+                    }
+                    PreparedExperts::Dense(_) => Err(Error::Contract(
+                        "fused MoE route requires source-exact NVFP4 experts",
+                    )),
+                }
+            })?;
+            apxinf_cuda_new::with_scratch_group(2, || {
+                project(ctx, &buffers.input, &weights.shared_gate, &mut buffers.gate)?;
+                project(ctx, &buffers.input, &weights.shared_up, &mut buffers.up)?;
+                grouped_mixer(
+                    ctx,
+                    GroupedMixerArgs::ScaledSiluMultiply {
+                        input: &buffers.gate,
+                        auxiliary: &buffers.up,
+                        groups: 1,
+                        output: &buffers.shared_intermediate,
+                    },
+                )?;
+                project(
+                    ctx,
+                    &buffers.shared_intermediate,
+                    &weights.shared_down,
+                    &mut buffers.shared,
+                )?;
+                Ok::<(), Error>(())
+            })?;
+        }
+        return match &buffers.prepared {
+            PreparedExperts::Nvfp4(experts) => {
+                experts.enqueue_source_exact_decode_combine_shared_write(
+                    ctx,
+                    &buffers.shared,
+                    &buffers.shared_gate,
+                    &buffers.output,
+                )
+            }
+            PreparedExperts::Dense(_) => Err(Error::Contract(
+                "fused MoE route requires source-exact NVFP4 experts",
+            )),
+        };
+    }
+    prepare_inputs(ctx, weights, buffers)?;
+    match &buffers.prepared {
+        PreparedExperts::Nvfp4(experts) => experts.enqueue(ctx)?,
+        PreparedExperts::Dense(experts) => experts.enqueue(ctx)?,
+    }
+    prepare_shared(ctx, weights, buffers)?;
+    finish(ctx, buffers)
 }

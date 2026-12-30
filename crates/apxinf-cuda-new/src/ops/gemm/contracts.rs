@@ -94,6 +94,8 @@ pub struct GemmArgs<'a> {
     /// weight.
     pub weight_version: Option<WeightVersion>,
     pub repacked_weight: Option<&'a super::RepackedWeight>,
+    /// Optional stream for this call. `None` uses the context stream.
+    pub stream: Option<&'a crate::CudaStream>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -211,6 +213,7 @@ impl<'a> GemmArgs<'a> {
             policy: GemmPolicy::default(),
             weight_version: None,
             repacked_weight: None,
+            stream: None,
         }
     }
 
@@ -256,6 +259,7 @@ impl<'a> GemmArgs<'a> {
             policy,
             weight_version: None,
             repacked_weight: None,
+            stream: None,
         }
     }
 
@@ -275,6 +279,12 @@ impl<'a> GemmArgs<'a> {
     }
 
     /// Use model-owned layout state. All consumers of B must use this state.
+    /// Run this GEMM on an explicit stream (must belong to the context device).
+    pub fn with_stream(mut self, stream: &'a crate::CudaStream) -> Self {
+        self.stream = Some(stream);
+        self
+    }
+
     pub fn with_repacked_weight(mut self, weight: &'a super::RepackedWeight) -> Self {
         self.repacked_weight = Some(weight);
         self.weight_version = Some(WeightVersion::new(0));
@@ -309,6 +319,7 @@ impl<'a> GemmArgs<'a> {
             policy: GemmPolicy::default(),
             weight_version: None,
             repacked_weight: None,
+            stream: None,
         }
     }
 }
@@ -752,7 +763,13 @@ fn normalize_fused<'a>(
         a_block_scales: std::ptr::null(),
         b_block_scales: std::ptr::null(),
         output: output_buffer.ptr(),
-        stream: ctx.stream().handle(),
+        stream: match args.stream {
+            Some(stream) if stream.device() != ctx.device_id() => {
+                return Err(invalid("GEMM stream device differs from the context device"));
+            }
+            Some(stream) => stream.handle(),
+            None => ctx.stream().handle(),
+        },
         alpha: args.alpha,
         output_scale: args.output_scale,
     };

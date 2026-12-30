@@ -20,6 +20,8 @@ pub(crate) struct Bindings {
     pub output: *mut c_void,
     pub stream: CudaStream,
     pub epsilon: f32,
+    pub next_gamma: *const c_void,
+    pub normalized_next: *mut c_void,
 }
 unsafe extern "C" {
     pub(crate) fn apxinf_grouped_mixer_launch(

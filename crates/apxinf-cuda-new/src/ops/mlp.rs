@@ -207,6 +207,112 @@ pub fn dense_gemv(
     }
 }
 
+/// Single-token BF16 projection with NK (`[N, K]`) storage that reproduces
+/// cuBLAS PEDANTIC m=1 GEMM bit-for-bit (verified for `K = 2048`). Uses a
+/// coalesced shared-staged weight read; intended for the large vocabulary head
+/// where cuBLAS streams at ~150 GB/s while this reaches ~215 GB/s.
+pub fn dense_gemv_exact_nk(
+    ctx: &CudaContext,
+    activation: &Tensor,
+    weight: &Tensor,
+    output: &Tensor,
+) -> Result<()> {
+    let weight_dims = weight.shape().dims().to_vec();
+    if weight_dims.len() != 2 || weight_dims[1] != 2048 {
+        return Err(invalid("exact BF16 GEMV requires NK weight [N, 2048]"));
+    }
+    let (n, k) = (weight_dims[0], weight_dims[1]);
+    let activation_dims = activation.shape().dims().to_vec();
+    if activation_dims.iter().product::<usize>() != k {
+        return Err(invalid("exact BF16 GEMV activation must hold K elements"));
+    }
+    let output_dims = output.shape().dims().to_vec();
+    if output_dims.iter().product::<usize>() != n {
+        return Err(invalid("exact BF16 GEMV output must hold N elements"));
+    }
+    let activation_buffer = tensor_storage(ctx, activation, DType::BF16, &activation_dims)?;
+    let weight_buffer = tensor_storage(ctx, weight, DType::BF16, &weight_dims)?;
+    let output_buffer = tensor_storage(ctx, output, DType::BF16, &output_dims)?;
+    unsafe {
+        status::check(abi::apxinf_bf16_gemv_exact_staged(
+            activation_buffer.ptr(),
+            weight_buffer.ptr(),
+            output_buffer.ptr(),
+            n as i64,
+            k as i64,
+            ctx.stream().handle(),
+        ))
+    }
+}
+
+/// Quantize an NK BF16 weight `[N, 2048]` to per-row symmetric INT8
+/// (`qweight [N, 2048]` I8, `scales [N]` F32). Runs once at load for the
+/// vocabulary head so its decode GEMV streams half the bytes.
+pub fn head_int8_quantize(
+    ctx: &CudaContext,
+    weight: &Tensor,
+    qweight: &Tensor,
+    scales: &Tensor,
+) -> Result<()> {
+    let weight_dims = weight.shape().dims().to_vec();
+    if weight_dims.len() != 2 || weight_dims[1] != 2048 {
+        return Err(invalid("head INT8 quantize requires NK weight [N, 2048]"));
+    }
+    let n = weight_dims[0];
+    let weight_buffer = tensor_storage(ctx, weight, DType::BF16, &weight_dims)?;
+    let q_buffer = tensor_storage(ctx, qweight, DType::I8, &weight_dims)?;
+    let scale_buffer = tensor_storage(ctx, scales, DType::F32, &[n])?;
+    unsafe {
+        status::check(abi::apxinf_head_int8_quantize(
+            weight_buffer.ptr(),
+            q_buffer.ptr(),
+            scale_buffer.ptr(),
+            n as i64,
+            weight_dims[1] as i64,
+            ctx.stream().handle(),
+        ))
+    }
+}
+
+/// Single-token BF16 activation times per-row INT8 weight `[N, 2048]`,
+/// rescaled by `scales [N]`. Output is rounded to BF16 like the head path.
+pub fn dense_gemv_int8_nk(
+    ctx: &CudaContext,
+    activation: &Tensor,
+    qweight: &Tensor,
+    scales: &Tensor,
+    output: &Tensor,
+) -> Result<()> {
+    let weight_dims = qweight.shape().dims().to_vec();
+    if weight_dims.len() != 2 || weight_dims[1] != 2048 {
+        return Err(invalid("INT8 GEMV requires NK weight [N, 2048]"));
+    }
+    let (n, k) = (weight_dims[0], weight_dims[1]);
+    let activation_dims = activation.shape().dims().to_vec();
+    if activation_dims.iter().product::<usize>() != k {
+        return Err(invalid("INT8 GEMV activation must hold K elements"));
+    }
+    let output_dims = output.shape().dims().to_vec();
+    if output_dims.iter().product::<usize>() != n {
+        return Err(invalid("INT8 GEMV output must hold N elements"));
+    }
+    let activation_buffer = tensor_storage(ctx, activation, DType::BF16, &activation_dims)?;
+    let weight_buffer = tensor_storage(ctx, qweight, DType::I8, &weight_dims)?;
+    let scale_buffer = tensor_storage(ctx, scales, DType::F32, &[n])?;
+    let output_buffer = tensor_storage(ctx, output, DType::BF16, &output_dims)?;
+    unsafe {
+        status::check(abi::apxinf_bf16_int8_gemv_nk(
+            activation_buffer.ptr(),
+            weight_buffer.ptr(),
+            scale_buffer.ptr(),
+            output_buffer.ptr(),
+            n as i64,
+            k as i64,
+            ctx.stream().handle(),
+        ))
+    }
+}
+
 /// Quantize BF16 to E4M3 against a single per-tensor scale.
 ///
 /// The FP8 projections in a ModelOpt checkpoint carry scalar `weight_scale`
