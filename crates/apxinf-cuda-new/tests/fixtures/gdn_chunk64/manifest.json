@@ -1,0 +1,69 @@
+{
+  "source_sha256": "6e0bac4c340c90ece8ecfceb5e7ce461266c76c5ea762546377bbf83dee0d9ce",
+  "transformers": "5.27.1",
+  "torch": "2.11.0a0+a6c236b9fd.nv26.03.45895693",
+  "torch_cuda": "13.2",
+  "gpu": "NVIDIA Thor",
+  "source_function": "torch_chunk_gated_delta_rule",
+  "tokens": 129,
+  "retained_head_patterns": 4,
+  "source_tf32": false,
+  "state_layout": "value,key",
+  "inputs": {
+    "q": {
+      "bytes": 1056768,
+      "sha256": "72d656bfbbad148edc80272da709a296f17630dc248be59105148d16c2045c14"
+    },
+    "k": {
+      "bytes": 1056768,
+      "sha256": "db3f9339f0b7d1e4456d175073d6fc19f4a61dd2f45bf771f232db1ee8cc5ef4"
+    },
+    "v_f32": {
+      "bytes": 2113536,
+      "sha256": "15339eccb060af45855ae4d6167f24e335bdcf441aa00754c5cdbcbc212eb3d9"
+    },
+    "g": {
+      "bytes": 16512,
+      "sha256": "ab86b8535f0c3686bcc1c1d6dd8087355e30101242becdadf8ecac61a81a0361"
+    },
+    "beta": {
+      "bytes": 16512,
+      "sha256": "b400f22f62e737ccc447a614bb2457727ebdd8c1d4b45e42c732360bcde863ef"
+    },
+    "initial": {
+      "bytes": 2097152,
+      "sha256": "4ae54d1ecf784271cc437f19578b8261637cdfa85adc76ac5d70e37b4fe882af"
+    }
+  },
+  "records": [
+    {
+      "profile": "bf16",
+      "fields": {
+        "output.bin": {
+          "bytes": 132096,
+          "sha256": "ac6b56663d64927b94a03c47cd00357329fd2807d6b0013ada40c000bcefa16f"
+        },
+        "state.f32": {
+          "bytes": 262144,
+          "sha256": "9a9271912555928afc2d7283dd9b917486097f5ff20cb2b4e72f683ff8bee2e6"
+        }
+      }
+    },
+    {
+      "profile": "fp16",
+      "fields": {
+        "output.bin": {
+          "bytes": 132096,
+          "sha256": "0c5dd140c29596dfb6ec4709740fcc23805509ce1b54b594d7430c908a6a853b"
+        },
+        "state.f32": {
+          "bytes": 262144,
+          "sha256": "9a9271912555928afc2d7283dd9b917486097f5ff20cb2b4e72f683ff8bee2e6"
+        }
+      }
+    }
+  ],
+  "checkpoint_weights_used": false,
+  "model_quality_accepted": false,
+  "performance_result": false
+}

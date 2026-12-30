@@ -1,0 +1,21 @@
+{
+  "source_sha256": "6e0bac4c340c90ece8ecfceb5e7ce461266c76c5ea762546377bbf83dee0d9ce",
+  "torch_image": "sha256:5b007cd50e065907857db278500dc7a843fcc434c2b350a8d2c80a5d3b336511",
+  "seed": 20261216,
+  "rows": 4,
+  "groups": 4,
+  "cols": 2048,
+  "fixtures": {
+    "fp16": {
+      "bytes": 65536,
+      "sha256": "bf66e6218b6590071e34649bf65d2558f3f9cacde3c4bd3c46f186563b184d45",
+      "upstream_full129_output_sha256": "9f9968089d2a2d38c0102dea9ec1484fd6a51f3d1eb3634ecaf0344684f689fa"
+    },
+    "bf16": {
+      "bytes": 65536,
+      "sha256": "ba14637ef68f328bee30452db063c47510d9e4f077ab1ef60a344092e9847bb6",
+      "upstream_full129_output_sha256": "da4b755238d9645133dbfd5393ee44e263d03e4a3739fa04c99db9c095b26928"
+    }
+  },
+  "checkpoint_mounted": false
+}

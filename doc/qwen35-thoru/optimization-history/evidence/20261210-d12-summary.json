@@ -1,0 +1,526 @@
+{
+  "experiment": "D12",
+  "accepted_at": "2026-12-10T13:08:51.881667+08:00",
+  "baseline_code": "b795e2d0 plus6df15dd3 test-only coverage",
+  "scope": "Thor3 SM11020 CUDA13.2;NVFP4MoE/dynamicFP8KV/defaultMTP3;16384cached+4096input->1024output",
+  "formal": {
+    "positive": true,
+    "baseline_pooled_total_ms": 9236.739543,
+    "candidate_pooled_total_ms": 9095.3168115,
+    "gain_fraction": 0.015310893074512943,
+    "forward_gain": 0.015693532787170117,
+    "reverse_gain": 0.01587730083990846,
+    "bootstrap95_gain_interval": [
+      0.0067426046921730265,
+      0.02692964431351974
+    ],
+    "samples_per_variant": 20,
+    "warmups_per_leg": 2,
+    "medians": {
+      "baseline": {
+        "ttft_ms": 495.54222649999997,
+        "decode_ms": 8745.3810675,
+        "decode_tps": 116.97604335971062,
+        "total_ms": 9236.739543
+      },
+      "candidate": {
+        "ttft_ms": 491.01891050000006,
+        "decode_ms": 8603.035059499998,
+        "decode_tps": 118.9117483238001,
+        "total_ms": 9095.3168115
+      }
+    },
+    "exact_output_MTP_and_recipe_policy_required": true,
+    "comparison": "frozen b795e2d0 combined fastest accepted baseline vs default-enabled D12 product; no cross-version gain addition"
+  },
+  "profile": {
+    "caveat": "Formal native ABBA total_ms establishes E2E gain. Replay metrics and single NSYS pairs explain the mechanism; their timings are not extra benchmark samples. Generic memory throughput is not LPDDR utilization. No overlapping kernel sums used as critical-path fractions.",
+    "baseline": {
+      "ncu": [
+        {
+          "name": "_ZN6apxinf8cuda_new15elementwise_ops51_GLOBAL__N__0a13a363_18_elementwise_ops_cu_7045fa6524argmax_remap_bf16_kernelEPK13__nv_bfloat16jPKjPj",
+          "grid": "(1, 1, 1)",
+          "block": "(256, 1, 1)",
+          "metrics": {
+            "gpu__time_duration.sum": {
+              "value": "371552",
+              "unit": "ns"
+            },
+            "sm__throughput.avg.pct_of_peak_sustained_elapsed": {
+              "value": "0.29",
+              "unit": "%"
+            },
+            "gpu__compute_memory_throughput.avg.pct_of_peak_sustained_elapsed": {
+              "value": "0.13",
+              "unit": "%"
+            },
+            "sm__cycles_elapsed.avg.per_second": {
+              "value": "430989471.19",
+              "unit": "hz"
+            },
+            "gpc__cycles_elapsed.avg.per_second": {
+              "value": "1169720523.64",
+              "unit": "hz"
+            },
+            "launch__registers_per_thread": {
+              "value": "16",
+              "unit": "register/thread"
+            },
+            "launch__shared_mem_per_block": {
+              "value": "1280",
+              "unit": "byte/block"
+            },
+            "smsp__warps_eligible.avg.per_cycle_active": {
+              "value": "0.06",
+              "unit": "warp"
+            },
+            "smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio": {
+              "value": "27.68",
+              "unit": "inst"
+            },
+            "smsp__average_warps_issue_stalled_wait_per_issue_active.ratio": {
+              "value": "3.76",
+              "unit": "inst"
+            },
+            "smsp__inst_executed.sum": {
+              "value": "37617",
+              "unit": "inst"
+            },
+            "lts__t_sector_hit_rate.pct": {
+              "value": "86.95",
+              "unit": "%"
+            }
+          }
+        }
+      ],
+      "nsys": {
+        "kernels": 530716,
+        "selection_families": {
+          "apxinf::cuda_new::elementwise_ops::<unnamed>::argmax_remap_bf16_kernel(const __nv_bfloat16 *, unsigned int, const unsigned int *, unsigned int *)": {
+            "count": 1014,
+            "sum_ms": 102.268192,
+            "median_us": 100.736,
+            "grids": {
+              "(1, 1, 1)": 1014
+            }
+          }
+        },
+        "selection_joined_span_sum_ms": 102.268192,
+        "selection_joined_span_median_us": 100.736,
+        "activity_span_ms": 9126.065536,
+        "activity_union_ms": 8287.982505,
+        "activity_gaps_ms": 838.083031,
+        "top_kernel_sums_diagnostic_only": [
+          {
+            "kernel": "kernel_cutlass_kernel_blockscaled_contiguous_gather_grouped_gemm_act_fusionBlockScaledContiguousGatherGroupedGemmKernel_object_at__TiledMMA_ThrLayoutVMNK11110000_PermutationMNK____MMAAtom_0",
+            "count": 13760,
+            "sum_ms": 1788.566891
+          },
+          {
+            "kernel": "void cutlass::device_kernel<cutlass::gemm::kernel::GemmUniversal<cute::tuple<int, int, int, int>, cutlass::gemm::collective::CollectiveMma<cutlass::gemm::MainloopSm100TmaUmmaWarpSpecializedBlockScaled<(int)5, (int)2, (int)2, cute::tuple<cute::C<(int)1>, cute::C<(int)1>, cute::C<(int)1>>>, cute::tuple<cute::C<(int)128>, cute::C<(int)128>, cute::C<(int)256>>, cute::tuple<cutlass::float_e2m1_t, cutlass::float_ue4m3_t>, cute::tuple<cute::tuple<long, cute::C<(int)1>, long>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::C<(int)1>, int>>, cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)0>, cute::C<(int)1>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, int>>>>, cute::tuple<cutlass::float_e2m1_t, cutlass::float_ue4m3_t>, cute::tuple<cute::tuple<long, cute::C<(int)1>, long>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::C<(int)1>, int>>, cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)0>, cute::C<(int)1>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, int>>>>, cute::TiledMMA<cute::MMA_Atom<cute::SM100_MMA_MXF4_SS<cutlass::float_e2m1_t, cutlass::float_e2m1_t, float, cutlass::float_ue4m3_t, (int)128, (int)128, (int)16, (cute::UMMA::Major)0, (cute::UMMA::Major)0, (cute::UMMA::ScaleIn)0, (cute::UMMA::ScaleIn)0>>, cute::Layout<cute::tuple<cute::C<(int)1>, cute::C<(int)1>, cute::C<(int)1>>, cute::tuple<cute::C<(int)0>, cute::C<(int)0>, cute::C<(int)0>>>, cute::tuple<cute::Underscore, cute::Underscore, cute::Underscore>>, cute::tuple<cute::SM90_TMA_LOAD, cute::SM90_TMA_LOAD>, cute::tuple<cute::ComposedLayout<cute::Swizzle<(int)3, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)4>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)256>>, cute::tuple<cute::C<(int)256>, cute::C<(int)1>>>>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, cute::C<(int)1>>, cute::tuple<cute::C<(int)16>, cute::C<(int)4>>>, cute::C<(int)1>, cute::tuple<cute::C<(int)1>, cute::C<(int)4>>>, cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, cute::C<(int)1>>>, cute::C<(int)0>, cute::tuple<cute::C<(int)4>, cute::C<(int)512>>>>>, void, cute::identity, cute::tuple<cute::SM90_TMA_LOAD, cute::SM90_TMA_LOAD>, cute::tuple<cute::ComposedLayout<cute::Swizzle<(int)3, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)4>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)256>>, cute::tuple<cute::C<(int)256>, cute::C<(int)1>>>>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, cute::C<(int)1>>, cute::tuple<cute::C<(int)16>, cute::C<(int)4>>>, cute::C<(int)1>, cute::tuple<cute::C<(int)1>, cute::C<(int)4>>>, cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, cute::C<(int)1>>>, cute::C<(int)0>, cute::tuple<cute::C<(int)4>, cute::C<(int)512>>>>>, void, cute::identity>, cutlass::epilogue::collective::CollectiveEpilogue<cutlass::epilogue::Sm100TmaWarpSpecialized<(int)4, (int)2, (int)32, (bool)0, (bool)1>, cute::tuple<cute::C<(int)128>, cute::C<(int)128>, cute::C<(int)256>>, cute::tuple<cute::Layout<cute::C<(int)128>, cute::C<(int)1>>, cute::Layout<cute::C<(int)32>, cute::C<(int)1>>>, void, cute::tuple<long, cute::C<(int)1>, long>, cutlass::bfloat16_t, cute::tuple<long, cute::C<(int)1>, long>, cutlass::epilogue::fusion::FusionCallbacks<cutlass::epilogue::Sm100TmaWarpSpecialized<(int)4, (int)2, (int)32, (bool)0, (bool)1>, cutlass::epilogue::fusion::LinearCombination<cutlass::bfloat16_t, float, void, float, (cutlass::FloatRoundStyle)2>, cute::tuple<cute::C<(int)128>, cute::C<(int)128>, cute::C<(int)256>>, cute::tuple<cute::Layout<cute::C<(int)128>, cute::C<(int)1>>, cute::Layout<cute::C<(int)32>, cute::C<(int)1>>>, >, cute::SM100::TMEM::LOAD::SM100_TMEM_LOAD_32dp32b32x, cute::SM90_TMA_LOAD, cute::ComposedLayout<cute::Swizzle<(int)2, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)16>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)32>>, cute::tuple<cute::C<(int)32>, cute::C<(int)1>>>>, cute::AutoVectorizingCopyWithAssumedAlignment<(int)128>, cute::SM90_TMA_STORE, cute::ComposedLayout<cute::Swizzle<(int)2, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)16>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)32>>, cute::tuple<cute::C<(int)32>, cute::C<(int)1>>>>, cute::AutoVectorizingCopyWithAssumedAlignment<(int)128>, cute::AutoVectorizingCopyWithAssumedAlignment<(int)128>>, void, void>>(T1::Params)",
+            "count": 27520,
+            "sum_ms": 1093.886938
+          },
+          {
+            "kernel": "nvjet_sm110_qqtst_256x8_128x6_4x1f_v_bz_NNT",
+            "count": 13760,
+            "sum_ms": 915.135111
+          },
+          {
+            "kernel": "kernel_cutlass_kernel_blockscaled_contiguous_grouped_gemm_finalize_fusionSm100BlockScaledContiguousGroupedGemmFinalizeFusionKernel_object_at__TiledMMA_ThrLayoutVMNK11110000_PermutationMNK_0",
+            "count": 13760,
+            "sum_ms": 794.006129
+          },
+          {
+            "kernel": "void apxinf::cuda_new::qwen35_launch::<unnamed>::dynamic_mr_kernel<(int)256, (int)4, (bool)0>(const __nv_bfloat16 *, const __nv_fp8_e4m3 *, const __nv_fp8_e4m3 *, const float *, const float *, float *, float *, float *, int, int)",
+            "count": 3440,
+            "sum_ms": 634.025664
+          },
+          {
+            "kernel": "void apxinf::cuda_new::mlp_ops::<unnamed>::nvfp4_a16_blackwell_gemv_bf16<(int)1, (int)32>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int)",
+            "count": 1014,
+            "sum_ms": 591.871808
+          },
+          {
+            "kernel": "nvjet_sm110_qqtst_64x8_128x16_4x1f_v_bz_NNT",
+            "count": 13760,
+            "sum_ms": 474.405378
+          },
+          {
+            "kernel": "void apxinf::cuda_new::mlp_ops::<unnamed>::nvfp4_a16_blackwell_wmma_bf16<(int)4, (int)128, (int)32>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int, int)",
+            "count": 344,
+            "sum_ms": 441.725536
+          },
+          {
+            "kernel": "apxinf::cuda_new::mlp_ops::<unnamed>::swiglu_split_kernel(const __nv_bfloat16 *, const __nv_bfloat16 *, __nv_bfloat16 *, long long)",
+            "count": 13760,
+            "sum_ms": 440.7288
+          },
+          {
+            "kernel": "nvjet_sm110_qqtst_128x8_128x12_4x1f_v_bz_NNT",
+            "count": 10320,
+            "sum_ms": 362.537632
+          },
+          {
+            "kernel": "void cutlass::device_kernel<cutlass::gemm::kernel::GemmUniversal<cute::tuple<int, int, int, int>, cutlass::gemm::collective::CollectiveMma<cutlass::gemm::MainloopSm100TmaUmmaWarpSpecializedBlockScaled<(int)11, (int)2, (int)2, cute::tuple<cute::C<(int)1>, cute::C<(int)1>, cute::C<(int)1>>>, cute::tuple<cute::C<(int)128>, cute::C<(int)128>, cute::C<(int)128>>, cute::tuple<cutlass::float_e2m1_t, cutlass::float_ue4m3_t>, cute::tuple<cute::tuple<long, cute::C<(int)1>, long>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::C<(int)1>, int>>, cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)0>, cute::C<(int)1>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, int>>>>, cute::tuple<cutlass::float_e2m1_t, cutlass::float_ue4m3_t>, cute::tuple<cute::tuple<long, cute::C<(int)1>, long>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::C<(int)1>, int>>, cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)0>, cute::C<(int)1>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, int>>>>, cute::TiledMMA<cute::MMA_Atom<cute::SM100_MMA_MXF4_SS<cutlass::float_e2m1_t, cutlass::float_e2m1_t, float, cutlass::float_ue4m3_t, (int)128, (int)128, (int)16, (cute::UMMA::Major)0, (cute::UMMA::Major)0, (cute::UMMA::ScaleIn)0, (cute::UMMA::ScaleIn)0>>, cute::Layout<cute::tuple<cute::C<(int)1>, cute::C<(int)1>, cute::C<(int)1>>, cute::tuple<cute::C<(int)0>, cute::C<(int)0>, cute::C<(int)0>>>, cute::tuple<cute::Underscore, cute::Underscore, cute::Underscore>>, cute::tuple<cute::SM90_TMA_LOAD, cute::SM90_TMA_LOAD>, cute::tuple<cute::ComposedLayout<cute::Swizzle<(int)2, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)4>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)128>>, cute::tuple<cute::C<(int)128>, cute::C<(int)1>>>>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, cute::C<(int)1>>, cute::tuple<cute::C<(int)16>, cute::C<(int)4>>>, cute::C<(int)1>, cute::tuple<cute::C<(int)1>, cute::C<(int)2>>>, cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, cute::C<(int)1>>>, cute::C<(int)0>, cute::tuple<cute::C<(int)4>, cute::C<(int)512>>>>>, void, cute::identity, cute::tuple<cute::SM90_TMA_LOAD, cute::SM90_TMA_LOAD>, cute::tuple<cute::ComposedLayout<cute::Swizzle<(int)2, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)4>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)128>>, cute::tuple<cute::C<(int)128>, cute::C<(int)1>>>>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, cute::C<(int)1>>, cute::tuple<cute::C<(int)16>, cute::C<(int)4>>>, cute::C<(int)1>, cute::tuple<cute::C<(int)1>, cute::C<(int)2>>>, cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, cute::C<(int)1>>>, cute::C<(int)0>, cute::tuple<cute::C<(int)4>, cute::C<(int)512>>>>>, void, cute::identity>, cutlass::epilogue::collective::CollectiveEpilogue<cutlass::epilogue::Sm100TmaWarpSpecialized<(int)4, (int)2, (int)32, (bool)0, (bool)1>, cute::tuple<cute::C<(int)128>, cute::C<(int)128>, cute::C<(int)128>>, cute::tuple<cute::Layout<cute::C<(int)128>, cute::C<(int)1>>, cute::Layout<cute::C<(int)32>, cute::C<(int)1>>>, void, cute::tuple<long, cute::C<(int)1>, long>, cutlass::bfloat16_t, cute::tuple<long, cute::C<(int)1>, long>, cutlass::epilogue::fusion::FusionCallbacks<cutlass::epilogue::Sm100TmaWarpSpecialized<(int)4, (int)2, (int)32, (bool)0, (bool)1>, cutlass::epilogue::fusion::LinearCombination<cutlass::bfloat16_t, float, void, float, (cutlass::FloatRoundStyle)2>, cute::tuple<cute::C<(int)128>, cute::C<(int)128>, cute::C<(int)128>>, cute::tuple<cute::Layout<cute::C<(int)128>, cute::C<(int)1>>, cute::Layout<cute::C<(int)32>, cute::C<(int)1>>>, >, cute::SM100::TMEM::LOAD::SM100_TMEM_LOAD_32dp32b32x, cute::SM90_TMA_LOAD, cute::ComposedLayout<cute::Swizzle<(int)2, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)16>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)32>>, cute::tuple<cute::C<(int)32>, cute::C<(int)1>>>>, cute::AutoVectorizingCopyWithAssumedAlignment<(int)128>, cute::SM90_TMA_STORE, cute::ComposedLayout<cute::Swizzle<(int)2, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)16>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)32>>, cute::tuple<cute::C<(int)32>, cute::C<(int)1>>>>, cute::AutoVectorizingCopyWithAssumedAlignment<(int)128>, cute::AutoVectorizingCopyWithAssumedAlignment<(int)128>>, void, void>>(T1::Params)",
+            "count": 13760,
+            "sum_ms": 342.978039
+          },
+          {
+            "kernel": "void apxinf::cuda_new::gdn_ops::<unnamed>::recurrent_verify_kernel<(bool)1, (bool)1>(float *, const float *, const __nv_bfloat16 *, const __nv_bfloat16 *, const __nv_bfloat16 *, const float *, const float *, __nv_bfloat16 *, float *, int, int, int, int, int, int, int, int)",
+            "count": 10320,
+            "sum_ms": 281.024483
+          },
+          {
+            "kernel": "kernel_cutlass_kernel_grouped_gemm_blackwellF16MoeGroupedGemmBlackwell_object_at__TiledMMA_ThrLayoutVMNK11110000_PermutationMNK____MMAAtom_ThrID10_ShapeMNK6412816_TVLayoutA1641664164_TVLa_0",
+            "count": 2064,
+            "sum_ms": 218.363712
+          },
+          {
+            "kernel": "std::enable_if<!T7, void>::type internal::gemvx::kernel<int, int, __nv_bfloat16, float, float, float, (bool)0, (bool)1, (bool)1, (bool)0, (int)6, (bool)0, cublasGemvParamsEx<int, cublasGemvTensorStridedBatched<const __nv_bfloat16>, cublasGemvTensorStridedBatched<const float>, cublasGemvTensorStridedBatched<float>, float>>(T13)",
+            "count": 13760,
+            "sum_ms": 160.244127
+          },
+          {
+            "kernel": "nvjet_sm110_tst_128x8_64x12_4x1_v_bz_NNT",
+            "count": 2231,
+            "sum_ms": 143.128128
+          }
+        ]
+      }
+    },
+    "candidate": {
+      "ncu": [
+        {
+          "name": "_ZN6apxinf8cuda_new15elementwise_ops51_GLOBAL__N__0a13a363_18_elementwise_ops_cu_7045fa6514remap_parallel14partial_kernelEPK13__nv_bfloat16jP5uint2",
+          "grid": "(17, 1, 1)",
+          "block": "(256, 1, 1)",
+          "metrics": {
+            "gpu__time_duration.sum": {
+              "value": "10880",
+              "unit": "ns"
+            },
+            "sm__throughput.avg.pct_of_peak_sustained_elapsed": {
+              "value": "7.54",
+              "unit": "%"
+            },
+            "gpu__compute_memory_throughput.avg.pct_of_peak_sustained_elapsed": {
+              "value": "4.33",
+              "unit": "%"
+            },
+            "sm__cycles_elapsed.avg.per_second": {
+              "value": "479944852.94",
+              "unit": "hz"
+            },
+            "gpc__cycles_elapsed.avg.per_second": {
+              "value": "1159466911.76",
+              "unit": "hz"
+            },
+            "launch__registers_per_thread": {
+              "value": "30",
+              "unit": "register/thread"
+            },
+            "launch__shared_mem_per_block": {
+              "value": "1024",
+              "unit": "byte/block"
+            },
+            "smsp__warps_eligible.avg.per_cycle_active": {
+              "value": "0.28",
+              "unit": "warp"
+            },
+            "smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio": {
+              "value": "4.38",
+              "unit": "inst"
+            },
+            "smsp__average_warps_issue_stalled_wait_per_issue_active.ratio": {
+              "value": "1.69",
+              "unit": "inst"
+            },
+            "smsp__inst_executed.sum": {
+              "value": "29812",
+              "unit": "inst"
+            },
+            "lts__t_sector_hit_rate.pct": {
+              "value": "95.73",
+              "unit": "%"
+            }
+          }
+        },
+        {
+          "name": "_ZN6apxinf8cuda_new15elementwise_ops51_GLOBAL__N__0a13a363_18_elementwise_ops_cu_7045fa6514remap_parallel13finish_kernelEPK5uint2jPKjPj",
+          "grid": "(1, 1, 1)",
+          "block": "(256, 1, 1)",
+          "metrics": {
+            "gpu__time_duration.sum": {
+              "value": "12960",
+              "unit": "ns"
+            },
+            "sm__throughput.avg.pct_of_peak_sustained_elapsed": {
+              "value": "0.40",
+              "unit": "%"
+            },
+            "gpu__compute_memory_throughput.avg.pct_of_peak_sustained_elapsed": {
+              "value": "0.43",
+              "unit": "%"
+            },
+            "sm__cycles_elapsed.avg.per_second": {
+              "value": "395879629.63",
+              "unit": "hz"
+            },
+            "gpc__cycles_elapsed.avg.per_second": {
+              "value": "1162988683.13",
+              "unit": "hz"
+            },
+            "launch__registers_per_thread": {
+              "value": "40",
+              "unit": "register/thread"
+            },
+            "launch__shared_mem_per_block": {
+              "value": "1088",
+              "unit": "byte/block"
+            },
+            "smsp__warps_eligible.avg.per_cycle_active": {
+              "value": "0.29",
+              "unit": "warp"
+            },
+            "smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio": {
+              "value": "2.86",
+              "unit": "inst"
+            },
+            "smsp__average_warps_issue_stalled_wait_per_issue_active.ratio": {
+              "value": "2.01",
+              "unit": "inst"
+            },
+            "smsp__inst_executed.sum": {
+              "value": "1530",
+              "unit": "inst"
+            },
+            "lts__t_sector_hit_rate.pct": {
+              "value": "81.16",
+              "unit": "%"
+            }
+          }
+        }
+      ],
+      "nsys": {
+        "kernels": 531730,
+        "selection_families": {
+          "apxinf::cuda_new::elementwise_ops::<unnamed>::remap_parallel::finish_kernel(const uint2 *, unsigned int, const unsigned int *, unsigned int *)": {
+            "count": 1014,
+            "sum_ms": 2.67776,
+            "median_us": 2.464,
+            "grids": {
+              "(1, 1, 1)": 1014
+            }
+          },
+          "apxinf::cuda_new::elementwise_ops::<unnamed>::remap_parallel::partial_kernel(const __nv_bfloat16 *, unsigned int, uint2 *)": {
+            "count": 1014,
+            "sum_ms": 2.202464,
+            "median_us": 2.016,
+            "grids": {
+              "(17, 1, 1)": 1014
+            }
+          }
+        },
+        "selection_joined_span_sum_ms": 5.171328,
+        "selection_joined_span_median_us": 4.864,
+        "activity_span_ms": 8982.14864,
+        "activity_union_ms": 8205.92516,
+        "activity_gaps_ms": 776.22348,
+        "top_kernel_sums_diagnostic_only": [
+          {
+            "kernel": "kernel_cutlass_kernel_blockscaled_contiguous_gather_grouped_gemm_act_fusionBlockScaledContiguousGatherGroupedGemmKernel_object_at__TiledMMA_ThrLayoutVMNK11110000_PermutationMNK____MMAAtom_0",
+            "count": 13760,
+            "sum_ms": 1798.4356
+          },
+          {
+            "kernel": "void cutlass::device_kernel<cutlass::gemm::kernel::GemmUniversal<cute::tuple<int, int, int, int>, cutlass::gemm::collective::CollectiveMma<cutlass::gemm::MainloopSm100TmaUmmaWarpSpecializedBlockScaled<(int)5, (int)2, (int)2, cute::tuple<cute::C<(int)1>, cute::C<(int)1>, cute::C<(int)1>>>, cute::tuple<cute::C<(int)128>, cute::C<(int)128>, cute::C<(int)256>>, cute::tuple<cutlass::float_e2m1_t, cutlass::float_ue4m3_t>, cute::tuple<cute::tuple<long, cute::C<(int)1>, long>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::C<(int)1>, int>>, cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)0>, cute::C<(int)1>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, int>>>>, cute::tuple<cutlass::float_e2m1_t, cutlass::float_ue4m3_t>, cute::tuple<cute::tuple<long, cute::C<(int)1>, long>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::C<(int)1>, int>>, cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)0>, cute::C<(int)1>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, int>>>>, cute::TiledMMA<cute::MMA_Atom<cute::SM100_MMA_MXF4_SS<cutlass::float_e2m1_t, cutlass::float_e2m1_t, float, cutlass::float_ue4m3_t, (int)128, (int)128, (int)16, (cute::UMMA::Major)0, (cute::UMMA::Major)0, (cute::UMMA::ScaleIn)0, (cute::UMMA::ScaleIn)0>>, cute::Layout<cute::tuple<cute::C<(int)1>, cute::C<(int)1>, cute::C<(int)1>>, cute::tuple<cute::C<(int)0>, cute::C<(int)0>, cute::C<(int)0>>>, cute::tuple<cute::Underscore, cute::Underscore, cute::Underscore>>, cute::tuple<cute::SM90_TMA_LOAD, cute::SM90_TMA_LOAD>, cute::tuple<cute::ComposedLayout<cute::Swizzle<(int)3, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)4>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)256>>, cute::tuple<cute::C<(int)256>, cute::C<(int)1>>>>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, cute::C<(int)1>>, cute::tuple<cute::C<(int)16>, cute::C<(int)4>>>, cute::C<(int)1>, cute::tuple<cute::C<(int)1>, cute::C<(int)4>>>, cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, cute::C<(int)1>>>, cute::C<(int)0>, cute::tuple<cute::C<(int)4>, cute::C<(int)512>>>>>, void, cute::identity, cute::tuple<cute::SM90_TMA_LOAD, cute::SM90_TMA_LOAD>, cute::tuple<cute::ComposedLayout<cute::Swizzle<(int)3, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)4>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)256>>, cute::tuple<cute::C<(int)256>, cute::C<(int)1>>>>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, cute::C<(int)1>>, cute::tuple<cute::C<(int)16>, cute::C<(int)4>>>, cute::C<(int)1>, cute::tuple<cute::C<(int)1>, cute::C<(int)4>>>, cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, cute::C<(int)1>>>, cute::C<(int)0>, cute::tuple<cute::C<(int)4>, cute::C<(int)512>>>>>, void, cute::identity>, cutlass::epilogue::collective::CollectiveEpilogue<cutlass::epilogue::Sm100TmaWarpSpecialized<(int)4, (int)2, (int)32, (bool)0, (bool)1>, cute::tuple<cute::C<(int)128>, cute::C<(int)128>, cute::C<(int)256>>, cute::tuple<cute::Layout<cute::C<(int)128>, cute::C<(int)1>>, cute::Layout<cute::C<(int)32>, cute::C<(int)1>>>, void, cute::tuple<long, cute::C<(int)1>, long>, cutlass::bfloat16_t, cute::tuple<long, cute::C<(int)1>, long>, cutlass::epilogue::fusion::FusionCallbacks<cutlass::epilogue::Sm100TmaWarpSpecialized<(int)4, (int)2, (int)32, (bool)0, (bool)1>, cutlass::epilogue::fusion::LinearCombination<cutlass::bfloat16_t, float, void, float, (cutlass::FloatRoundStyle)2>, cute::tuple<cute::C<(int)128>, cute::C<(int)128>, cute::C<(int)256>>, cute::tuple<cute::Layout<cute::C<(int)128>, cute::C<(int)1>>, cute::Layout<cute::C<(int)32>, cute::C<(int)1>>>, >, cute::SM100::TMEM::LOAD::SM100_TMEM_LOAD_32dp32b32x, cute::SM90_TMA_LOAD, cute::ComposedLayout<cute::Swizzle<(int)2, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)16>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)32>>, cute::tuple<cute::C<(int)32>, cute::C<(int)1>>>>, cute::AutoVectorizingCopyWithAssumedAlignment<(int)128>, cute::SM90_TMA_STORE, cute::ComposedLayout<cute::Swizzle<(int)2, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)16>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)32>>, cute::tuple<cute::C<(int)32>, cute::C<(int)1>>>>, cute::AutoVectorizingCopyWithAssumedAlignment<(int)128>, cute::AutoVectorizingCopyWithAssumedAlignment<(int)128>>, void, void>>(T1::Params)",
+            "count": 27520,
+            "sum_ms": 1080.072024
+          },
+          {
+            "kernel": "nvjet_sm110_qqtst_256x8_128x6_4x1f_v_bz_NNT",
+            "count": 13760,
+            "sum_ms": 917.906221
+          },
+          {
+            "kernel": "kernel_cutlass_kernel_blockscaled_contiguous_grouped_gemm_finalize_fusionSm100BlockScaledContiguousGroupedGemmFinalizeFusionKernel_object_at__TiledMMA_ThrLayoutVMNK11110000_PermutationMNK_0",
+            "count": 13760,
+            "sum_ms": 791.076332
+          },
+          {
+            "kernel": "void apxinf::cuda_new::qwen35_launch::<unnamed>::dynamic_mr_kernel<(int)256, (int)4, (bool)0>(const __nv_bfloat16 *, const __nv_fp8_e4m3 *, const __nv_fp8_e4m3 *, const float *, const float *, float *, float *, float *, int, int)",
+            "count": 3440,
+            "sum_ms": 634.521536
+          },
+          {
+            "kernel": "void apxinf::cuda_new::mlp_ops::<unnamed>::nvfp4_a16_blackwell_gemv_bf16<(int)1, (int)32>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int)",
+            "count": 1014,
+            "sum_ms": 596.584224
+          },
+          {
+            "kernel": "nvjet_sm110_qqtst_64x8_128x16_4x1f_v_bz_NNT",
+            "count": 13760,
+            "sum_ms": 474.137588
+          },
+          {
+            "kernel": "apxinf::cuda_new::mlp_ops::<unnamed>::swiglu_split_kernel(const __nv_bfloat16 *, const __nv_bfloat16 *, __nv_bfloat16 *, long long)",
+            "count": 13760,
+            "sum_ms": 445.261184
+          },
+          {
+            "kernel": "void apxinf::cuda_new::mlp_ops::<unnamed>::nvfp4_a16_blackwell_wmma_bf16<(int)4, (int)128, (int)32>(const __nv_bfloat16 *, const unsigned char *, const unsigned char *, const float *, __nv_bfloat16 *, int, int)",
+            "count": 344,
+            "sum_ms": 442.86944
+          },
+          {
+            "kernel": "nvjet_sm110_qqtst_128x8_128x12_4x1f_v_bz_NNT",
+            "count": 10320,
+            "sum_ms": 364.050528
+          },
+          {
+            "kernel": "void cutlass::device_kernel<cutlass::gemm::kernel::GemmUniversal<cute::tuple<int, int, int, int>, cutlass::gemm::collective::CollectiveMma<cutlass::gemm::MainloopSm100TmaUmmaWarpSpecializedBlockScaled<(int)11, (int)2, (int)2, cute::tuple<cute::C<(int)1>, cute::C<(int)1>, cute::C<(int)1>>>, cute::tuple<cute::C<(int)128>, cute::C<(int)128>, cute::C<(int)128>>, cute::tuple<cutlass::float_e2m1_t, cutlass::float_ue4m3_t>, cute::tuple<cute::tuple<long, cute::C<(int)1>, long>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::C<(int)1>, int>>, cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)0>, cute::C<(int)1>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, int>>>>, cute::tuple<cutlass::float_e2m1_t, cutlass::float_ue4m3_t>, cute::tuple<cute::tuple<long, cute::C<(int)1>, long>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::C<(int)1>, int>>, cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, int>, cute::tuple<cute::tuple<cute::C<(int)0>, cute::C<(int)1>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, int>>>>, cute::TiledMMA<cute::MMA_Atom<cute::SM100_MMA_MXF4_SS<cutlass::float_e2m1_t, cutlass::float_e2m1_t, float, cutlass::float_ue4m3_t, (int)128, (int)128, (int)16, (cute::UMMA::Major)0, (cute::UMMA::Major)0, (cute::UMMA::ScaleIn)0, (cute::UMMA::ScaleIn)0>>, cute::Layout<cute::tuple<cute::C<(int)1>, cute::C<(int)1>, cute::C<(int)1>>, cute::tuple<cute::C<(int)0>, cute::C<(int)0>, cute::C<(int)0>>>, cute::tuple<cute::Underscore, cute::Underscore, cute::Underscore>>, cute::tuple<cute::SM90_TMA_LOAD, cute::SM90_TMA_LOAD>, cute::tuple<cute::ComposedLayout<cute::Swizzle<(int)2, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)4>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)128>>, cute::tuple<cute::C<(int)128>, cute::C<(int)1>>>>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, cute::C<(int)1>>, cute::tuple<cute::C<(int)16>, cute::C<(int)4>>>, cute::C<(int)1>, cute::tuple<cute::C<(int)1>, cute::C<(int)2>>>, cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, cute::C<(int)1>>>, cute::C<(int)0>, cute::tuple<cute::C<(int)4>, cute::C<(int)512>>>>>, void, cute::identity, cute::tuple<cute::SM90_TMA_LOAD, cute::SM90_TMA_LOAD>, cute::tuple<cute::ComposedLayout<cute::Swizzle<(int)2, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)4>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)128>>, cute::tuple<cute::C<(int)128>, cute::C<(int)1>>>>, cute::Layout<cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)32>, cute::C<(int)4>>, cute::C<(int)1>>, cute::tuple<cute::C<(int)16>, cute::C<(int)4>>>, cute::C<(int)1>, cute::tuple<cute::C<(int)1>, cute::C<(int)2>>>, cute::tuple<cute::tuple<cute::tuple<cute::tuple<cute::C<(int)16>, cute::C<(int)4>>, cute::C<(int)512>>, cute::tuple<cute::C<(int)0>, cute::C<(int)1>>>, cute::C<(int)0>, cute::tuple<cute::C<(int)4>, cute::C<(int)512>>>>>, void, cute::identity>, cutlass::epilogue::collective::CollectiveEpilogue<cutlass::epilogue::Sm100TmaWarpSpecialized<(int)4, (int)2, (int)32, (bool)0, (bool)1>, cute::tuple<cute::C<(int)128>, cute::C<(int)128>, cute::C<(int)128>>, cute::tuple<cute::Layout<cute::C<(int)128>, cute::C<(int)1>>, cute::Layout<cute::C<(int)32>, cute::C<(int)1>>>, void, cute::tuple<long, cute::C<(int)1>, long>, cutlass::bfloat16_t, cute::tuple<long, cute::C<(int)1>, long>, cutlass::epilogue::fusion::FusionCallbacks<cutlass::epilogue::Sm100TmaWarpSpecialized<(int)4, (int)2, (int)32, (bool)0, (bool)1>, cutlass::epilogue::fusion::LinearCombination<cutlass::bfloat16_t, float, void, float, (cutlass::FloatRoundStyle)2>, cute::tuple<cute::C<(int)128>, cute::C<(int)128>, cute::C<(int)128>>, cute::tuple<cute::Layout<cute::C<(int)128>, cute::C<(int)1>>, cute::Layout<cute::C<(int)32>, cute::C<(int)1>>>, >, cute::SM100::TMEM::LOAD::SM100_TMEM_LOAD_32dp32b32x, cute::SM90_TMA_LOAD, cute::ComposedLayout<cute::Swizzle<(int)2, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)16>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)32>>, cute::tuple<cute::C<(int)32>, cute::C<(int)1>>>>, cute::AutoVectorizingCopyWithAssumedAlignment<(int)128>, cute::SM90_TMA_STORE, cute::ComposedLayout<cute::Swizzle<(int)2, (int)4, (int)3>, cute::smem_ptr_flag_bits<(int)16>, cute::Layout<cute::tuple<cute::C<(int)8>, cute::C<(int)32>>, cute::tuple<cute::C<(int)32>, cute::C<(int)1>>>>, cute::AutoVectorizingCopyWithAssumedAlignment<(int)128>, cute::AutoVectorizingCopyWithAssumedAlignment<(int)128>>, void, void>>(T1::Params)",
+            "count": 13760,
+            "sum_ms": 350.511886
+          },
+          {
+            "kernel": "void apxinf::cuda_new::gdn_ops::<unnamed>::recurrent_verify_kernel<(bool)1, (bool)1>(float *, const float *, const __nv_bfloat16 *, const __nv_bfloat16 *, const __nv_bfloat16 *, const float *, const float *, __nv_bfloat16 *, float *, int, int, int, int, int, int, int, int)",
+            "count": 10320,
+            "sum_ms": 280.287752
+          },
+          {
+            "kernel": "kernel_cutlass_kernel_grouped_gemm_blackwellF16MoeGroupedGemmBlackwell_object_at__TiledMMA_ThrLayoutVMNK11110000_PermutationMNK____MMAAtom_ThrID10_ShapeMNK6412816_TVLayoutA1641664164_TVLa_0",
+            "count": 2064,
+            "sum_ms": 216.339488
+          },
+          {
+            "kernel": "std::enable_if<!T7, void>::type internal::gemvx::kernel<int, int, __nv_bfloat16, float, float, float, (bool)0, (bool)1, (bool)1, (bool)0, (int)6, (bool)0, cublasGemvParamsEx<int, cublasGemvTensorStridedBatched<const __nv_bfloat16>, cublasGemvTensorStridedBatched<const float>, cublasGemvTensorStridedBatched<float>, float>>(T13)",
+            "count": 13760,
+            "sum_ms": 152.40063
+          },
+          {
+            "kernel": "nvjet_sm110_tst_128x8_64x12_4x1_v_bz_NNT",
+            "count": 2231,
+            "sum_ms": 143.493696
+          }
+        ]
+      }
+    },
+    "unchanged_other_kernel_launch_counts": true,
+    "formal": {
+      "positive": true,
+      "baseline_pooled_total_ms": 9236.739543,
+      "candidate_pooled_total_ms": 9095.3168115,
+      "gain_fraction": 0.015310893074512943,
+      "forward_gain": 0.015693532787170117,
+      "reverse_gain": 0.01587730083990846,
+      "bootstrap95_gain_interval": [
+        0.0067426046921730265,
+        0.02692964431351974
+      ],
+      "samples_per_variant": 20,
+      "warmups_per_leg": 2,
+      "medians": {
+        "baseline": {
+          "ttft_ms": 495.54222649999997,
+          "decode_ms": 8745.3810675,
+          "decode_tps": 116.97604335971062,
+          "total_ms": 9236.739543
+        },
+        "candidate": {
+          "ttft_ms": 491.01891050000006,
+          "decode_ms": 8603.035059499998,
+          "decode_tps": 118.9117483238001,
+          "total_ms": 9095.3168115
+        }
+      },
+      "exact_output_MTP_and_recipe_policy_required": true,
+      "comparison": "frozen b795e2d0 combined fastest accepted baseline vs default-enabled D12 product; no cross-version gain addition"
+    },
+    "selection_joined_span_reduction_ms": 97.096864
+  },
+  "product_sources": [
+    {
+      "path": "crates/apxinf-cuda-new/native/kernels/custom/elementwise_ops.cu",
+      "before": "ce8baef5cdc2a1bdff990720dd588ba2299238d8ad1c5b6e42050092aa722e58",
+      "sha256": "cca235cb582918762aefbe1f1d5ad05fc8a4173789e21d3d59ed5edeec7f286e",
+      "actual_before": "ce8baef5cdc2a1bdff990720dd588ba2299238d8ad1c5b6e42050092aa722e58"
+    },
+    {
+      "path": "crates/apxinf-cuda-new/native/kernels/custom/elementwise_ops.h",
+      "before": "fe35962b1ebfd2064fedc6520413caa3f8575ad347e9d73bf944dcb18a8a0fd2",
+      "sha256": "043200ccd7864f7dcda1f3b1c35859a9ce92d5715ad9679e1dc2ef2f50e82cf3",
+      "actual_before": "fe35962b1ebfd2064fedc6520413caa3f8575ad347e9d73bf944dcb18a8a0fd2"
+    },
+    {
+      "path": "crates/apxinf-cuda-new/native/adapters/elementwise/ops.cpp",
+      "before": "3e986c9cbc7ca5171f25e170316b3e6dec5eba88eb69ebd5d44a0f89dcab2238",
+      "sha256": "1fbdd81dd56d004beb8ab512f7e74cb3b78377e841e93aadad5eda2cf1313043",
+      "actual_before": "3e986c9cbc7ca5171f25e170316b3e6dec5eba88eb69ebd5d44a0f89dcab2238"
+    },
+    {
+      "path": "crates/apxinf-cuda-new/native/include/apxinf_cuda/elementwise.h",
+      "before": "4620f90148a56b21178ac4af4fb8d356f2af03cadddc00c5051324895a9058cb",
+      "sha256": "4620f90148a56b21178ac4af4fb8d356f2af03cadddc00c5051324895a9058cb",
+      "actual_before": "4620f90148a56b21178ac4af4fb8d356f2af03cadddc00c5051324895a9058cb"
+    },
+    {
+      "path": "crates/apxinf-cuda-new/src/ffi/abi/elementwise.rs",
+      "before": "1ade4344061b49e97f72cec9002f1395d17252d79da6d9958030e7c8b5b52f72",
+      "sha256": "481f7e8ce5b2493253e19f36da214c7b94ab223a53aac86db89197f01aa22ab9",
+      "actual_before": "1ade4344061b49e97f72cec9002f1395d17252d79da6d9958030e7c8b5b52f72"
+    },
+    {
+      "path": "crates/apxinf-cuda-new/src/ops/sampling.rs",
+      "before": "d930bef6ec9c062df8e95240b917970ca0da4f41ef8483cb6faff2df447882b2",
+      "sha256": "0860632e20b0a78af589622ece07b2feabcf9af0f809020646afa19324902de5",
+      "actual_before": "d930bef6ec9c062df8e95240b917970ca0da4f41ef8483cb6faff2df447882b2"
+    },
+    {
+      "path": "crates/apxinf-cuda-new/tests/argmax_remap_prepared.rs",
+      "before": "5976c76c2bd7be7345611d98b7d7d5b5716e35fd66c797afc13d287d87da9f24",
+      "sha256": "287501a6d9a4fcc808b8437e74f8fe40fc729dffbcb7470a74825c2aa5ea092f",
+      "actual_before": "5976c76c2bd7be7345611d98b7d7d5b5716e35fd66c797afc13d287d87da9f24"
+    },
+    {
+      "path": "crates/apxinf-cuda-new/tests/qwen35_dynamic_attention.rs",
+      "before": "5ac4a5e606d30df6fc6abf65381b48201341c720e41310a3f066043f1e346a73",
+      "sha256": "5ac4a5e606d30df6fc6abf65381b48201341c720e41310a3f066043f1e346a73",
+      "actual_before": "5ac4a5e606d30df6fc6abf65381b48201341c720e41310a3f066043f1e346a73"
+    },
+    {
+      "path": "crates/apxinf-cuda-new/README.md",
+      "before": "95f3fb9eb6eaf1061d2b49d116950f13618827ada2de76504dbcbfe97b89ee58",
+      "sha256": "123ec0bd7d8eff959070410d170d68338a4f94a2708b935d43c5f782fd62545b",
+      "actual_before": "95f3fb9eb6eaf1061d2b49d116950f13618827ada2de76504dbcbfe97b89ee58"
+    }
+  ],
+  "binary_sha256": {
+    "baseline": "a2631b18475a47e42e775b7048c885e52b109f1a58a28a7693644c300c663ff1",
+    "product": "c853ba6a9aeb3b0dbdb27d859131e4dc924b6c14bcc0a9489fa15e15372e2cac"
+  },
+  "native_tests": 9,
+  "memcheck_errors": 0,
+  "recipes_per_variant": 77,
+  "recipes_and_resource_policy_unchanged": true,
+  "raw_retention": "2027-01-09",
+  "raw_remote": "thor-3:/home/wwxq/users/ChenxiHe231/work/qwen36-ncu-opt-d12/run-20261210/product",
+  "raw_local": "/Users/wwxq/Documents/ChatGPT/apxinf/devlocal/qwen36-ncu-opt-20261209/checkout/devlocal/qwen36-ncu-opt/evidence/thor3-d12/product",
+  "local_raw_verification": {
+    "verified_at": "2026-12-10T13:11:57.932499+08:00",
+    "all8_raw_reports_local_SHA256_verified": [
+      "d12-baseline-decode.nsys-rep",
+      "d12-baseline-decode.sqlite",
+      "d12-baseline-remap.csv",
+      "d12-baseline-remap.ncu-rep",
+      "d12-candidate-decode.nsys-rep",
+      "d12-candidate-decode.sqlite",
+      "d12-candidate-remap.csv",
+      "d12-candidate-remap.ncu-rep"
+    ],
+    "all48_formal_identity_verified": true,
+    "recipe_and_resources_equal": true,
+    "source9files_match_built_product": true,
+    "independent_performance_acceptance": "D12 only vsD02+acceptedheadbaseline; notsumwithD02"
+  }
+}

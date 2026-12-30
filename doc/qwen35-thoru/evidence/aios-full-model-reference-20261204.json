@@ -1,0 +1,189 @@
+{
+  "schema": "apxinf.qwen35.aios_full_model_reference.v1",
+  "classification": "diagnosis, fixture validation and exact recipe restore repair; not model numerical-accuracy or performance acceptance",
+  "source": {
+    "base_final": "96c62086b4c12fa5ba6a477dbc7d9afab59e1fcf",
+    "source_commit": "3f570423414808c84438dd4be0cbd29d36951f32",
+    "source_branch": "codex/aios-recipes-final-20261204",
+    "server_binary_sha256": "0271990c4dd46c9c51a2516eed89d50929a1aff0cacdb98f37d78527c76705fa",
+    "preparer_binary_sha256": "74c0026b55e10c45c027f4770c7eff3feb61a93decb2d765b8076d0500b22dd6",
+    "native_build_id": "gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3",
+    "compatible_build_id": "gemm-kb1-bb23d65e2247664ba58ac5c3284fd7bb"
+  },
+  "reference": {
+    "transformers_version": "5.17.0",
+    "transformers_commit": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "verified_model_source_sha256": "42b6ca1cd9a2f0754c3dec97f0708dfa7e97e1b6edd9fac88f3139e4e36316c2",
+    "torch": "2.14.1+cu130",
+    "checkpoint": "same Qwen3.6-35B-A3B-NVFP4, no weight copies",
+    "quantization": "NVIDIA ModelOpt 0.44.0 NVFP4 definition + explicit deployment precision adapters",
+    "moe_activation": "nvfp4",
+    "kv": "fp8_dynamic, BF16 dequant in prefill and FP32 payload*scale in decode",
+    "graph_control": "ApxInf Graph/full GDN; independent official eager reference",
+    "input_tokens": 10512,
+    "reused_prefix": 8099,
+    "append": 2413,
+    "seed": 0,
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.95,
+    "max_new_tokens": 4096,
+    "tokenizer_embeddings_match_actual_input": true,
+    "independent_sampler_matches_archived_controls": true,
+    "initial_reference_logits_bit_reproducible": true,
+    "actual_generated_tokens": 34,
+    "actual_xml_valid": true,
+    "actual_business_answer_accepted": false,
+    "actual_unregistered_tool": "mcp__amap__maps_geo"
+  },
+  "teacher_forcing": {
+    "history": "original 55-token malformed output; diagnostic only",
+    "logit_positions": 55,
+    "original_new_sampling_reproduced": 55,
+    "state_rows": 800,
+    "all_compared_states_finite": true,
+    "state_scope": "every layer at prefix, append, and immediately before/after malformed equals; KV state compares BF16 dequant views, not unused physical pages",
+    "original_native_kv_prefix_unchanged": true,
+    "kv_probe_logits_unchanged": {
+      "prepared": true,
+      "compatible": true
+    },
+    "graph_gdn_probe_logits_unchanged": {
+      "prepared": true,
+      "compatible": true
+    },
+    "syntax_boundary_zero_based": 30,
+    "forced_bad_token": 28,
+    "forced_bad_piece": "=",
+    "reference_p_equals": 0.2615855990606596,
+    "reference_p_angle_close": 0.0042281374147591,
+    "reference_sampled_token": 17
+  },
+  "old_fixture": {
+    "calls": 50,
+    "schema_counts": [
+      28
+    ],
+    "fixture_valid": false,
+    "required_provider_absences": 200,
+    "unregistered_history_calls": 195
+  },
+  "complete_demo": {
+    "user_scenarios": 12,
+    "registered_tools": 106,
+    "baseline": {
+      "model_calls": 56,
+      "xml_errors": 0,
+      "model_protocol_valid": true
+    },
+    "prepared": {
+      "model_calls": 59,
+      "xml_errors": 0,
+      "model_protocol_valid": false,
+      "protocol_issues": [
+        {
+          "call": 28,
+          "reason": "response calls an unregistered tool",
+          "tool": "mcp__cloudmusic__cloud_music_my_playlists"
+        }
+      ]
+    },
+    "actual_model_replies_drive_workflow": true,
+    "side_effects": "verified no-network image mocks",
+    "all_business_goals_succeeded": false,
+    "formal_performance_comparison": false
+  },
+  "repair": {
+    "records_before": 1986,
+    "records_after": 1989,
+    "exact_changes": {
+      "source_bank_unchanged": true,
+      "original_records_and_range_indexes_unchanged": true,
+      "new_records_excluded_from_range_index": true,
+      "new_current_build_exact_records": [
+        {
+          "shape": [
+            6644,
+            512,
+            2048
+          ],
+          "file": "2cd27fccfe94b4ea.recipe",
+          "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|6644|512|2048|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+          "autotuned_choice": "2 2 1 1",
+          "selected_choice": "1 1 1 0",
+          "reason": "freeze the exact cuBLAS/BF16-unpack choice actually used by the live fallback; preserve model numerics"
+        },
+        {
+          "shape": [
+            4664,
+            2048,
+            4096
+          ],
+          "file": "800b3578b736702d.recipe",
+          "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|4664|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+          "autotuned_choice": "2 2 1 6",
+          "selected_choice": "1 1 1 0",
+          "reason": "freeze the exact cuBLAS/BF16-unpack choice actually used by the live fallback; preserve model numerics"
+        },
+        {
+          "shape": [
+            4459,
+            2048,
+            4096
+          ],
+          "file": "2d9089c1ca271b3b.recipe",
+          "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|4459|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+          "autotuned_choice": "2 2 1 0",
+          "selected_choice": "1 1 1 0",
+          "reason": "freeze the exact cuBLAS/BF16-unpack choice actually used by the live fallback; preserve model numerics"
+        }
+      ],
+      "performance_result": false,
+      "scope": "three real misses in the complete 106-tool demo; no unmeasured native-FP8 numerical-path replacement",
+      "exact_only_exclusion_file": "gemm-range-exclusions-v1.txt",
+      "index_check_passed": true
+    },
+    "heuristic_probe": {
+      "rows": {
+        "[heuristic-probe] m=4459 n=2048 k=4096 type=28 status=0 requested=8 returned=7": 40,
+        "[heuristic-probe] m=4664 n=2048 k=4096 type=28 status=0 requested=8 returned=7": 40,
+        "[heuristic-probe] m=6644 n=512 k=2048 type=28 status=0 requested=8 returned=7": 20
+      }
+    },
+    "replay": {
+      "completed": true,
+      "calls": 59,
+      "all_responses_and_token_counts_unchanged": true,
+      "fallback_prepares": 0,
+      "original_live_missing_recipe_prepares": 100,
+      "recipes_unchanged": true,
+      "performance_result": false,
+      "protocol_failure_not_fixed": "one unregistered cloudmusic tool name remains exactly as in the original live run"
+    },
+    "archive": {
+      "file": "qwen36-thor2-dynamic-fp8-kv-64k-gap-repair-20261204.tar.gz",
+      "sha256": "8c17528e4f8f38ddb353a6f2cfdb9b678cd1ce8cfbece71652c837a18e941ad1",
+      "bytes": 203856
+    },
+    "64k_evidence_reused": {
+      "prepare_cases": 82,
+      "restore_cases": 86,
+      "reason": "same binary; all original recipes/range index unchanged; new keys exact-only",
+      "qualification": "not exhaustive provider restore or model accuracy for every possible length"
+    }
+  },
+  "checks": {
+    "fixture_unit_tests": 7,
+    "range_index_unit_tests": 2,
+    "shape_planner_unit_tests": 5,
+    "native_product_code_changed": false,
+    "threshold_sampling_seed_parser_changed": false
+  },
+  "remaining": [
+    "one unregistered cloudmusic tool response",
+    "full-model numerical-quality acceptance",
+    "formal performance A/B only after quality acceptance"
+  ],
+  "raw_prompts_and_tensors_published": false,
+  "raw_expiry": "2027-01-03"
+}

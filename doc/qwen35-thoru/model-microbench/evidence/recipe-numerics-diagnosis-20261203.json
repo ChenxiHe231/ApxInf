@@ -1,0 +1,472 @@
+{
+  "schema": "apxinf.qwen35.recipe_numerics_diagnosis.v1",
+  "performance_result": false,
+  "model_quality_fixed": false,
+  "scope": "Frozen failing call 10, plus initial call 1 for exact 8099-prefix cache preparation. No tool execution.",
+  "archived_server_elves": [
+    {
+      "role": "prepared",
+      "elf_sha256": "fb2897482c4ac8d7502b3c64aae4e4f8af32fb92e8c95d148693c73a0eeb0c5b"
+    },
+    {
+      "role": "b08",
+      "elf_sha256": "e46da284a5c9f220046ea6dcc5b54a63dc88adcbcaf96d76eb85b537dfd76403"
+    }
+  ],
+  "request": {
+    "prompt_tokens": 10512,
+    "reused_prefix_tokens": 8099,
+    "append_tokens": 2413,
+    "max_tokens": 4096,
+    "seed": 0,
+    "sampling": {
+      "temperature": 1.0,
+      "top_k": 20,
+      "top_p": 0.95,
+      "penalties": "neutral"
+    },
+    "moe_activation": "nvfp4",
+    "kv": "fp8_dynamic"
+  },
+  "operator_comparison": {
+    "pairs": 540,
+    "shared_prefix_pairs": 270,
+    "shared_prefix_changed_outputs": 0,
+    "append_pairs": 270,
+    "append_changed_outputs": 267,
+    "first_difference": {
+      "key": [
+        2413,
+        8192,
+        2048,
+        0
+      ],
+      "prepared": {
+        "provider": "lt",
+        "m": 2413,
+        "n": 8192,
+        "k": 2048,
+        "input_cuda_dtype": 28,
+        "output_cuda_dtype": 14,
+        "alpha": 8.24344461e-05,
+        "beta": 0,
+        "rows": [
+          0,
+          1206,
+          2412
+        ],
+        "occurrence": 0,
+        "algo_id": 66,
+        "split_k": 1,
+        "reduction": 0,
+        "tile": 512,
+        "custom": 3
+      },
+      "baseline": {
+        "provider": "blas",
+        "m": 2413,
+        "n": 8192,
+        "k": 2048,
+        "input_cuda_dtype": 14,
+        "output_cuda_dtype": 14,
+        "alpha": 8.24344461e-05,
+        "beta": 0,
+        "rows": [
+          0,
+          1206,
+          2412
+        ],
+        "occurrence": 0,
+        "algo_id": -1,
+        "split_k": -1,
+        "reduction": -1,
+        "tile": -1,
+        "custom": -1
+      },
+      "changed_output_rows": 122,
+      "first_changed_row": 31,
+      "matching_raw_input_dtype": false,
+      "changed_raw_input_rows": 2413
+    }
+  },
+  "qkv_reference": {
+    "performance_result": false,
+    "shape": [
+      2413,
+      8192,
+      2048
+    ],
+    "prepared": {
+      "provider": "lt",
+      "m": 2413,
+      "n": 8192,
+      "k": 2048,
+      "input_cuda_dtype": 28,
+      "output_cuda_dtype": 14,
+      "alpha": 8.243444608524442e-05,
+      "beta": 0,
+      "rows": [
+        0,
+        1206,
+        2412
+      ],
+      "occurrence": 0,
+      "algo_id": 66,
+      "split_k": 1,
+      "reduction": 0,
+      "tile": 512,
+      "custom": 3
+    },
+    "baseline": {
+      "provider": "blas",
+      "m": 2413,
+      "n": 8192,
+      "k": 2048,
+      "input_cuda_dtype": 14,
+      "output_cuda_dtype": 14,
+      "alpha": 8.243444608524442e-05,
+      "beta": 0,
+      "rows": [
+        0,
+        1206,
+        2412
+      ],
+      "occurrence": 0,
+      "algo_id": -1,
+      "split_k": -1,
+      "reduction": -1,
+      "tile": -1,
+      "custom": -1
+    },
+    "activation_values_identical": true,
+    "weight_values_identical": true,
+    "alpha_identical": true,
+    "different_elements": 122,
+    "total_elements": 19767296,
+    "changed_rows": 122,
+    "first_changed_row": 31,
+    "whole_projection_difference": {
+      "finite": true,
+      "maxabs": 0.0009765625,
+      "relative_l2": 1.0456477882738048e-07,
+      "cosine": 1.0000000000012768,
+      "max_scaled": 0.0009765625,
+      "identical_fraction": 0.9999938281897535
+    },
+    "examples": [
+      {
+        "row": 31,
+        "col": 7605,
+        "prepared": 0.0007476806640625,
+        "baseline": 0.000751495361328125,
+        "f64_reference": 0.0007495778672961251,
+        "midpoint": 0.0007495880126953125,
+        "reference_minus_midpoint": -1.01453991874223e-08
+      },
+      {
+        "row": 37,
+        "col": 7605,
+        "prepared": 0.0007476806640625,
+        "baseline": 0.000751495361328125,
+        "f64_reference": 0.0007495778672961251,
+        "midpoint": 0.0007495880126953125,
+        "reference_minus_midpoint": -1.01453991874223e-08
+      },
+      {
+        "row": 53,
+        "col": 7605,
+        "prepared": 0.0007476806640625,
+        "baseline": 0.000751495361328125,
+        "f64_reference": 0.0007495778672961251,
+        "midpoint": 0.0007495880126953125,
+        "reference_minus_midpoint": -1.01453991874223e-08
+      }
+    ],
+    "prepared_closer_to_f64": 122,
+    "baseline_closer_to_f64": 0,
+    "tie_count": 0,
+    "max_changed_value_gap": 0.0009765625,
+    "bf16_integer_code_gaps": [
+      1,
+      6
+    ],
+    "changed_rows_prepared_against_f64": {
+      "finite": true,
+      "maxabs": 0.0620004420673439,
+      "relative_l2": 0.0015680800825844125,
+      "cosine": 0.9999987744566863,
+      "max_scaled": 0.0038749289453337056,
+      "identical_fraction": 0.013671875,
+      "operator_gate_pass": true
+    },
+    "changed_rows_baseline_against_f64": {
+      "finite": true,
+      "maxabs": 0.0620004420673439,
+      "relative_l2": 0.001568080082589561,
+      "cosine": 0.9999987744566838,
+      "max_scaled": 0.0038749289453337056,
+      "identical_fraction": 0.013671875,
+      "operator_gate_pass": true
+    }
+  },
+  "captured_full_operands_match_archived_server": {
+    "prepared": {
+      "activation_all_rows_match_exact_archived_server": true,
+      "output_all_rows_match_exact_archived_server": true
+    },
+    "b08": {
+      "activation_all_rows_match_exact_archived_server": true,
+      "output_all_rows_match_exact_archived_server": true
+    }
+  },
+  "logits_from_exact_archived_elves": {
+    "0": {
+      "sample_index": 0,
+      "finite": true,
+      "maxabs": 7.28515625,
+      "relative_l2": 0.5472068127181633,
+      "cosine": 0.8521382568557343,
+      "top1": [
+        96218,
+        116951
+      ],
+      "top20_overlap": 13,
+      "prepared_standalone_identical": true,
+      "b08_cached_diagnostic_identical": true
+    },
+    "9": {
+      "sample_index": 20,
+      "finite": true,
+      "maxabs": 5.0078125,
+      "relative_l2": 0.4221119399129596,
+      "cosine": 0.9112420923794629,
+      "top1": [
+        95815,
+        95815
+      ],
+      "top20_overlap": 15,
+      "prepared_standalone_identical": true,
+      "b08_cached_diagnostic_identical": true
+    }
+  },
+  "cached_diagnostic_validation": {
+    "prepared": {
+      "pairs": 540,
+      "different_outputs": []
+    },
+    "b08": {
+      "pairs": 540,
+      "different_outputs": []
+    }
+  },
+  "sampling_replay": [
+    "prepared seed0 repeated first tokens [248058, 248058]",
+    "b08 seed0 repeated first tokens [111338, 111338]"
+  ],
+  "FP8_family_restore_matches_b08_raw_output": true,
+  "operator_thresholds": {
+    "max_scaled_error": 0.08,
+    "relative_l2": 0.05,
+    "minimum_cosine": 0.9999,
+    "unchanged": true
+  },
+  "receipts": {
+    "protocol-choice-diag-01": {
+      "completed": true,
+      "error": null,
+      "receipt_sha256": "367d31368b6b085ae2c964f4509cf694489fd8b23df62c7a43201b661c6821a6",
+      "clocks_restored": true,
+      "owners_after": [],
+      "cleanup_errors": [],
+      "banks_unchanged": true,
+      "notes": null
+    },
+    "protocol-logits-diag-01": {
+      "completed": true,
+      "error": null,
+      "receipt_sha256": "367d31368b6b085ae2c964f4509cf694489fd8b23df62c7a43201b661c6821a6",
+      "clocks_restored": true,
+      "owners_after": [],
+      "cleanup_errors": [],
+      "banks_unchanged": true,
+      "notes": null
+    },
+    "protocol-operands-diag-01": {
+      "completed": false,
+      "error": "AssertionError(('benchmark failed', 1, []))",
+      "receipt_sha256": "808f9b743f50e7c3cae54a83c235ec1b03ae8105464bd4a5e92883c446c34b07",
+      "clocks_restored": true,
+      "owners_after": [],
+      "cleanup_errors": [],
+      "banks_unchanged": null,
+      "notes": "host interposer compile failed; no GPU model execution"
+    },
+    "protocol-operands-diag-02": {
+      "completed": true,
+      "error": null,
+      "receipt_sha256": "367d31368b6b085ae2c964f4509cf694489fd8b23df62c7a43201b661c6821a6",
+      "clocks_restored": true,
+      "owners_after": [],
+      "cleanup_errors": [],
+      "banks_unchanged": true,
+      "notes": null
+    },
+    "protocol-rounding-diag-01": {
+      "completed": true,
+      "error": null,
+      "receipt_sha256": "367d31368b6b085ae2c964f4509cf694489fd8b23df62c7a43201b661c6821a6",
+      "clocks_restored": true,
+      "owners_after": [],
+      "cleanup_errors": [],
+      "banks_unchanged": true,
+      "notes": null
+    },
+    "protocol-all-rows-diag-01": {
+      "completed": true,
+      "error": null,
+      "receipt_sha256": "5e4e305c4ab96589869d6bb73a5f345e9b9335ff9b494b9359009577defb2f04",
+      "clocks_restored": true,
+      "owners_after": [],
+      "cleanup_errors": [],
+      "banks_unchanged": true,
+      "notes": null
+    },
+    "protocol-qkv-rounding-diag-01": {
+      "completed": true,
+      "error": null,
+      "receipt_sha256": "367d31368b6b085ae2c964f4509cf694489fd8b23df62c7a43201b661c6821a6",
+      "clocks_restored": true,
+      "owners_after": [],
+      "cleanup_errors": [],
+      "banks_unchanged": true,
+      "notes": null
+    },
+    "protocol-b08-logits-diag-01": {
+      "completed": true,
+      "error": null,
+      "receipt_sha256": "367d31368b6b085ae2c964f4509cf694489fd8b23df62c7a43201b661c6821a6",
+      "clocks_restored": true,
+      "owners_after": [],
+      "cleanup_errors": [],
+      "banks_unchanged": true,
+      "notes": null
+    },
+    "protocol-sampling-diag-01": {
+      "completed": true,
+      "error": null,
+      "receipt_sha256": "367d31368b6b085ae2c964f4509cf694489fd8b23df62c7a43201b661c6821a6",
+      "clocks_restored": true,
+      "owners_after": [],
+      "cleanup_errors": [],
+      "banks_unchanged": true,
+      "notes": null
+    },
+    "protocol-archived-server-diag-01": {
+      "completed": false,
+      "error": "AssertionError(('benchmark failed', 1, []))",
+      "receipt_sha256": "65b79ddc476d419237be39436dac3fc54b89037aa0a7eab393b2fab4d0f4089a",
+      "clocks_restored": true,
+      "owners_after": [],
+      "cleanup_errors": [],
+      "banks_unchanged": null,
+      "notes": "prepared finished; baseline launch refused because port was still in TIME_WAIT; separate ports used in next attempt"
+    },
+    "protocol-archived-server-diag-02": {
+      "completed": true,
+      "error": null,
+      "receipt_sha256": "bb12e2f683d3340db2af783cad199f7552e6ab99c0c4554e61b20fe5c379e63c",
+      "clocks_restored": true,
+      "owners_after": [],
+      "cleanup_errors": [],
+      "banks_unchanged": true,
+      "notes": null
+    },
+    "protocol-archived-logits-diag-01": {
+      "completed": true,
+      "error": null,
+      "receipt_sha256": "bb12e2f683d3340db2af783cad199f7552e6ab99c0c4554e61b20fe5c379e63c",
+      "clocks_restored": true,
+      "owners_after": [],
+      "cleanup_errors": [],
+      "banks_unchanged": true,
+      "notes": null
+    }
+  },
+  "raw_tensor_retention_until": "2027-01-02",
+  "limitations": [
+    "First numerical divergence located; subsequent GEMM tactics also differ, so the whole model change is not attributed solely to this first projection.",
+    "BF16 family parse success is not evidence of a wrong BF16 kernel; same-program old-bank control is distinct from archived b08.",
+    "New QKV output closer to F64 at the changed elements does not establish overall model quality or full-domain accuracy.",
+    "Frozen corpus contains MCP errors and is not a valid normal business-demo timing fixture.",
+    "No model/parser/GEMM source change or native CUDA rebuild; only host diagnostic tooling and cached Rust linking."
+  ],
+  "archived_stream_checks": {
+    "prepared": {
+      "captured_sampling_parameters": [
+        "[diag-sampling] captured sample=0 vocab=248320 inverse_temperature=1 repetition=1 frequency=0 presence=0",
+        "[diag-sampling] captured sample=20 vocab=248320 inverse_temperature=1 repetition=1 frequency=0 presence=0"
+      ],
+      "sse_error_call9": true,
+      "logits_sha256": {
+        "sample-20-logits-bf16.bin": "06d27ad47f4ca05bf066d999caba2c1154abf94e029e0a0c53fdd62bb40c6d8b",
+        "sample-0-logits-bf16.bin": "fc0020bebcf59a73b49af0bbc0d65ecf2884ff67d57139fedd104eba13c4bf9c"
+      },
+      "token_counts": [
+        {
+          "prompt_tokens": 8576,
+          "reused_prompt_tokens": 0,
+          "completion_tokens": 20
+        },
+        {
+          "prompt_tokens": 10512,
+          "reused_prompt_tokens": 8099,
+          "completion_tokens": 55
+        }
+      ]
+    },
+    "b08": {
+      "captured_sampling_parameters": [
+        "[diag-sampling] captured sample=0 vocab=248320 inverse_temperature=1 repetition=1 frequency=0 presence=0",
+        "[diag-sampling] captured sample=20 vocab=248320 inverse_temperature=1 repetition=1 frequency=0 presence=0"
+      ],
+      "sse_error_call9": false,
+      "logits_sha256": {
+        "sample-20-logits-bf16.bin": "5eeea5536a9c51614e780acd0e49436e4ce0c1f0554df49eb9889817d48e2fb3",
+        "sample-0-logits-bf16.bin": "c8430eccd9c03223178425918e57d6373c5cfcc6c90aca164fdaa01944141c59"
+      },
+      "token_counts": [
+        {
+          "prompt_tokens": 8576,
+          "reused_prompt_tokens": 0,
+          "completion_tokens": 20
+        },
+        {
+          "prompt_tokens": 10512,
+          "reused_prompt_tokens": 8099,
+          "completion_tokens": 63
+        }
+      ]
+    }
+  },
+  "source_commit": "31f6f2d6e7432423bd5487fb8941e8966a9de21c",
+  "first_divergent_recipe": {
+    "filename": "960223e2929a4722.recipe",
+    "provider_id": 2,
+    "implementation_id": 2,
+    "implementation_version": 1,
+    "configuration": 1,
+    "source": "exact measured recipe; original b08 has no matching recipe and takes cuBLAS fallback",
+    "scope": "static-FP8 GDN QKV projection, not dynamic FP8 KV-cache quantization"
+  },
+  "interpretation": "Changing supported GEMM tactics changes sparse rounding results. These propagate through the recurrent/MoE model and alter the sampled distribution; malformed XML is a real model-output failure, not by itself a proof of wrong kernel numerics. Whole-model divergence is not attributed solely to the first QKV projection.",
+  "artifact_closeout": {
+    "scope": "Task-owned captured binary tensors only; recipe banks and executables excluded",
+    "process_cwd_exe_maps_fd_matches": [],
+    "all_bytes_unchanged": true,
+    "verification": "Mode:                     real\nMethod:                   sha256\nFiles:                    5638\nLinked:                   0 files\nCompared:                 0 xattrs\nCompared:                 437118 files\nSaved:                    0 B\nDuration:                 0.122984 seconds\n",
+    "footprint": "1.3G\t/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage",
+    "staging": [],
+    "files_over_1GiB": [],
+    "deduplicated_mib": 959.44
+  }
+}

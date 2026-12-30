@@ -1,0 +1,489 @@
+//! Common LLM trait for all model implementations.
+
+use std::collections::HashMap;
+
+use apxinf_core::{
+    Backend, Device, Error, NextTokenLogits, Result, Tensor, TokenSampler, TokenSamplingInit,
+    TokenSamplingSpec,
+};
+use apxinf_loader::ModelConfig;
+use serde::Serialize;
+
+use crate::generation_config::{GenerationOptions, ResolvedGenerationOptions};
+use crate::profiling::GenerationProfile;
+
+/// Processor output for one or more images in a generation prompt.
+///
+/// `pixel_values` is deliberately borrowed: creating a text-only request does
+/// not allocate, clone a tensor, or alter the decode hot path. Models define
+/// the exact tensor layout they accept. `grid_thw` contains one entry per
+/// image represented by the (possibly concatenated) tensor.
+#[derive(Clone, Copy, Debug)]
+pub struct ImageInput<'a> {
+    pub pixel_values: &'a Tensor,
+    pub grid_thw: &'a [[u32; 3]],
+}
+
+impl<'a> ImageInput<'a> {
+    pub const fn new(pixel_values: &'a Tensor, grid_thw: &'a [[u32; 3]]) -> Self {
+        Self {
+            pixel_values,
+            grid_thw,
+        }
+    }
+}
+
+/// Unified prompt input for text and vision-language generation.
+///
+/// Media is attached to the prompt and consumed during prefill. Autoregressive
+/// decode continues to use token-only [`LlmTrait::forward`], so text and VLM
+/// models share the same generation loop without a modality check per token.
+#[derive(Clone, Copy, Debug)]
+pub struct LlmInput<'a> {
+    pub token_ids: &'a [u32],
+    pub image: Option<ImageInput<'a>>,
+    /// Exact leading tokens that the caller permits a model runtime to reuse
+    /// across requests. Serving uses this only for the rendered system/tool
+    /// prefix; ordinary callers leave it at zero.
+    pub reusable_prefix_tokens: usize,
+}
+
+impl<'a> LlmInput<'a> {
+    pub const fn text(token_ids: &'a [u32]) -> Self {
+        Self {
+            token_ids,
+            image: None,
+            reusable_prefix_tokens: 0,
+        }
+    }
+
+    pub const fn text_with_reusable_prefix(
+        token_ids: &'a [u32],
+        reusable_prefix_tokens: usize,
+    ) -> Self {
+        Self {
+            token_ids,
+            image: None,
+            reusable_prefix_tokens,
+        }
+    }
+
+    pub const fn with_image(token_ids: &'a [u32], image: ImageInput<'a>) -> Self {
+        Self::with_image_and_reusable_prefix(token_ids, image, 0)
+    }
+
+    /// The runtime must validate media identity before reusing any image rows.
+    pub const fn with_image_and_reusable_prefix(
+        token_ids: &'a [u32],
+        image: ImageInput<'a>,
+        reusable_prefix_tokens: usize,
+    ) -> Self {
+        Self {
+            token_ids,
+            image: Some(image),
+            reusable_prefix_tokens,
+        }
+    }
+}
+
+/// Input modalities accepted by an LLM implementation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LlmCapabilities {
+    pub image: bool,
+}
+
+impl LlmCapabilities {
+    pub const TEXT_ONLY: Self = Self { image: false };
+    pub const VISION: Self = Self { image: true };
+}
+
+/// Observable preparation state for text inference. This is separate from
+/// the VLA preparation contract and does not select or prepare an execution path.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextPreparationState {
+    /// The implementation does not expose explicit preparation. This is not
+    /// evidence that resources have been prepared or compilation has succeeded.
+    #[default]
+    RuntimeManaged,
+    Unprepared,
+    /// All required preparation has succeeded for the reported profiles.
+    Ready,
+    /// Preparation or execution failed and the reported error requires recovery.
+    Invalidated,
+}
+
+/// A compiled scope that the implementation has successfully prepared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextCompilationScope {
+    LocalSubgraphs,
+    DecoderBlock,
+    DecodeStep,
+    DraftProposal,
+}
+
+/// A snapshot of family-owned preparation, without owning runtime resources.
+///
+/// `compiled_scopes` lists only successfully prepared required scopes: execution
+/// of their admitted profiles must fail rather than silently fall back to an
+/// uncompiled path. A selected variant alone does not establish preparation.
+/// Empty scopes do not imply that an implementation has no optimized operations.
+/// The family defines the scope/profile relationship; these fields do not promise
+/// the absence of driver JIT, retracing, host transfers, or temporary allocations.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TextPreparationStatus {
+    pub state: TextPreparationState,
+    pub implementation: &'static str,
+    pub variant: Option<&'static str>,
+    pub compiled_scopes: Vec<TextCompilationScope>,
+    pub prepared_prompt_tokens: Option<usize>,
+    /// The successfully admitted sequence lengths, in ascending order.
+    pub prepared_sequence_lengths: Vec<usize>,
+    pub kv_capacity: Option<usize>,
+    pub max_decode_rows: Option<usize>,
+    pub error: Option<String>,
+}
+
+impl Default for TextPreparationStatus {
+    fn default() -> Self {
+        Self {
+            state: TextPreparationState::RuntimeManaged,
+            implementation: "legacy",
+            variant: None,
+            compiled_scopes: Vec::new(),
+            prepared_prompt_tokens: None,
+            prepared_sequence_lengths: Vec::new(),
+            kv_capacity: None,
+            max_decode_rows: None,
+            error: None,
+        }
+    }
+}
+
+/// Complete prompt plus generation policy.
+#[derive(Clone, Copy, Debug)]
+pub struct GenerationRequest<'a> {
+    pub input: LlmInput<'a>,
+    pub options: &'a GenerationOptions,
+}
+
+/// One generated token and its optional post-filter log-probability.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GeneratedToken {
+    pub token_id: u32,
+    pub logprob: Option<f32>,
+}
+
+/// Generated tokens together with host-side timing metrics.
+pub struct GenerationOutput {
+    pub tokens: Vec<GeneratedToken>,
+    pub profile: GenerationProfile,
+}
+
+impl GenerationOutput {
+    pub fn token_ids(&self) -> Vec<u32> {
+        self.tokens.iter().map(|token| token.token_id).collect()
+    }
+}
+
+/// Read-only statistics for the most recently completed speculative request.
+///
+/// `None` from [`LlmTrait::speculative_generation_stats`] means that the last
+/// request did not use a speculative path (or that the model does not expose
+/// one).  Rows rolled back here are target rows that were computed during a
+/// verification window but were not committed to the visible sequence.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SpeculativeGenerationStats {
+    pub implementation: &'static str,
+    pub draft_steps: usize,
+    pub rounds: usize,
+    pub zero_accept_rounds: usize,
+    pub partial_accept_rounds: usize,
+    pub full_accept_rounds: usize,
+    pub proposed_tokens: usize,
+    pub verified_accepted_tokens: usize,
+    pub committed_accepted_tokens: usize,
+    pub correction_tokens: usize,
+    pub bonus_tokens: usize,
+    pub emitted_tokens: usize,
+    pub target_verified_rows: usize,
+    pub target_committed_rows: usize,
+    pub target_rolled_back_rows: usize,
+    pub proposed_by_depth: Vec<usize>,
+    pub matched_by_depth: Vec<usize>,
+    pub accepted_prefix_by_depth: Vec<usize>,
+}
+
+/// Common interface for all LLM implementations.
+pub trait LlmTrait {
+    /// Load model weights and configure for the given device.
+    fn load(config: ModelConfig, weights: HashMap<String, Tensor>, device: Device) -> Result<Self>
+    where
+        Self: Sized;
+
+    /// Token-level forward pass.
+    /// Returns logits of shape `[seq_len, vocab_size]`.
+    fn forward(&mut self, token_ids: &[u32], start_pos: u32) -> Result<Tensor>;
+
+    /// Backend that owns model tensors and creates the model-neutral sampler.
+    fn backend(&self) -> &dyn Backend;
+
+    /// Create the sampler used by the shared generation loop. Most models use
+    /// their general backend. Runtimes that own a separate CUDA context can
+    /// override this hook so sampling stays on the same stream without linking
+    /// an otherwise-unused compatibility backend.
+    fn create_token_sampler(&self, spec: TokenSamplingSpec) -> Result<Box<dyn TokenSampler>> {
+        self.backend().create_token_sampler(spec)
+    }
+
+    /// Modalities accepted by [`Self::prefill`]. Text is always supported.
+    fn capabilities(&self) -> LlmCapabilities {
+        LlmCapabilities::TEXT_ONLY
+    }
+
+    /// Inspect family-owned preparation without performing compilation, changing
+    /// state, or selecting a runtime. Legacy implementations report
+    /// [`TextPreparationState::RuntimeManaged`], which is not an explicit Ready.
+    fn preparation_status(&self) -> TextPreparationStatus {
+        TextPreparationStatus::default()
+    }
+
+    /// Snapshot diagnostics for the most recently completed speculative
+    /// request. Implementations must return real runtime counters or `None`;
+    /// callers must not infer acceptance from throughput or token count.
+    fn speculative_generation_stats(&self) -> Option<SpeculativeGenerationStats> {
+        None
+    }
+
+    /// Number of prompt tokens restored by the most recent request-level
+    /// prefill instead of being evaluated again. The shared sampling loop uses
+    /// this hook because reuse is implemented inside the model-specific
+    /// [`Self::prefill`] call.
+    fn reused_input_tokens(&self) -> usize {
+        0
+    }
+
+    /// Enable or disable caller-scoped prefix reuse. The caller marks the
+    /// reusable leading span on each [`LlmInput`]; implementations must reject
+    /// enablement when they cannot preserve every piece of model state needed
+    /// to continue that prefix correctly.
+    fn set_context_reuse(&mut self, enabled: bool) -> Result<()> {
+        if enabled {
+            Err(Error::Other(
+                "context reuse is not supported by this model runtime".into(),
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Process a complete prompt and return its logits.
+    /// A generation-oriented implementation may return only the final row
+    /// `[1, vocab_size]`, after consuming every prompt position into its state.
+    /// Call [`Self::forward`] when logits for every input position are needed.
+    ///
+    /// Text-only models inherit this implementation. It rejects image input
+    /// explicitly instead of silently ignoring it. Vision-language models
+    /// override this one request-level hook to encode and merge image features.
+    fn prefill(&mut self, input: LlmInput<'_>) -> Result<Tensor> {
+        if input.image.is_some() {
+            return Err(Error::Other(
+                "this model does not support image input".into(),
+            ));
+        }
+        self.forward(input.token_ids, 0)
+    }
+
+    /// Reset state for a new generation.
+    fn reset(&mut self);
+
+    /// Optional hook called once before prefill, with the prompt length and
+    /// the number of tokens that will be generated. Models with a CUDA
+    /// decode graph use it to pre-capture every bucket they'll hit so the
+    /// per-token TPOT stays at pure graph-replay cost. Default: no-op.
+    fn prewarm_decode(&mut self, _prompt_len: usize, _max_new_tokens: usize) {}
+
+    /// Vocabulary size used to validate logits and allocate sampler state.
+    fn vocab_size(&self) -> usize;
+
+    /// Options-based streaming entry point with GPU sampling support.
+    fn generate_streaming_with_options(
+        &mut self,
+        request: GenerationRequest<'_>,
+        on_token: impl FnMut(GeneratedToken),
+    ) -> Result<GenerationOutput>
+    where
+        Self: Sized,
+    {
+        generate_streaming_with_options(self, request, on_token)
+    }
+
+    /// Ergonomic, statically typed streaming entrypoint. Models that replace
+    /// the shared greedy algorithm should override `generate_streaming_dyn`
+    /// so the same behavior is visible through `AutoModel`.
+    fn generate_streaming(
+        &mut self,
+        input: LlmInput<'_>,
+        max_new_tokens: usize,
+        on_token: impl FnMut(u32),
+        eos_token_id: Option<u32>,
+    ) -> Result<(Vec<u32>, GenerationProfile)>
+    where
+        Self: Sized,
+    {
+        generate_streaming(self, input, max_new_tokens, on_token, eos_token_id)
+    }
+
+    /// Object-safe options-based entry used by [`crate::LoadedModel`].
+    fn generate_streaming_with_options_dyn(
+        &mut self,
+        request: GenerationRequest<'_>,
+        on_token: &mut dyn FnMut(GeneratedToken),
+    ) -> Result<GenerationOutput> {
+        generate_streaming_with_options(self, request, on_token)
+    }
+
+    /// Object-safe entry used by `AutoModel`. The vtable dispatch happens
+    /// once for the complete request; the concrete model then owns the whole
+    /// prefill/decode loop rather than paying model dispatch per token.
+    fn generate_streaming_dyn(
+        &mut self,
+        input: LlmInput<'_>,
+        max_new_tokens: usize,
+        on_token: &mut dyn FnMut(u32),
+        eos_token_id: Option<u32>,
+    ) -> Result<(Vec<u32>, GenerationProfile)> {
+        generate_streaming(self, input, max_new_tokens, on_token, eos_token_id)
+    }
+}
+
+/// Run the shared sampling-aware generation loop. Model implementations only
+/// produce device-resident logits; this driver owns EOS handling and invokes
+/// the sampler created by the model's backend.
+pub fn generate_streaming_with_options<M, F>(
+    model: &mut M,
+    request: GenerationRequest<'_>,
+    on_token: F,
+) -> Result<GenerationOutput>
+where
+    M: LlmTrait + ?Sized,
+    F: FnMut(GeneratedToken),
+{
+    let options = request.options.resolve()?;
+    generate_streaming_with_resolved_options(model, request.input, &options, on_token)
+}
+
+fn generate_streaming_with_resolved_options<M, F>(
+    model: &mut M,
+    input: LlmInput<'_>,
+    options: &ResolvedGenerationOptions,
+    mut on_token: F,
+) -> Result<GenerationOutput>
+where
+    M: LlmTrait + ?Sized,
+    F: FnMut(GeneratedToken),
+{
+    let prompt_tokens = input.token_ids;
+    if prompt_tokens.is_empty() {
+        return Err(Error::Other("generate_streaming: empty prompt".into()));
+    }
+    if input.image.is_some() && !model.capabilities().image {
+        return Err(Error::Other(
+            "this model does not support image input".into(),
+        ));
+    }
+    let mut profile = GenerationProfile::new();
+    if options.max_new_tokens == 0 {
+        profile.finalize(prompt_tokens.len(), 0);
+        return Ok(GenerationOutput {
+            tokens: Vec::new(),
+            profile,
+        });
+    }
+
+    let capacity = prompt_tokens
+        .len()
+        .checked_add(options.max_new_tokens)
+        .ok_or_else(|| Error::Other("generation sequence length overflow".into()))?;
+    let spec = TokenSamplingSpec {
+        vocab_size: model.vocab_size(),
+        max_sequence_len: capacity,
+    };
+    let mut sampler = model.create_token_sampler(spec)?;
+    sampler.begin(TokenSamplingInit {
+        prompt_token_ids: prompt_tokens,
+        params: &options.sampling,
+        rng: options.rng,
+    })?;
+
+    model.reset();
+    model.prewarm_decode(prompt_tokens.len(), options.max_new_tokens);
+
+    let mut generated = Vec::with_capacity(options.max_new_tokens);
+    let logits = model.prefill(input)?;
+    let first = sampler.sample(NextTokenLogits::last(&logits, spec.vocab_size)?)?;
+    profile.record_first_token();
+    let mut current = GeneratedToken {
+        token_id: first.token_id,
+        logprob: first.logprob,
+    };
+    generated.push(current);
+    profile.run_unprofiled(|| on_token(current));
+
+    for index in 1..options.max_new_tokens {
+        if options.eos_token_ids.contains(&current.token_id) {
+            break;
+        }
+        let position = prompt_tokens
+            .len()
+            .checked_add(index - 1)
+            .and_then(|position| u32::try_from(position).ok())
+            .ok_or_else(|| Error::Other("generation position exceeds u32".into()))?;
+        let logits = model.forward(&[current.token_id], position)?;
+        let sample = sampler.sample(NextTokenLogits::last(&logits, spec.vocab_size)?)?;
+        current = GeneratedToken {
+            token_id: sample.token_id,
+            logprob: sample.logprob,
+        };
+        generated.push(current);
+        profile.run_unprofiled(|| on_token(current));
+    }
+
+    profile.finalize_with_reuse(
+        prompt_tokens.len(),
+        generated.len(),
+        model.reused_input_tokens(),
+    );
+    Ok(GenerationOutput {
+        tokens: generated,
+        profile,
+    })
+}
+
+/// Run the shared greedy generation loop for a concrete model or
+/// `dyn LlmTrait`. Most callers use [`LlmTrait::generate_streaming`] or
+/// [`crate::LoadedModel::generate_streaming`]; this function contains the one
+/// canonical generation algorithm.
+pub fn generate_streaming<M, F>(
+    model: &mut M,
+    input: LlmInput<'_>,
+    max_new_tokens: usize,
+    mut on_token: F,
+    eos_token_id: Option<u32>,
+) -> Result<(Vec<u32>, GenerationProfile)>
+where
+    M: LlmTrait + ?Sized,
+    F: FnMut(u32),
+{
+    let options = GenerationOptions::greedy(max_new_tokens, eos_token_id);
+    let output = generate_streaming_with_options(
+        model,
+        GenerationRequest {
+            input,
+            options: &options,
+        },
+        |token| on_token(token.token_id),
+    )?;
+    Ok((output.token_ids(), output.profile))
+}

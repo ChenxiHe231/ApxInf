@@ -1,0 +1,40 @@
+/target
+models/
+nsys/
+*.nsys-rep
+
+# Local generated artifacts
+.DS_Store
+__pycache__/
+*.py[cod]
+# Native Python extension / in-tree build products
+*.so
+build/
+*.egg-info/
+
+# Local model-port worktrees
+experiment/
+
+# Local development artifacts (see AGENTS.md)
+/devlocal/
+crates/.gemm-pilot-link.lock
+target-gemm-pilot/
+target-p92i/
+.claude/
+
+/configs/tuning/**/*.recipe
+# Reviewed, opt-in Thor AIOS bundle; other generated caches remain local.
+!/configs/tuning/nvidia/thor-sm110/cuda13.2-cublas13.4/aios-dynamic-fp8-kv-64k/*.recipe
+!/configs/tuning/nvidia/thor-sm110/cuda13.2-cublas13.4/aios-dynamic-fp8-kv-64k-20261208/*.recipe
+/configs/tuning/**/*.recipe.*.tmp
+
+# Benchmark and diagnostic output. Results that are meant to be kept live in
+# doc/qwen35-thoru/results/; everything else here is scratch from a single run.
+*.err
+*.log
+*.out
+/*.jsonl
+
+# Personal shell snippet for the build/run env; the real thing is
+# documented in doc/qwen35-thoru/README.md section 1.
+env.sh

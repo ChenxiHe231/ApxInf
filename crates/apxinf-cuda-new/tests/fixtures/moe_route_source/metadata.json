@@ -1,0 +1,24 @@
+{
+  "torch_version": "2.11.0a0+a6c236b9fd.nv26.03.45895693",
+  "cases": {
+    "fp16": {
+      "sha256": "1a5a664e98d351266317e716faaff7d6b88cb41b7979d4c9d20ba6cb54dc3ca7",
+      "input_sha256": "f209955fc196ae14b11980d931d64483ea265fd8a5549790e294df0d4833edec",
+      "rows": 1024,
+      "original_gpu_topk_ids_and_weights_raw_exact": true
+    },
+    "bf16": {
+      "sha256": "793bf35d74335559c0e964d9394081ea97baff2e521de13632b16204378df4df",
+      "input_sha256": "e4702eb2488c31a145c439e39091554f7c27f88577b8e2bc324ed3e7553be268",
+      "rows": 1024,
+      "original_gpu_topk_ids_and_weights_raw_exact": true
+    },
+    "fp32": {
+      "sha256": "82145d3c968f8a93c0ebd8952df047ff00a4c58e4a4342fd4a6b651e6852b1e1",
+      "input_sha256": "7088c53adb9a9b836704e81f0d53993eba0b4dccf84dbfb34ac8d019befe07a9",
+      "rows": 1024,
+      "original_gpu_topk_ids_and_weights_raw_exact": true
+    }
+  },
+  "scope": "1024 synthetic well-separated cases per profile; independent Torch GPU softmax/topk/normalization; no model data"
+}

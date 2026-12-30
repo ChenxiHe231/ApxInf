@@ -1,0 +1,828 @@
+//! Persistent graph memory and session-owned prepared native executions.
+
+use std::any::{Any, TypeId};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
+use std::hash::Hash;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use apxinf_core::{Error, Result};
+
+use crate::buffer::CudaBuffer;
+
+const WORKSPACE_ALIGNMENT: usize = 256;
+
+/// Provider scratch blocks are rounded up to this granularity, so per-block
+/// overhead stays under one granularity unit instead of up to 2× at each
+/// power-of-two boundary. It is a power of two and a multiple of the 256-byte
+/// alignment the native bind path enforces.
+const PROVIDER_SCRATCH_GRANULARITY: usize = 1 << 20;
+
+/// For sessions that opt in to stale binding retirement, an execution is
+/// removed after this many unused prepare traversals. One missed traversal is
+/// tolerated; variable-length runners should leave retirement disabled.
+pub(crate) const STALE_GENERATIONS: u64 = 2;
+
+#[derive(Default)]
+struct WorkspaceState {
+    generation: u64,
+    active_allocations: usize,
+    live_requested_bytes: usize,
+    peak_requested_bytes: usize,
+    high_water_bytes: usize,
+    free_blocks: BTreeMap<usize, usize>,
+}
+
+struct WorkspaceLease {
+    state: Arc<Mutex<WorkspaceState>>,
+    _storage: CudaBuffer,
+    start: usize,
+    extent: usize,
+    requested_bytes: usize,
+    generation: u64,
+}
+
+impl Drop for WorkspaceLease {
+    fn drop(&mut self) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        if state.generation != self.generation || state.active_allocations == 0 {
+            return;
+        }
+        state.active_allocations -= 1;
+        state.live_requested_bytes = state
+            .live_requested_bytes
+            .saturating_sub(self.requested_bytes);
+        if self.extent != 0 {
+            state.free_blocks.entry(self.start).or_insert(self.extent);
+            merge_adjacent_free_blocks(&mut state.free_blocks);
+        }
+    }
+}
+
+/// Persistent device arena used by a fixed-shape CUDA graph.
+/// Native operator executions are deliberately not stored here.
+pub struct GraphWorkspace {
+    storage: CudaBuffer,
+    state: Arc<Mutex<WorkspaceState>>,
+}
+
+impl GraphWorkspace {
+    pub fn new(capacity_bytes: usize, device: usize) -> Result<Self> {
+        if capacity_bytes == 0 {
+            return Err(Error::Other(
+                "static inference workspace capacity must be non-zero".into(),
+            ));
+        }
+        Ok(Self {
+            storage: CudaBuffer::alloc(capacity_bytes, device).map_err(Error::Cuda)?,
+            state: Arc::new(Mutex::new(WorkspaceState {
+                free_blocks: BTreeMap::from([(0, capacity_bytes)]),
+                ..WorkspaceState::default()
+            })),
+        })
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.storage.len()
+    }
+
+    pub fn used(&self) -> usize {
+        self.lock_state()
+            .map(|state| state.high_water_bytes)
+            .unwrap_or(0)
+    }
+
+    pub fn peak_used(&self) -> usize {
+        self.lock_state()
+            .map(|state| state.peak_requested_bytes)
+            .unwrap_or(0)
+    }
+
+    fn reset(&self) -> Result<()> {
+        let capacity = self.storage.len();
+        let mut state = self.lock_state()?;
+        state.generation = state
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| Error::Other("workspace generation overflow".into()))?;
+        state.active_allocations = 0;
+        state.live_requested_bytes = 0;
+        state.peak_requested_bytes = 0;
+        state.high_water_bytes = 0;
+        state.free_blocks.clear();
+        state.free_blocks.insert(0, capacity);
+        Ok(())
+    }
+
+    pub fn allocate(&self, bytes: usize, device: usize) -> Result<CudaBuffer> {
+        if device != self.storage.device() {
+            return Err(Error::Other(format!(
+                "static inference workspace is on CUDA {}, but operation targets CUDA {device}",
+                self.storage.device()
+            )));
+        }
+        let extent = align_extent(bytes)?;
+        let mut state = self.lock_state()?;
+        let start = take_free_block(&mut state.free_blocks, extent).ok_or_else(|| {
+            Error::Other(format!(
+                "static inference workspace exhausted: need {} contiguous bytes, capacity is {} bytes",
+                extent.max(bytes),
+                self.storage.len()
+            ))
+        })?;
+        state.active_allocations = state
+            .active_allocations
+            .checked_add(1)
+            .ok_or_else(|| Error::Other("workspace active allocation overflow".into()))?;
+        state.live_requested_bytes = state
+            .live_requested_bytes
+            .checked_add(bytes)
+            .ok_or_else(|| Error::Other("workspace live byte overflow".into()))?;
+        let allocation_end = start
+            .checked_add(bytes)
+            .ok_or_else(|| Error::Other("workspace high-water overflow".into()))?;
+        state.high_water_bytes = state.high_water_bytes.max(allocation_end);
+        state.peak_requested_bytes = state.peak_requested_bytes.max(state.live_requested_bytes);
+        let lease = Arc::new(WorkspaceLease {
+            state: Arc::clone(&self.state),
+            _storage: self.storage.clone(),
+            start,
+            extent,
+            requested_bytes: bytes,
+            generation: state.generation,
+        });
+        drop(state);
+        let retained_owner: Arc<dyn Any + Send + Sync> = Arc::new(self.storage.clone());
+        self.storage
+            .view_with_owner(start, bytes, lease, retained_owner)
+            .map_err(Error::Cuda)
+    }
+
+    fn lock_state(&self) -> Result<std::sync::MutexGuard<'_, WorkspaceState>> {
+        self.state
+            .lock()
+            .map_err(|_| Error::Other("static inference workspace state mutex is poisoned".into()))
+    }
+}
+
+fn align_extent(bytes: usize) -> Result<usize> {
+    if bytes == 0 {
+        return Ok(0);
+    }
+    bytes
+        .checked_add(WORKSPACE_ALIGNMENT - 1)
+        .map(|end| end & !(WORKSPACE_ALIGNMENT - 1))
+        .ok_or_else(|| Error::Other("static inference workspace extent overflow".into()))
+}
+
+fn take_free_block(free_blocks: &mut BTreeMap<usize, usize>, extent: usize) -> Option<usize> {
+    let mut selected = None;
+    for (start, block_extent) in free_blocks.iter() {
+        if *block_extent >= extent
+            && selected.is_none_or(|(_, selected_extent)| *block_extent < selected_extent)
+        {
+            selected = Some((*start, *block_extent));
+        }
+    }
+    let (start, block_extent) = selected?;
+    free_blocks.remove(&start);
+    if block_extent > extent {
+        free_blocks.insert(start + extent, block_extent - extent);
+    }
+    Some(start)
+}
+
+fn merge_adjacent_free_blocks(free_blocks: &mut BTreeMap<usize, usize>) {
+    let mut merged = BTreeMap::new();
+    for (&start, &extent) in free_blocks.iter() {
+        if let Some((&last_start, &last_extent)) = merged.last_key_value() {
+            if last_start + last_extent == start {
+                *merged.get_mut(&last_start).expect("last key exists") = last_extent + extent;
+                continue;
+            }
+        }
+        merged.insert(start, extent);
+    }
+    *free_blocks = merged;
+}
+
+/// Runner-owned temporary storage shared by serial operators and profiles.
+/// Separate streams/devices receive disjoint blocks. Clones share ownership;
+/// executions retain their actual block so growth never invalidates old graphs.
+///
+/// Users of a shared block must be serialized on that block's stream: a
+/// captured graph must be replayed on the stream it was captured from, and two
+/// executions borrowing the same block must not be enqueued concurrently on
+/// different streams. Blocks are keyed by the raw stream handle, so a caller
+/// must not reuse a stream handle after destroying a stream while work from the
+/// old stream is still in flight. Independent graph branches also need disjoint
+/// storage; a common capture stream does not serialize their replay.
+#[derive(Clone, Default)]
+pub struct ProviderWorkspace {
+    buffers: Rc<RefCell<HashMap<(usize, usize), CudaBuffer>>>,
+}
+
+// Type-erased caches retain typed lookup while supporting generation pruning.
+trait ExecutionCache: Any {
+    fn as_any(&self) -> &dyn Any;
+    fn as_any_mut(&mut self) -> &mut dyn Any;
+    fn retire_unused(&mut self, generation: u64);
+}
+
+struct TypedExecutionCache<K, V>(HashMap<K, (Rc<V>, Cell<u64>)>);
+
+impl<K: Eq + Hash + 'static, V: Any> ExecutionCache for TypedExecutionCache<K, V> {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn retire_unused(&mut self, generation: u64) {
+        self.0
+            .retain(|_, (_, used)| generation.saturating_sub(used.get()) < STALE_GENERATIONS);
+    }
+}
+
+struct ExecutionSessionInner {
+    workspace: Rc<GraphWorkspace>,
+    scratch: Option<ProviderWorkspace>,
+    caches: RefCell<HashMap<TypeId, Box<dyn ExecutionCache>>>,
+    generation: Cell<u64>,
+    retire_stale_bindings: bool,
+    prepared_sequence: RefCell<Vec<usize>>,
+    sequence_cursor: Cell<usize>,
+}
+
+impl ExecutionSessionInner {
+    fn lookup<K, V>(&self, key: &K) -> Option<Rc<V>>
+    where
+        K: Eq + Hash + 'static,
+        V: Any,
+    {
+        let caches = self.caches.borrow();
+        let cache = caches
+            .get(&TypeId::of::<(K, V)>())?
+            .as_any()
+            .downcast_ref::<TypedExecutionCache<K, V>>()?;
+        let (value, used) = cache.0.get(key)?;
+        used.set(self.generation.get());
+        Some(value.clone())
+    }
+
+    fn store<K, V>(&self, key: K, value: Rc<V>)
+    where
+        K: Eq + Hash + 'static,
+        V: Any,
+    {
+        let mut caches = self.caches.borrow_mut();
+        let cache = caches
+            .entry(TypeId::of::<(K, V)>())
+            .or_insert_with(|| Box::new(TypedExecutionCache::<K, V>(HashMap::new())));
+        // Values and per-entry generation marks have interior mutability only
+        // for lookup; insertion uses the concrete cache's Any identity below.
+        let cache = cache
+            .as_any_mut()
+            .downcast_mut::<TypedExecutionCache<K, V>>()
+            .expect("execution cache type identity collision");
+        cache
+            .0
+            .insert(key, (value, Cell::new(self.generation.get())));
+    }
+}
+
+/// Owns reusable prepared resources for one eager/capture/replay session.
+/// Only operators with real prepare state (currently GEMM and Attention) use
+/// the typed cache and prepared sequence. Stateless operators launch directly.
+/// Cached executions are retained until the session is dropped by default.
+#[derive(Clone)]
+pub struct ExecutionSession {
+    inner: Rc<ExecutionSessionInner>,
+}
+
+impl ExecutionSession {
+    /// Whether this thread can open a new preparation scope.
+    ///
+    /// A caller-owned session or CUDA Graph capture keeps responsibility for
+    /// its existing resources and synchronization boundary.
+    pub fn can_start() -> bool {
+        !has_active_session() && !is_capturing()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prepared_ids_for_test(&self) -> Vec<usize> { self.inner.prepared_sequence.borrow().clone() }
+
+    /// Keep provider scratch private to each execution. This preserves disjoint
+    /// workspaces for existing runners that capture independent graph branches.
+    pub fn new(workspace: GraphWorkspace) -> Self {
+        Self::with_optional_provider_workspace(workspace, None)
+    }
+
+    /// Share temporary storage between operators/profiles that execute serially.
+    /// Do not use the same pool across independent branches of a CUDA graph,
+    /// even when those branches were captured from the same stream.
+    pub fn with_provider_workspace(workspace: GraphWorkspace, scratch: ProviderWorkspace) -> Self {
+        Self::with_optional_provider_workspace(workspace, Some(scratch))
+    }
+
+    fn with_optional_provider_workspace(
+        workspace: GraphWorkspace,
+        scratch: Option<ProviderWorkspace>,
+    ) -> Self {
+        Self {
+            inner: Rc::new(ExecutionSessionInner {
+                workspace: Rc::new(workspace),
+                scratch,
+                caches: RefCell::new(HashMap::new()),
+                generation: Cell::new(0),
+                retire_stale_bindings: false,
+                prepared_sequence: RefCell::new(Vec::new()),
+                sequence_cursor: Cell::new(0),
+            }),
+        }
+    }
+
+    pub fn with_capacity(capacity_bytes: usize, device: usize) -> Result<Self> {
+        GraphWorkspace::new(capacity_bytes, device).map(Self::new)
+    }
+
+    /// Opt in to retiring executions after two unused prepare traversals.
+    ///
+    /// Runner authors should enable this only when obsolete bindings should be
+    /// discarded as the session is reused. Leave it disabled for variable-length
+    /// decode: later steps may be needed again after several shorter requests.
+    /// This does not change activation workspace or provider scratch sharing;
+    /// captured graphs retain the executions and storage they reference.
+    /// Configure the session before cloning it.
+    ///
+    /// # Panics
+    /// Panics if the session has already been cloned and is still shared.
+    pub fn retire_stale_bindings(mut self) -> Self {
+        Rc::get_mut(&mut self.inner)
+            .expect("configure stale binding retirement before cloning the session")
+            .retire_stale_bindings = true;
+        self
+    }
+
+    pub fn workspace(&self) -> &GraphWorkspace {
+        &self.inner.workspace
+    }
+
+    /// Number of shared provider scratch blocks currently held by the pool.
+    #[cfg(test)]
+    pub(crate) fn provider_scratch_blocks(&self) -> usize {
+        self.inner
+            .scratch
+            .as_ref()
+            .map_or(0, |pool| pool.buffers.borrow().len())
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.inner.workspace.capacity()
+    }
+
+    pub fn used(&self) -> usize {
+        self.inner.workspace.used()
+    }
+
+    /// Traverse the real execution once before graph capture.
+    ///
+    /// This allocates deterministic workspace slices, prepares native resources,
+    /// and records the order of prepared operators. Reuses matching bindings;
+    /// optional stale retirement runs after successful traversal. Captured
+    /// graphs retain their own resources.
+    /// Stateless operators execute directly and do not enter the cache or sequence.
+    pub fn prepare<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
+        prepare_with_session(self, operation)
+    }
+
+    /// Execute a traversal using resources installed by [`Self::prepare`].
+    ///
+    /// During CUDA graph capture this rejects missing or reordered operator
+    /// executions instead of creating plans or tuning candidates in capture.
+    pub fn run<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
+        with_session(self, operation)
+    }
+}
+
+thread_local! {
+    static ACTIVE_SESSION: Cell<*const ExecutionSessionInner> = const { Cell::new(std::ptr::null()) };
+    static PREPARING: Cell<bool> = const { Cell::new(false) };
+    static CAPTURE_FAILURE: RefCell<Option<String>> = const { RefCell::new(None) };
+    static CAPTURE_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static CAPTURE_TARGET: Cell<Option<CaptureTarget>> = const { Cell::new(None) };
+    static CAPTURED_RESOURCES: RefCell<Vec<Rc<dyn Any>>> = const { RefCell::new(Vec::new()) };
+}
+
+#[derive(Clone, Copy)]
+struct CaptureTarget {
+    device: usize,
+    stream: usize,
+}
+
+struct ActiveSessionGuard {
+    session: *const ExecutionSessionInner,
+    preparing: bool,
+}
+
+impl Drop for ActiveSessionGuard {
+    fn drop(&mut self) {
+        ACTIVE_SESSION.with(|active| active.set(self.session));
+        PREPARING.with(|preparing| preparing.set(self.preparing));
+    }
+}
+
+fn with_session_phase<T>(
+    session: &ExecutionSession,
+    prepare: bool,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    ACTIVE_SESSION.with(|active| {
+        if !active.get().is_null() {
+            return Err(Error::Other(
+                "nested execution sessions are not supported".into(),
+            ));
+        }
+        session.inner.workspace.reset()?;
+        if prepare {
+            // Record a new traversal while preserving matching cached bindings.
+            let generation = session
+                .inner
+                .generation
+                .get()
+                .checked_add(1)
+                .ok_or_else(|| Error::Other("execution generation overflow".into()))?;
+            session.inner.generation.set(generation);
+            session.inner.prepared_sequence.borrow_mut().clear();
+        }
+        session.inner.sequence_cursor.set(0);
+        let previous = active.replace(Rc::as_ptr(&session.inner));
+        let previous_preparing = PREPARING.with(|preparing| preparing.replace(prepare));
+        let _guard = ActiveSessionGuard {
+            session: previous,
+            preparing: previous_preparing,
+        };
+        // Captures need the activation arena and each used execution, not the
+        // mutable binding cache. Retaining the whole session would pin a later
+        // eager generation merely because an older graph is still alive.
+        retain_resource(&session.inner.workspace);
+        let result = operation();
+        // Retire only after a successful traversal. A partial traversal that
+        // errors out has not established a complete set of used bindings, so
+        // retiring then would drop executions the next request still needs.
+        if prepare && result.is_ok() && session.inner.retire_stale_bindings {
+            for cache in session.inner.caches.borrow_mut().values_mut() {
+                cache.retire_unused(session.inner.generation.get());
+            }
+        }
+        if result.is_ok()
+            && !prepare
+            && session.inner.sequence_cursor.get() != session.inner.prepared_sequence.borrow().len()
+        {
+            return Err(Error::Other(
+                "execution session traversal ended before the prepared operator sequence".into(),
+            ));
+        }
+        result
+    })
+}
+
+pub(crate) fn prepare_with_session<T>(
+    session: &ExecutionSession,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    with_session_phase(session, true, operation)
+}
+
+pub(crate) fn with_session<T>(
+    session: &ExecutionSession,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    with_session_phase(session, false, operation)
+}
+
+/// Native resources may be created only outside capture. A non-preparation
+/// traversal with an active session must hit the execution cache.
+pub(crate) fn may_prepare_native_resources() -> bool {
+    !is_capturing()
+        && (PREPARING.with(Cell::get) || ACTIVE_SESSION.with(|active| active.get().is_null()))
+}
+
+pub(crate) fn has_active_session() -> bool {
+    ACTIVE_SESSION.with(|active| !active.get().is_null())
+}
+
+pub(crate) fn begin_capture_retention(device: usize, stream: usize) {
+    CAPTURE_FAILURE.with(|failure| failure.borrow_mut().take());
+    CAPTURED_RESOURCES.with(|resources| resources.borrow_mut().clear());
+    CAPTURE_TARGET.with(|target| target.set(Some(CaptureTarget { device, stream })));
+    CAPTURE_ACTIVE.with(|active| active.set(true));
+}
+
+pub(crate) fn end_capture_retention() -> Vec<Rc<dyn Any>> {
+    CAPTURE_FAILURE.with(|failure| failure.borrow_mut().take());
+    CAPTURE_ACTIVE.with(|active| active.set(false));
+    CAPTURE_TARGET.with(|target| target.set(None));
+    CAPTURED_RESOURCES.with(|resources| std::mem::take(&mut *resources.borrow_mut()))
+}
+
+/// First failure wins; caught errors must never publish a partially rewired graph.
+pub(crate) fn poison_capture(message: &str) {
+    if is_capturing() {
+        CAPTURE_FAILURE.with(|failure| {
+            let mut failure = failure.borrow_mut();
+            if failure.is_none() { *failure = Some(message.to_owned()); }
+        });
+    }
+}
+pub(crate) fn capture_failure() -> Option<String> {
+    CAPTURE_FAILURE.with(|failure| failure.borrow().clone())
+}
+
+pub(crate) fn is_capturing() -> bool {
+    CAPTURE_ACTIVE.with(Cell::get)
+}
+
+pub(crate) fn validate_capture_target(device: usize, stream: usize) -> Result<()> {
+    CAPTURE_TARGET.with(|target| match target.get() {
+        Some(active) if active.device != device || active.stream != stream => Err(Error::Other(
+            format!(
+                "prepared execution is bound to CUDA device {device} stream 0x{stream:x}, but the active capture targets CUDA device {} stream 0x{:x}; multi-stream capture is not supported",
+                active.device, active.stream
+            ),
+        )),
+        _ => Ok(()),
+    })
+}
+
+pub(crate) fn lookup_execution<K, V>(key: &K) -> Option<Rc<V>>
+where
+    K: Eq + Hash + 'static,
+    V: Any,
+{
+    ACTIVE_SESSION.with(|active| {
+        let inner = active.get();
+        if inner.is_null() {
+            None
+        } else {
+            unsafe { &*inner }.lookup(key)
+        }
+    })
+}
+
+pub(crate) fn store_execution<K, V>(key: K, value: Rc<V>)
+where
+    K: Eq + Hash + 'static,
+    V: Any,
+{
+    ACTIVE_SESSION.with(|active| {
+        let inner = active.get();
+        if !inner.is_null() {
+            unsafe { &*inner }.store(key, value);
+        }
+    });
+}
+
+/// Record one operator occurrence and enforce that capture follows the exact
+/// execution order established by `prepare_with_session`.
+pub(crate) fn use_execution<T: Any>(resource: &Rc<T>) -> Result<()> {
+    let identity = Rc::as_ptr(resource).cast::<()>() as usize;
+    ACTIVE_SESSION.with(|active| {
+        let inner = active.get();
+        if inner.is_null() {
+            return Ok(());
+        }
+        let inner = unsafe { &*inner };
+        if PREPARING.with(Cell::get) {
+            inner.prepared_sequence.borrow_mut().push(identity);
+            return Ok(());
+        }
+        let cursor = inner.sequence_cursor.get();
+        let sequence = inner.prepared_sequence.borrow();
+        if sequence.get(cursor).copied() != Some(identity) {
+            return Err(Error::Other(format!(
+                "execution session operator sequence mismatch at index {cursor}; prepare and capture must use identical operators and bindings"
+            )));
+        }
+        inner.sequence_cursor.set(cursor + 1);
+        Ok(())
+    })?;
+    retain_resource(resource);
+    Ok(())
+}
+
+pub(crate) fn retain_resource<T: Any>(resource: &Rc<T>) {
+    if !is_capturing() {
+        return;
+    }
+    let resource: Rc<dyn Any> = resource.clone();
+    CAPTURED_RESOURCES.with(|resources| {
+        let mut resources = resources.borrow_mut();
+        if !resources.iter().any(|stored| Rc::ptr_eq(stored, &resource)) {
+            resources.push(resource);
+        }
+    });
+}
+
+/// Session-aware allocation for direct-launch operators. During an
+/// execution session it sub-allocates deterministically from the session
+/// arena; eager calls own a zeroed allocation directly.
+pub(crate) fn output_buffer(ctx: &crate::CudaContext, bytes: usize) -> Result<CudaBuffer> {
+    ACTIVE_SESSION.with(|active| {
+        let inner = active.get();
+        if inner.is_null() {
+            // The runtime stream is deliberately non-blocking, so a memset on
+            // the legacy default stream is not ordered before the operator
+            // that consumes this output. Keep initialization on the same
+            // stream to prevent a late memset from erasing kernel results.
+            CudaBuffer::alloc_zeros_async(bytes, ctx.device_id(), ctx.stream()).map_err(Error::Cuda)
+        } else {
+            unsafe { &*inner }
+                .workspace
+                .allocate(bytes, ctx.device_id())
+        }
+    })
+}
+
+/// Allocate output storage without clearing it. Use only when the following
+/// kernel overwrites the complete logical output.
+pub(crate) fn output_buffer_uninitialized(
+    ctx: &crate::CudaContext,
+    bytes: usize,
+) -> Result<CudaBuffer> {
+    ACTIVE_SESSION.with(|active| {
+        let inner = active.get();
+        if inner.is_null() {
+            CudaBuffer::alloc(bytes, ctx.device_id()).map_err(Error::Cuda)
+        } else {
+            unsafe { &*inner }
+                .workspace
+                .allocate(bytes, ctx.device_id())
+        }
+    })
+}
+
+/// Like [`output_buffer`], but cleared even when the session arena hands back
+/// a reused view.
+pub(crate) fn output_buffer_zeroed(ctx: &crate::CudaContext, bytes: usize) -> Result<CudaBuffer> {
+    ACTIVE_SESSION.with(|active| {
+        let inner = active.get();
+        if inner.is_null() {
+            CudaBuffer::alloc_zeros_async(bytes, ctx.device_id(), ctx.stream()).map_err(Error::Cuda)
+        } else {
+            let buffer = unsafe { &*inner }
+                .workspace
+                .allocate(bytes, ctx.device_id())?;
+            buffer
+                .memset_async(0, bytes, ctx.stream())
+                .map_err(Error::Cuda)?;
+            Ok(buffer)
+        }
+    })
+}
+
+/// As [`output_buffer_zeroed`], but only the trailing rows of each group:
+/// `group_bytes - used_bytes` trailing bytes in each of `groups` groups.
+pub(crate) fn output_buffer_tail_zeroed(
+    ctx: &crate::CudaContext,
+    groups: usize,
+    group_bytes: usize,
+    used_bytes: usize,
+) -> Result<CudaBuffer> {
+    let bytes = groups
+        .checked_mul(group_bytes)
+        .ok_or_else(|| Error::Other("scratch extent overflow".into()))?;
+    let tail = group_bytes
+        .checked_sub(used_bytes)
+        .ok_or_else(|| Error::Other("scratch used bytes exceed group extent".into()))?;
+    ACTIVE_SESSION.with(|active| {
+        let inner = active.get();
+        let buffer = if inner.is_null() {
+            // A fresh driver allocation still has to establish the tail, but
+            // it is not a reused arena, so the payload rows need no clearing.
+            CudaBuffer::alloc(bytes, ctx.device_id()).map_err(Error::Cuda)?
+        } else {
+            unsafe { &*inner }
+                .workspace
+                .allocate(bytes, ctx.device_id())?
+        };
+        if tail > 0 && groups > 0 {
+            buffer
+                .memset_2d_async(0, used_bytes, group_bytes, tail, groups, ctx.stream())
+                .map_err(Error::Cuda)?;
+        }
+        Ok(buffer)
+    })
+}
+
+/// Scratch is separate from activation liveness and persistent KV/state. Each
+/// stream uses its own block, rounded up to [`PROVIDER_SCRATCH_GRANULARITY`] so
+/// per-block overhead stays bounded instead of doubling at power-of-two
+/// boundaries. A block is replaced only when it is too small; executions retain
+/// their actual block, so growth never invalidates old graphs. Opt-in execution
+/// retirement can release obsolete bindings; graphs retain their own references.
+///
+/// Callers reach this after native prepare already allocated working private
+/// scratch, so sharing is an optimization rather than a requirement. If the
+/// shared block itself cannot be allocated for lack of device memory, this
+/// returns `None` and the execution keeps its private scratch instead of
+/// failing prepare; any other allocation error still propagates.
+pub(crate) fn provider_scratch(
+    ctx: &crate::CudaContext,
+    bytes: usize,
+) -> Result<Option<CudaBuffer>> {
+    if bytes == 0 {
+        return Ok(None);
+    }
+    ACTIVE_SESSION.with(|active| {
+        let inner = active.get();
+        if inner.is_null() {
+            return Ok(None);
+        }
+        let inner = unsafe { &*inner };
+        let Some(pool) = &inner.scratch else {
+            return Ok(None);
+        };
+        let key = (ctx.device_id(), ctx.stream().handle() as usize);
+        let mut scratch = pool.buffers.borrow_mut();
+        if !scratch
+            .get(&key)
+            .is_some_and(|buffer| buffer.len() >= bytes)
+        {
+            let capacity = round_up_to(bytes, PROVIDER_SCRATCH_GRANULARITY)?;
+            #[cfg(test)]
+            let capacity = SCRATCH_ALLOC_OVERRIDE.with(Cell::get).unwrap_or(capacity);
+            let Some(buffer) =
+                CudaBuffer::try_alloc(capacity, ctx.device_id()).map_err(Error::Cuda)?
+            else {
+                return Ok(None);
+            };
+            scratch.insert(key, buffer);
+        }
+        Ok(scratch.get(&key).cloned())
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    static SCRATCH_ALLOC_OVERRIDE: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Test hook: replace the byte count of new provider scratch blocks, e.g. with
+/// an impossible size to inject a real device out-of-memory failure.
+#[cfg(test)]
+pub(crate) fn override_provider_scratch_alloc(bytes: Option<usize>) {
+    SCRATCH_ALLOC_OVERRIDE.with(|value| value.set(bytes));
+}
+
+/// Round `value` up to a multiple of `align` (a power of two), returning an
+/// error on overflow.
+fn round_up_to(value: usize, align: usize) -> Result<usize> {
+    value
+        .checked_add(align - 1)
+        .map(|end| end & !(align - 1))
+        .ok_or_else(|| Error::Other("provider scratch capacity overflow".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_scratch_shares_serial_profiles_isolates_streams_and_keeps_old_blocks() {
+        let ctx = crate::CudaContext::new(0).unwrap();
+        let other = crate::CudaContext::new(0).unwrap();
+        let pool = ProviderWorkspace::default();
+        let first = ExecutionSession::with_provider_workspace(
+            GraphWorkspace::new(256, 0).unwrap(),
+            pool.clone(),
+        );
+        let second =
+            ExecutionSession::with_provider_workspace(GraphWorkspace::new(256, 0).unwrap(), pool);
+        let small = first
+            .prepare(|| Ok(provider_scratch(&ctx, 257)?.unwrap()))
+            .unwrap();
+        let same = second
+            .prepare(|| Ok(provider_scratch(&ctx, 500)?.unwrap()))
+            .unwrap();
+        assert_eq!(small.ptr(), same.ptr());
+        let separate = second
+            .prepare(|| Ok(provider_scratch(&other, 500)?.unwrap()))
+            .unwrap();
+        assert_ne!(small.ptr(), separate.ptr());
+        small.copy_from_host(&vec![42; small.len()]).unwrap();
+        // Exceed the current block's granularity to force it to grow.
+        let large = second
+            .prepare(|| Ok(provider_scratch(&ctx, PROVIDER_SCRATCH_GRANULARITY + 1)?.unwrap()))
+            .unwrap();
+        assert_ne!(small.ptr(), large.ptr());
+        drop(first);
+        drop(second);
+        let mut bytes = vec![0; small.len()];
+        small.copy_to_host(&mut bytes).unwrap();
+        assert!(bytes.iter().all(|&x| x == 42));
+    }
+}

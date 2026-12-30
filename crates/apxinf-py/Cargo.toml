@@ -1,0 +1,35 @@
+[package]
+name = "apxinf-py"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "PyO3 bindings for the ApxInf VLA runtime (L0/L1 bare-model infer)."
+
+[lib]
+name = "apxinf_py"
+# `cdylib` produces the Python extension module; `rlib` lets `cargo test`
+# build an in-crate unit-test harness against the same code.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+apxinf-core = { path = "../apxinf-core" }
+apxinf-model = { path = "../apxinf-model" }
+apxinf-tokenizer = { path = "../apxinf-tokenizer", features = ["sentencepiece"] }
+# Keep pyo3 default features (incl. `macros`); `extension-module` is opt-in
+# below so `cargo test` can still link a Python interpreter for the harness.
+pyo3 = "0.22"
+numpy = "0.22"
+
+[features]
+default = []
+mlx = ["apxinf-model/mlx"]
+# Enabled by maturin so the cdylib does not link libpython. Left off for
+# `cargo test`, which needs to link a Python interpreter for the harness.
+extension-module = ["pyo3/extension-module"]
+# Optional CPU GEMM library. Without OpenBLAS, use the Rust fallback.
+openblas = ["apxinf-model/openblas"]
+# Forward CUDA support to the model crate. CPU PI0.5 needs no CUDA feature.
+cuda = ["apxinf-model/cuda"]
+# Forward HIP support to the model crate, so `device="hip:N"` reaches the HIP
+# pi05 runtime. Builds without ROCm too; loading then reports why it cannot.
+hip = ["apxinf-model/hip"]

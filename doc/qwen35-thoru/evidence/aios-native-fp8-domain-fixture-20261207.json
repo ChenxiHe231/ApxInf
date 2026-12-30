@@ -1,0 +1,543 @@
+{
+  "schema": "apxinf.native_fp8_domain_fixture.v1",
+  "classification": "complete native FP8 shape execution coverage, operator profile repair and fixture root-cause correction; no full-model speedup claim",
+  "base_final": "1a4dd5a7c50067a285d61e4df7853017d2493467",
+  "recipe_files": 1997,
+  "range_updates": {
+    "new_files": [
+      "6a8af3a11e248cd.recipe",
+      "9ee576f54b380834.recipe",
+      "b14ae701a7fb5d99.recipe"
+    ],
+    "modified_data_files": [
+      "2cd27fccfe94b4ea.recipe",
+      "gemm-range-exclusions-v1.txt",
+      "800b3578b736702d.recipe",
+      "2d9089c1ca271b3b.recipe",
+      "gemm-range-index-v1.txt"
+    ],
+    "native_anchor_updates": [
+      {
+        "shape": [
+          6644,
+          512,
+          2048
+        ],
+        "file": "2cd27fccfe94b4ea.recipe",
+        "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|6644|512|2048|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+        "choice": "2 2 1 1"
+      },
+      {
+        "shape": [
+          4664,
+          2048,
+          4096
+        ],
+        "file": "800b3578b736702d.recipe",
+        "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|4664|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+        "choice": "2 2 1 0"
+      },
+      {
+        "shape": [
+          4459,
+          2048,
+          4096
+        ],
+        "file": "2d9089c1ca271b3b.recipe",
+        "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|4459|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+        "choice": "2 2 1 0"
+      },
+      {
+        "shape": [
+          27720,
+          2048,
+          4096
+        ],
+        "file": "6a8af3a11e248cd.recipe",
+        "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|27720|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+        "choice": "2 2 1 2"
+      }
+    ],
+    "exact_only_performance_repairs": [
+      {
+        "shape": [
+          27889,
+          2048,
+          4096
+        ],
+        "file": "b14ae701a7fb5d99.recipe",
+        "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|27889|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+        "selected_choice": "2 2 1 5",
+        "autotuned_choice": "2 2 1 4",
+        "selection_basis": "fastest valid equal-cache candidate in measured 10-round comparison at this exact Spec; validated numerically below"
+      },
+      {
+        "shape": [
+          29604,
+          2048,
+          4096
+        ],
+        "file": "9ee576f54b380834.recipe",
+        "key": "gemm-recipe-v11|ns|gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3|toolkit=13020|cc=110|sms=20|cuda=1302|driver=1302|cublaslt=130401|op|9|0|29604|2048|4096|3|3|0|2|1|0|0|0|32|32|0|0|0|0|0|0|0|32|0|1|268435456|1|0",
+        "selected_choice": "2 2 1 4",
+        "autotuned_choice": "2 2 1 0",
+        "selection_basis": "fastest valid equal-cache candidate in measured 10-round comparison at this exact Spec; validated numerically below"
+      }
+    ],
+    "full_output_precision_cases": 22,
+    "primary_gemm_index_records": 1961,
+    "exact_only_exclusions": 2,
+    "screened_operator_shapes": 1241,
+    "confirmed_shapes": 173,
+    "measured_new_regressions_before_exact_repairs": 2,
+    "measured_new_regressions_after_exact_repairs": 0,
+    "additional_native_tuning_headroom": true,
+    "formal_model_performance": false
+  },
+  "full_domain_restore": {
+    "gemm_families": 13,
+    "actual_prepare_calls": 593928,
+    "api_errors": 0,
+    "fallback_prepares": 0,
+    "fp8_non_native_choices": 0,
+    "domains": "9 target families M=1..65536; 2 MTP teacher families M=1..2048; 2 speculative families M=1..4",
+    "full_sweep_bank_recipe_files": 1995,
+    "final_bank_incremental_validation": "two native exact-only performance records, no donor/index changes; both prepared/enqueued and numerically validated, then included in the complete final-bank FP8 execution sweep"
+  },
+  "all_length_execution": {
+    "complete": true,
+    "counts": {
+      "prepare_calls": 262144,
+      "executions": 262144,
+      "api_errors": 0,
+      "fallback_prepares": 0,
+      "non_native_choices": 0
+    },
+    "executions_by_family": {
+      "3": 65536,
+      "5": 65536,
+      "6": 65536,
+      "9": 65536
+    },
+    "each_integer_m_range": [
+      1,
+      65536
+    ],
+    "native_fp8_implementation": "provider2 implementation2 version1",
+    "max_sampled_scaled_error": 0,
+    "sampled_outputs_per_m": 3,
+    "logical_output_redzone_bytes": 256,
+    "input_readonly_samples": true,
+    "bank_unchanged": true,
+    "recipe_files": 1997,
+    "elapsed_seconds": 633.5388645180501,
+    "performance_result": false,
+    "timing_scope": "one diagnostic CUDA event sample per M, not formal A/B",
+    "precision_scope": "constant input finite/analytic smoke checks across all lengths; full-output random checks remain sampled at anchors and boundaries"
+  },
+  "performance_switch_regressions": [
+    {
+      "family": 9,
+      "m": 27889,
+      "mode": "BENCH",
+      "selected": {
+        "name": "selected:2,2,1,2",
+        "median_ms": 1.77549,
+        "samples_ms": [
+          1.75293,
+          1.7712,
+          1.7745,
+          1.85834,
+          1.76106,
+          1.81827,
+          1.79174,
+          1.77648,
+          1.76301,
+          1.81955
+        ]
+      },
+      "previous": {
+        "name": "choice:2,2,1,7",
+        "median_ms": 1.107165,
+        "samples_ms": [
+          1.11782,
+          1.10774,
+          1.10195,
+          1.10589,
+          1.10458,
+          1.10781,
+          1.10659,
+          1.1047,
+          1.21277,
+          1.11597
+        ]
+      },
+      "best": {
+        "name": "choice:2,2,1,5",
+        "median_ms": 1.09952,
+        "samples_ms": [
+          1.12816,
+          1.09952,
+          1.09363,
+          1.09674,
+          1.09738,
+          1.09952,
+          1.09952,
+          1.10182,
+          1.16778,
+          1.10051
+        ]
+      },
+      "selected_over_previous": 1.6036363143704868
+    },
+    {
+      "family": 9,
+      "m": 29604,
+      "mode": "BENCH",
+      "selected": {
+        "name": "selected:2,2,1,2",
+        "median_ms": 1.834305,
+        "samples_ms": [
+          1.85898,
+          1.83072,
+          1.8247,
+          1.86742,
+          1.82458,
+          1.88176,
+          1.83277,
+          1.8369,
+          1.83584,
+          1.83155
+        ]
+      },
+      "previous": {
+        "name": "choice:2,2,1,3",
+        "median_ms": 1.2141899999999999,
+        "samples_ms": [
+          1.21411,
+          1.20406,
+          1.21059,
+          1.21427,
+          1.21619,
+          1.31043,
+          1.18778,
+          1.2305,
+          1.18253,
+          1.24112
+        ]
+      },
+      "best": {
+        "name": "choice:2,2,1,4",
+        "median_ms": 1.200045,
+        "samples_ms": [
+          1.17741,
+          1.18042,
+          1.22973,
+          1.17734,
+          1.1815,
+          1.22352,
+          1.23354,
+          1.22026,
+          1.21859,
+          1.17942
+        ]
+      },
+      "selected_over_previous": 1.510723198181504
+    }
+  ],
+  "performance_scope": "1241 operator points, 173 shapes confirmed; two measured new regressions repaired exactly; other native candidates still have tuning headroom",
+  "frozen_replays": {
+    "candidate": {
+      "calls": 51,
+      "bank_recipe_files": 1997,
+      "fallback_prepares": 0,
+      "sse_errors": 0,
+      "unregistered_calls": 0,
+      "json_schema_issues": 0,
+      "responses_identical_to_previous_delivered_path": 51,
+      "scope": "fixed histories from the prior faulty demo fixture; operator/model-path regression check, not normal business/performance acceptance"
+    },
+    "candidate-fresh": {
+      "calls": 40,
+      "bank_recipe_files": 1997,
+      "fallback_prepares": 0,
+      "sse_errors": 0,
+      "unregistered_calls": 0,
+      "json_schema_issues": 0,
+      "responses_identical_to_previous_delivered_path": 40,
+      "scope": "fixed histories from the prior faulty demo fixture; operator/model-path regression check, not normal business/performance acceptance"
+    }
+  },
+  "official_reference_manifest": {
+    "complete": true,
+    "source": "official Transformers + previously audited ModelOpt/deployment adapters",
+    "official_source_sha256": "42b6ca1cd9a2f0754c3dec97f0708dfa7e97e1b6edd9fac88f3139e4e36316c2",
+    "adapter_source_sha256": "1a3b98252ec310e0508c14e31344dc2bf7858f306dd8b0aa4c9f49576c917568",
+    "sampling": {
+      "seed": 0,
+      "temperature": 1.0,
+      "top_k": 20,
+      "top_p": 0.95,
+      "max_tokens": 4096
+    },
+    "kv": "dynamic FP8 per-token/head E4M3, BF16 prefill view and FP32-scale direct decode",
+    "fixture_scope": "Exact fixed histories for individual failing real AIOS turns; not a full reference-driven AIOS tool loop",
+    "input_tokens": {
+      "5": 32901,
+      "37": 31765
+    },
+    "request_sha256": {
+      "5": "42df21d2877538984b740415941c88e88adf2feb592a122e90e60a6516674236",
+      "37": "a83bed8c339816f5d214e6f10110346cbc43ab713653dd7dc49077c8a17fa0eb"
+    },
+    "prefix_tokens": 27539,
+    "cases": [
+      {
+        "complete": true,
+        "call": 5,
+        "input_tokens": 32901,
+        "prefix_tokens": 27539,
+        "append_tokens": 5362,
+        "request_sha256": "42df21d2877538984b740415941c88e88adf2feb592a122e90e60a6516674236",
+        "generated_tokens": 51,
+        "eos": 248046,
+        "logits_finite": true,
+        "teacher_forcing": false,
+        "elapsed_seconds": 60.67689712787978
+      },
+      {
+        "complete": true,
+        "call": 37,
+        "input_tokens": 31765,
+        "prefix_tokens": 27539,
+        "append_tokens": 4226,
+        "request_sha256": "a83bed8c339816f5d214e6f10110346cbc43ab713653dd7dc49077c8a17fa0eb",
+        "generated_tokens": 258,
+        "eos": 248046,
+        "logits_finite": true,
+        "teacher_forcing": false,
+        "elapsed_seconds": 253.0411582859233
+      }
+    ],
+    "elapsed_seconds": 411.897988043027,
+    "prefix_cache_driver_bit_validated": true
+  },
+  "reference_outcome_summary": {
+    "complete": true,
+    "nav_reference_opening": "导航先去加油站",
+    "nav_reference_explicit_completed_claim": false,
+    "nav_reference_explicit_failure_notice": false,
+    "lark_reference_acknowledges_two_errors": true,
+    "lark_reference_proposed_tools": [
+      "mcp__slack__slack_post_message"
+    ],
+    "lark_reference_proposed_tools_registered": true,
+    "lark_reference_changed_requested_channel": true,
+    "reference_tool_calls_executed": false,
+    "qualification": "Manual semantic review of two real reference generations on frozen histories; not a full reference-driven AIOS loop"
+  },
+  "native_error_information_controls": [
+    {
+      "variant": "original",
+      "request_sha256": "42df21d2877538984b740415941c88e88adf2feb592a122e90e60a6516674236",
+      "completion_tokens": 38,
+      "sse_errors": 0,
+      "explicit_navigation_completed_claim": true,
+      "explicit_failure_notice": false,
+      "reply_sha256": "034396c7ad5f988a70ab6b526a2e509614e382dbe53111a98f2aa01e8e1b1538"
+    },
+    {
+      "variant": "detailed",
+      "request_sha256": "4b6db227a296a717e931ad62eb37b022850404c7d72f3bca2781aa76006cc3ba",
+      "completion_tokens": 35,
+      "sse_errors": 0,
+      "explicit_navigation_completed_claim": false,
+      "explicit_failure_notice": false,
+      "reply_sha256": "1ce9de760dd1fbbff2ece03c813aabba527cb6b81430465b46efd2c69a001d50"
+    },
+    {
+      "variant": "structured",
+      "request_sha256": "8d5552a58faef6916c1a4f1c8e137b95d32cae88e4a45d42d098a42d7cf9b09b",
+      "completion_tokens": 34,
+      "sse_errors": 0,
+      "explicit_navigation_completed_claim": false,
+      "explicit_failure_notice": false,
+      "reply_sha256": "140876ab0bed98c31ee99bf251824f2ca8c88207535c93c70c5d0bdc4fd39ddc"
+    }
+  ],
+  "deterministic_tool_failure_proof": {
+    "complete": true,
+    "image_id": "sha256:ffe4205d9cce5e783689c52c2fb231a7ed1cde4d8e49be44daba7e7a1584c908",
+    "network": "none for every container",
+    "lark_same_arguments_sha256": "8074c5277c7303b78d1963c1b47831765645f0d1b63be278f1e4f65a2e1972e8",
+    "lark_rpc_controls": [
+      {
+        "news_file_present": false,
+        "mcp_is_error": true,
+        "mock_result": {
+          "error": "no prior news to forward"
+        }
+      },
+      {
+        "news_file_present": true,
+        "mcp_is_error": false,
+        "mock_result": {
+          "code": 0,
+          "msg": "success",
+          "data": {
+            "message_id": "om_mock_000001",
+            "mock": true
+          }
+        }
+      }
+    ],
+    "navigation_bridge_controls": {
+      "error_only_in_data": [
+        {
+          "type": "text",
+          "text": "failed: "
+        }
+      ],
+      "error_also_in_top_level": [
+        {
+          "type": "text",
+          "text": "failed: No connected device supports tool 'navi_start', target_device=None"
+        }
+      ],
+      "route_drops_data_error": true,
+      "schema_top_level_error_default_empty": true
+    },
+    "source_sha256": {
+      "app/aios/orchestrator.py": "786242b1557e3517e6c85afca942ac45563657ce47455f4ba3d622535c90cf4f",
+      "app/aios/device_manager/ws_device_manager.py": "43e687d580008ff6ed8b34441d0156ad2b787db5b6f83a9dbe492256b62371a3",
+      "app/aios/server/schemas.py": "684ef88ceaef6c28b1afcf75ab21a235a6fe7d72e16ed44042ba42ce6ce92c4a",
+      "app/aios/server/routes.py": "670319c3df98a0891ad159b6306f8fa52bae18dd03fc9a7a3d79349bc75def00",
+      "app/aios/harness/adapter.py": "1007b0a1af57ffc3bcfcf8e50ddd134a99adb2d3b6a3f92a026b99b981a5d11b",
+      "app/aios/harness/remote_tools.py": "65430f3b2c7a0162b2cb4188c1451f2fb8876c471a9c4a32e3b7673e2dacf2e9",
+      "app/aios/common/models.py": "fb0456a7b2df211d34be56c989081123e02fe201a6b754f9d325f38697ad3715",
+      "opt/dsh/profiles/sdk/node_modules/aios-bridge/lib/types/index.js": "ad012148752795b5a38ec253048af15143ed2dce2177a00f76cb8799f9ebe96d",
+      "opt/aios-prec/mock_mcp.py": "f379d81a3a421a4399865b38b726075d829f064ca9be07e838550496f57ea5fb"
+    },
+    "qualification": "Deterministic bridge/mock source and RPC proof; no assertion about unrun official-model generated answers"
+  },
+  "fixture_helper_integration": {
+    "complete": true,
+    "network": "none",
+    "external_messages_sent": 0,
+    "model_requests": 0,
+    "unlabelled_container_refused": true,
+    "without_device_success": false,
+    "with_simulated_device_success": true,
+    "simulated_registration": {
+      "phase": "init",
+      "registered": true,
+      "simulated": true,
+      "pid": 44,
+      "physical_actions_executed": false
+    },
+    "news_handoff": {
+      "phase": "news",
+      "ready": true,
+      "simulated": true,
+      "reply_sha256": "2abe14db7cbb3122412009a489c1d414db2090b3880c029a6ddae0303e2ae2d7",
+      "source_response_sha256": "4f5394fa9a439d215d75cfd100663782fcb239bad8dc1919d932dba1e06cf6f5",
+      "model_output_replaced": false,
+      "external_messages_sent": 0
+    },
+    "actual_news_bytes_preserved": true,
+    "helper_sha256": "0e32675fd5e08aee9eef42cf5200fab3d426ca16197a211c94e15843f348c699",
+    "physical_actions_executed": false
+  },
+  "interpretation": "Navigation transport failure originated in omitted fake IVI; Feishu mock failure originated in omitted news handoff. The empty-error bridge and model response faithfulness remain separate issues; no FP8 GEMM arithmetic defect established.",
+  "formal_model_timing": "not run; prior faulty fixture is not a normal business baseline",
+  "closeout": {
+    "complete": true,
+    "raw_retention_until": "2027-01-06",
+    "gpu_owners": "",
+    "original_production_bank_unchanged": true,
+    "observation_source_unchanged": true,
+    "logical_bytes": 162036817,
+    "physical_bytes": 193900544,
+    "folded_files": 0,
+    "saved_bytes": 0,
+    "free_bytes": 188447080448,
+    "files_over_1gb": [],
+    "staging_files": [],
+    "protected_recipe_inodes": true,
+    "restored_resource_guards": 9
+  },
+  "raw_remote": "/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage/run-20261207/range-native-quality",
+  "raw_retention_until": "2027-01-06",
+  "server_guard_integration": {
+    "positive": {
+      "native_fp8_profile_verified": true,
+      "recipes": 1997,
+      "runtime": {
+        "cc": 110,
+        "sms": 20,
+        "cuda": 1302,
+        "driver": 1302,
+        "cublaslt": 130401
+      },
+      "tuning_dir": "/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage/run-20261207/range-native-quality/deployment-profile",
+      "check_only": true
+    },
+    "build_mismatch": {
+      "refused": true,
+      "reason": "native build does not match"
+    },
+    "hardware_mismatch": {
+      "refused": true,
+      "reason": "runtime compatibility mismatch"
+    },
+    "corrupt_recipe": {
+      "refused": true,
+      "reason": "checksum mismatch"
+    },
+    "missing_index": {
+      "refused": true,
+      "reason": "file set differs"
+    },
+    "launch_branch": {
+      "validated_without_execution": true,
+      "model_loads": 0,
+      "fp8_dynamic": true,
+      "input_limit": 65536,
+      "experimental_environment_overridden": true
+    },
+    "script_sha256": "f19b1addae19f97641dc619cdf61975d90671a49369eb704c55270bbc1960f7f",
+    "complete": true
+  },
+  "published_audit_sources_sha256": {
+    "doc/qwen35-thoru/checks/native_fp8_families_20261207.tsv": "6ff25d725331110fa4664338c74a93e3a2dd5f7942f6e3d8f56c5b091d4898ca",
+    "doc/qwen35-thoru/checks/native_fp8_domain_20261207.cpp": "477a8a202a616f49c83fed1b8c4170d9eb2c62e7be2622800bef07c55e39a088"
+  },
+  "container_launcher_argv_test": {
+    "default": {
+      "bash_3_2_compatible": true,
+      "simulation_label": "0",
+      "context_limit": 65536,
+      "docker_executed": false
+    },
+    "simulation": {
+      "bash_3_2_compatible": true,
+      "simulation_label": "1",
+      "context_limit": 65536,
+      "docker_executed": false
+    },
+    "complete": true
+  },
+  "operator_precision_scope": {
+    "cases": 22,
+    "full_output_reference": "cuBLAS",
+    "independent_float64_points_per_case": 128,
+    "frozen_thresholds": {
+      "max_scaled": 0.08,
+      "relative_l2": 0.05,
+      "cosine": 0.9999
+    },
+    "graph_bit_identical": true,
+    "full_inputs_readonly": true,
+    "output_redzones": true
+  }
+}

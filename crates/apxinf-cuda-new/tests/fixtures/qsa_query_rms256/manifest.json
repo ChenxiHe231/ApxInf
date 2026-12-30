@@ -1,0 +1,48 @@
+{
+  "source_model_sha256": "6e0bac4c340c90ece8ecfceb5e7ce461266c76c5ea762546377bbf83dee0d9ce",
+  "source_class": "Qwen4MoeTextRMSNorm(256,eps=1e-6)",
+  "checkpoint_revision": "b5e5f103d0413640b83981af5b9cb932fd0e6d53",
+  "source_activation": "original layer23 full29 input,query_projection row13 head7 first256",
+  "input_projection_sha256": "222bf8fde09a7fd4f78164575b0c3220279ec285b746de0bdb862dc3470b7945",
+  "profile_semantics": "Zero-centered profile gamma; original source FP32 stats and multiplication then profile cast. Identity RoPE isolates norm. Each512byte file is one256element row.",
+  "profiles": [
+    {
+      "dtype": "bf16",
+      "old_different_across16_heads": 16,
+      "candidate_different": 0,
+      "files": {
+        "input.bin": {
+          "bytes": 512,
+          "sha256": "5211e6fcd49491a7df4001807a22d201df35ff54f5a4b6d914bcc6fef63a0211"
+        },
+        "gamma.bin": {
+          "bytes": 512,
+          "sha256": "0374eec5fe99ebb1574cd19832635a14402436b3b968bb916c0523e982613187"
+        },
+        "expected.bin": {
+          "bytes": 512,
+          "sha256": "86db3839c2b24027a7bbe42464770cbffcb1bc6874f6fa11c7572efdb9b99182"
+        }
+      }
+    },
+    {
+      "dtype": "fp16",
+      "old_different_across16_heads": 0,
+      "candidate_different": 0,
+      "files": {
+        "input.bin": {
+          "bytes": 512,
+          "sha256": "96fe93eeb709f21b70db3d90100fd71afa9530c902966718c7a2753b0acd2be4"
+        },
+        "gamma.bin": {
+          "bytes": 512,
+          "sha256": "35eb59c4011c200acefab51f675626a86e90d0b21b85e9d22893210c5ffa7d5f"
+        },
+        "expected.bin": {
+          "bytes": 512,
+          "sha256": "16495f1d32df47fe3112cff4ed171bf0b09ff00a99b97398294aadba2ffd3d89"
+        }
+      }
+    }
+  ]
+}

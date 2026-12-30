@@ -1,0 +1,58 @@
+{
+  "checkpoint": "b5e5f103d0413640b83981af5b9cb932fd0e6d53",
+  "source_sha256": "6e0bac4c340c90ece8ecfceb5e7ce461266c76c5ea762546377bbf83dee0d9ce",
+  "source_class": "Qwen4MoeTextRMSNormGated",
+  "epsilon": 1e-06,
+  "activation": "sigmoid",
+  "encoding": "little-endian BF16/FP16,128values perfile",
+  "profiles": [
+    {
+      "profile": "bf16",
+      "layer": 13,
+      "row": 21,
+      "head": 17,
+      "files": {
+        "input": {
+          "bytes": 256,
+          "sha256": "dbe9c6c2cc303f9683081009aa0a2965341ed615c9251cc5a13c15389e52b0b9"
+        },
+        "gate": {
+          "bytes": 256,
+          "sha256": "3b3638c3e58b1a5bad293f32876aebacb99b00107aa7dbaef37eb01574a4ab8f"
+        },
+        "gamma": {
+          "bytes": 256,
+          "sha256": "12f360df8539626a87041f0d9d78f34d8feddd848687f67b3289f90fad1e0d30"
+        },
+        "expected": {
+          "bytes": 256,
+          "sha256": "0525e41308b3e1c10bd7035e38af0a593a2ca6f31c8901929a7fb225ea7ee29e"
+        }
+      }
+    },
+    {
+      "profile": "fp16",
+      "layer": 13,
+      "row": 2,
+      "head": 20,
+      "files": {
+        "input": {
+          "bytes": 256,
+          "sha256": "fa03e29336ff87928347b169016c43d421d5bd8758ad7a0aa84d1b51c52a82c8"
+        },
+        "gate": {
+          "bytes": 256,
+          "sha256": "98f8e743c5f4e095fe55428a24d0d0882a6fbdd028b82123ff4b0230eb0aff85"
+        },
+        "gamma": {
+          "bytes": 256,
+          "sha256": "c5d63454c8f13462dad79a303b7aed4c1e0afa518ee24b7d9075b510b9a083d9"
+        },
+        "expected": {
+          "bytes": 256,
+          "sha256": "91467f92acbe0a18edf16d05b634fe6fc81b2c186e4c80d2030e61e9170d392e"
+        }
+      }
+    }
+  ]
+}

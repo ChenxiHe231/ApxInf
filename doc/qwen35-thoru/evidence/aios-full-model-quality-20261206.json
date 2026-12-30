@@ -1,0 +1,394 @@
+{
+  "classification": "full-model correctness diagnostic and demo registry fix; not a performance improvement",
+  "dates": [
+    "2026-12-06",
+    "2026-12-07"
+  ],
+  "compute_source_commit": "3f570423414808c84438dd4be0cbd29d36951f32",
+  "original_delivery_commit": "a26f45b18409053201e2fe50484949a4ea9892d8",
+  "checkpoint": "Qwen3.6-35B-A3B-NVFP4",
+  "model_config": {
+    "moe_activation": "nvfp4",
+    "kv_cache": "fp8_dynamic",
+    "graphs": "full GDN",
+    "context_reuse": true,
+    "kv_capacity": 69635
+  },
+  "sampling": {
+    "seed": 0,
+    "temperature": 1,
+    "top_k": 20,
+    "top_p": 0.95,
+    "max_tokens": 4096
+  },
+  "frozen_input": {
+    "request_sha256": "6568b1a10a378df5c2ddde995fa692e0899281e8dad81625602b7b986836a1ec",
+    "prompt_tokens": 29207,
+    "prefix_tokens": 26992,
+    "append_tokens": 2215,
+    "tools": 106
+  },
+  "reference_manifest": {
+    "complete": true,
+    "source": "official Transformers + audited ModelOpt/deployment adapters",
+    "transformers": "5.17.0",
+    "torch": "2.14.1+cu130",
+    "official_source_sha256": "42b6ca1cd9a2f0754c3dec97f0708dfa7e97e1b6edd9fac88f3139e4e36316c2",
+    "adapter_source_sha256": "1a3b98252ec310e0508c14e31344dc2bf7858f306dd8b0aa4c9f49576c917568",
+    "input_tokens": 29207,
+    "prefix_tokens": 26992,
+    "append_tokens": 2215,
+    "embedding_bit_identical": true,
+    "sampling": {
+      "seed": 0,
+      "temperature": 1,
+      "top_k": 20,
+      "top_p": 0.95,
+      "max_new_tokens": 4096
+    },
+    "teacher_forcing": false,
+    "generated_tokens": 59,
+    "elapsed_seconds": 637.4658740679733
+  },
+  "native_protocol_results": {
+    "prepared": {
+      "tokens": 47,
+      "functions": [
+        "mcp__cloudmusic__cloud_music_my_playlists"
+      ],
+      "unregistered": [
+        "mcp__cloudmusic__cloud_music_my_playlists"
+      ]
+    },
+    "b08": {
+      "tokens": 82,
+      "functions": [
+        "mcp__cloudmusic__cloud_music_search"
+      ],
+      "unregistered": []
+    },
+    "official": {
+      "tokens": 59,
+      "functions": [
+        "mcp__cloudmusic__cloud_music_playlist_detail"
+      ],
+      "unregistered": [
+        "mcp__cloudmusic__cloud_music_playlist_detail"
+      ]
+    }
+  },
+  "original_input_quality_regression_confirmed": true,
+  "initial_logits": {
+    "reference_sample": 116951,
+    "reference_piece": "我先",
+    "paths": {
+      "prepared": {
+        "relative_l2": 0.2535841968681636,
+        "cosine": 0.9675577168480751,
+        "max_abs": 3.1796875,
+        "finite": true,
+        "equal": false,
+        "kl_ref_to_native": 0.10504771775188057,
+        "sample": 111449,
+        "sample_piece": "我现在",
+        "reference_top20_overlap": 16
+      },
+      "b08": {
+        "relative_l2": 0.2760791527090863,
+        "cosine": 0.9637864770138306,
+        "max_abs": 3.45703125,
+        "finite": true,
+        "equal": false,
+        "kl_ref_to_native": 0.13999762976084068,
+        "sample": 111449,
+        "sample_piece": "我现在",
+        "reference_top20_overlap": 15
+      }
+    },
+    "new_vs_old": {
+      "relative_l2": 0.2786339029581163,
+      "cosine": 0.9604092467102807,
+      "max_abs": 3.79541015625,
+      "finite": true,
+      "equal": false
+    }
+  },
+  "first_illegal_token": {
+    "index": 36,
+    "token": 34506,
+    "piece": "_my",
+    "uniform": 0.9233253002166748,
+    "common_history": true,
+    "decisions": {
+      "reference": {
+        "sample": 10400,
+        "p_my": 0.031263528391694426,
+        "p_search": 0.9136542257215735,
+        "sampling_p_my": 0,
+        "sampling_p_search": 0.9465966820716858,
+        "sampling_p_allowed": 0.9465966820716858,
+        "vs_reference": {
+          "relative_l2": 0.0,
+          "cosine": 1.0000000000000007,
+          "max_abs": 0.0,
+          "finite": true,
+          "equal": true
+        },
+        "kl_ref_to_native": -4.870439446712227e-21
+      },
+      "prepared": {
+        "sample": 34506,
+        "p_my": 0.10273708915942577,
+        "p_search": 0.8602071157604628,
+        "sampling_p_my": 0.10669060051441193,
+        "sampling_p_search": 0.8933094143867493,
+        "sampling_p_allowed": 0.8933094143867493,
+        "vs_reference": {
+          "relative_l2": 0.3598172339324087,
+          "cosine": 0.9380917904011729,
+          "max_abs": 5.09375,
+          "finite": true,
+          "equal": false
+        },
+        "kl_ref_to_native": 0.16152559805085073
+      },
+      "baseline-new-history": {
+        "sample": 10400,
+        "p_my": 0.028997090164526597,
+        "p_search": 0.9602517462852499,
+        "sampling_p_my": 0,
+        "sampling_p_search": 1.0,
+        "sampling_p_allowed": 1.0,
+        "vs_reference": {
+          "relative_l2": 0.2781385361022941,
+          "cosine": 0.9606444911849952,
+          "max_abs": 3.375,
+          "finite": true,
+          "equal": false
+        },
+        "kl_ref_to_native": 0.08136904595373265
+      }
+    }
+  },
+  "observation_validation": {
+    "prepared_actual_logits_bit_identical": 47,
+    "baseline_actual_logits_bit_identical": 82,
+    "reference_repeat_initial_bit_identical": true,
+    "reference_repeat_layer_tail_checks": 80,
+    "paired_prefill_layer_checks": 80,
+    "native_observer_and_interposer_hidden_bit_identical": true,
+    "initial_gdn_state_checks": 120,
+    "decision_hidden_checks": 160,
+    "decision_gdn_state_checks": 240,
+    "checked_states_finite": true,
+    "kv_physical_checks": 60,
+    "kv_prefix_unchanged": true,
+    "kv_probe_decode_logits_bit_identical": 46
+  },
+  "counterfactuals": {
+    "all_original_choices": {
+      "tokens": 82,
+      "registered_tool": "cloud_music_search"
+    },
+    "original_bf16_choices_only": {
+      "tokens": 47,
+      "unregistered_tool": "cloud_music_my_playlists"
+    },
+    "original_fp8_choices_only": {
+      "tokens": 82,
+      "registered_tool": "cloud_music_search"
+    },
+    "classification": "diagnostic only; production bank unchanged"
+  },
+  "float64_changed_output_audit": {
+    "shape": [
+      26992,
+      2048,
+      4096
+    ],
+    "metas": {
+      "prepared": {
+        "provider": "cublasLt-native-fp8",
+        "m": 26992,
+        "n": 2048,
+        "k": 4096,
+        "activation_dtype": 28,
+        "weight_dtype": 28,
+        "output_dtype": 14,
+        "alpha": 6.127114374976372e-06,
+        "fast_accum": 0,
+        "algorithm": 66,
+        "tile": 513
+      },
+      "b08": {
+        "provider": "cublas-bf16-unpack",
+        "m": 26992,
+        "n": 2048,
+        "k": 4096,
+        "activation_dtype": 14,
+        "weight_dtype": 14,
+        "output_dtype": 14,
+        "alpha": 6.127114374976372e-06,
+        "fast_accum": -1,
+        "algorithm": -1,
+        "tile": -1
+      }
+    },
+    "weight_values_identical": true,
+    "all_activation_values_identical": true,
+    "activation_values_changed": 0,
+    "identical_activation_rows": 26992,
+    "total_output_values": 55279616,
+    "output_values_changed": 505,
+    "comparable_changed_outputs": 505,
+    "output_values_changed_on_different_input_rows": 0,
+    "stats": {
+      "new_closer": 445,
+      "old_closer": 60,
+      "equal_distance": 0,
+      "new_max_abs": 0.0009760978076834292,
+      "old_max_abs": 0.00097724712725894,
+      "new_error_sq": 3.401492991017737e-06,
+      "old_error_sq": 3.4080245774883123e-06,
+      "reference_norm_sq": 0.6717439234424792,
+      "changed_entries_compared": 505
+    },
+    "examples": [
+      {
+        "row": 12,
+        "column": 386,
+        "reference": 0.003456116775751958,
+        "prepared": 0.0034637451171875,
+        "baseline": 0.003448486328125
+      },
+      {
+        "row": 85,
+        "column": 1331,
+        "reference": 0.00020074685841466738,
+        "prepared": 0.0002002716064453125,
+        "baseline": 0.00020122528076171875
+      },
+      {
+        "row": 90,
+        "column": 1046,
+        "reference": 0.0005512255885757218,
+        "prepared": 0.000553131103515625,
+        "baseline": 0.00054931640625
+      },
+      {
+        "row": 120,
+        "column": 1094,
+        "reference": -2.6048182943043396e-05,
+        "prepared": -2.6106834411621094e-05,
+        "baseline": -2.5987625122070312e-05
+      }
+    ],
+    "scope": "Float64 dots on every changed output whose quantized input row is exactly identical; not a full-model quality acceptance"
+  },
+  "registry_fix": {
+    "original_cloudmusic_tools": 1,
+    "implemented_readonly_tools": 8,
+    "original_tool_schema_count": 106,
+    "corrected_tool_schema_count": 113,
+    "messages_and_sampling_unchanged": true,
+    "corrected_request_prompt_tokens": 29754,
+    "corrected_request_prefix_tokens": 27539,
+    "prepared_response_completion_tokens": 63,
+    "prepared_registered_tool": "cloud_music_search",
+    "prepared_fallback_prepares": 0,
+    "actual_rr_mcp_mock_tools_list_and_call_verified": true,
+    "network_for_rpc_fixture_test": "none",
+    "no_output_constraints_or_parser_relaxation": true
+  },
+  "full_demo_regression": {
+    "b08": {
+      "scenarios": 12,
+      "model_calls": 41,
+      "schema_counts": [
+        113
+      ],
+      "fixture_valid": true,
+      "model_protocol_valid": true,
+      "response_protocol_issues": [],
+      "sse_errors": 0,
+      "fallback_prepares": 15340,
+      "prompt_tokens_min": 28004,
+      "prompt_tokens_max": 37274,
+      "completion_tokens_min": 17,
+      "completion_tokens_max": 413,
+      "business_success": "not-evaluated",
+      "performance_result": false,
+      "fallback_shape_count": 304
+    },
+    "prepared": {
+      "scenarios": 12,
+      "model_calls": 51,
+      "schema_counts": [
+        113
+      ],
+      "fixture_valid": true,
+      "model_protocol_valid": true,
+      "response_protocol_issues": [],
+      "sse_errors": 0,
+      "fallback_prepares": 140,
+      "fallback_shapes": [
+        {
+          "m": 4409,
+          "n": 2048,
+          "k": 4096,
+          "count": 40
+        },
+        {
+          "m": 4462,
+          "n": 2048,
+          "k": 4096,
+          "count": 40
+        },
+        {
+          "m": 4598,
+          "n": 2048,
+          "k": 4096,
+          "count": 40
+        },
+        {
+          "m": 6631,
+          "n": 512,
+          "k": 2048,
+          "count": 20
+        }
+      ],
+      "prompt_tokens_min": 28004,
+      "prompt_tokens_max": 39255,
+      "completion_tokens_min": 20,
+      "completion_tokens_max": 277,
+      "business_success": "not-evaluated",
+      "performance_result": false
+    }
+  },
+  "acceptance": {
+    "full_demo_sse_and_registered_tool_name_gate": "passed for 12 scenarios on both paths",
+    "full_model_numerical_accuracy": "not-certified",
+    "all_business_goals": "not-certified",
+    "all_contexts_1_to_64k": "not-certified",
+    "formal_performance": "not-passed: 140 prepares still fallback on new full demo",
+    "confirmed_kernel_math_error": false
+  },
+  "cpu_tests_passed": 16,
+  "resource_closeout": {
+    "complete": true,
+    "raw_expiry": "2027-01-05",
+    "gpu_owners": "",
+    "source_restored": true,
+    "delivered_bank_hashes_unchanged": true,
+    "recipes": 1989,
+    "logical_bytes": 9101789922,
+    "physical_bytes": 8125825024,
+    "folded_files": 1437,
+    "saved_bytes": 986997046,
+    "free_bytes": 189134413824,
+    "files_over_1gb": [],
+    "staging_files": [],
+    "protected_inodes": 2164,
+    "protected_recipe_inodes": true
+  }
+}

@@ -1,0 +1,289 @@
+{
+  "schema": "apxinf.qwen35.latest_final_recipe_readiness.v1",
+  "date": "2026-12-04",
+  "base_final": "96c62086b4c12fa5ba6a477dbc7d9afab59e1fcf",
+  "source_commit": "3f570423414808c84438dd4be0cbd29d36951f32",
+  "branch": "codex/aios-recipes-final-20261204",
+  "recipe_coverage_checks_passed": true,
+  "full_model_quality_accepted": false,
+  "formal_performance_result": false,
+  "hardware": {
+    "device": "Thor-2 SM110a,20SM",
+    "toolkit": 13020,
+    "cuda": 1302,
+    "driver": 1302,
+    "cublaslt": 130401
+  },
+  "profile": {
+    "model": "Qwen3.6-35B-A3B-NVFP4",
+    "activation": "nvfp4",
+    "kv": "fp8_dynamic",
+    "input_limit": 65536,
+    "output_limit": 4096,
+    "kv_capacity": 69635
+  },
+  "native_build": {
+    "native_build_id": "gemm-kb1-e6cb7011a92e22f8de45cfabcc3883e3",
+    "compatible_build_id": "gemm-kb1-bb23d65e2247664ba58ac5c3284fd7bb"
+  },
+  "server_binary_sha256": "0271990c4dd46c9c51a2516eed89d50929a1aff0cacdb98f37d78527c76705fa",
+  "preparer_binary_sha256": "74c0026b55e10c45c027f4770c7eff3feb61a93decb2d765b8076d0500b22dd6",
+  "preparer_reused_after_source_and_elf_identity_check": true,
+  "verified_source_files": 1825,
+  "cargo_lock_sha256": "d202364af7573aa0d9070a6fc746d2444035fbb81fdfe892dbdb1ace4a05a5f6",
+  "recipe_bank": {
+    "total": 1986,
+    "reused": 1986,
+    "new": 0,
+    "gemm_records": 1952,
+    "generic_attention_records_retained": 34,
+    "original_bank_unchanged": true,
+    "same_recipe_bytes_as_prior_prepared_bank": true,
+    "indexes_validated": true,
+    "namespace_rewriting": false
+  },
+  "preparation": {
+    "cases": 82,
+    "autotune_allowed_only_in_offline_process": true,
+    "gemm_prepares": 38820,
+    "fallback_prepares": 0,
+    "range_prepares": 0,
+    "attention_prepare_reports": 0
+  },
+  "independent_restore": {
+    "cases": 86,
+    "autotune": false,
+    "recipes_unchanged": true,
+    "gemm_prepares": 44911,
+    "fallback_prepares": 0,
+    "range_prepares": 10173,
+    "attention_prepare_reports": 0,
+    "fresh_actual_output_lengths": [
+      1,
+      2,
+      3,
+      4,
+      8
+    ],
+    "configured_output_limit_is_not_a_fresh_4096_token_quality_acceptance": true
+  },
+  "geometry": {
+    "full_key_families": 13,
+    "all_integer_m_intervals_covered": true,
+    "rule": "abs(D-M) <= max(256,floor(M/8)); exact recipes first; other key fields unchanged",
+    "families": [
+      {
+        "n": 512,
+        "k": 2048,
+        "quantization": 4,
+        "domain": "target",
+        "maximum_m": 65536,
+        "donors": 90,
+        "geometry_gaps": []
+      },
+      {
+        "n": 2048,
+        "k": 4096,
+        "quantization": 0,
+        "domain": "teacher_forcing",
+        "maximum_m": 2048,
+        "donors": 14,
+        "geometry_gaps": []
+      },
+      {
+        "n": 2048,
+        "k": 512,
+        "quantization": 4,
+        "domain": "target",
+        "maximum_m": 65536,
+        "donors": 90,
+        "geometry_gaps": []
+      },
+      {
+        "n": 512,
+        "k": 2048,
+        "quantization": 1,
+        "domain": "target",
+        "maximum_m": 65536,
+        "donors": 89,
+        "geometry_gaps": []
+      },
+      {
+        "n": 1,
+        "k": 2048,
+        "quantization": 0,
+        "domain": "target",
+        "maximum_m": 65536,
+        "donors": 90,
+        "geometry_gaps": []
+      },
+      {
+        "n": 8192,
+        "k": 2048,
+        "quantization": 1,
+        "domain": "target",
+        "maximum_m": 65536,
+        "donors": 89,
+        "geometry_gaps": []
+      },
+      {
+        "n": 4096,
+        "k": 2048,
+        "quantization": 1,
+        "domain": "target",
+        "maximum_m": 65536,
+        "donors": 89,
+        "geometry_gaps": []
+      },
+      {
+        "n": 512,
+        "k": 2048,
+        "quantization": 0,
+        "domain": "teacher_forcing",
+        "maximum_m": 2048,
+        "donors": 14,
+        "geometry_gaps": []
+      },
+      {
+        "n": 32,
+        "k": 2048,
+        "quantization": 0,
+        "domain": "target",
+        "maximum_m": 65536,
+        "donors": 90,
+        "geometry_gaps": []
+      },
+      {
+        "n": 2048,
+        "k": 4096,
+        "quantization": 1,
+        "domain": "target",
+        "maximum_m": 65536,
+        "donors": 89,
+        "geometry_gaps": []
+      },
+      {
+        "n": 256,
+        "k": 2048,
+        "quantization": 0,
+        "domain": "target",
+        "maximum_m": 65536,
+        "donors": 90,
+        "geometry_gaps": []
+      },
+      {
+        "n": 2048,
+        "k": 512,
+        "quantization": 0,
+        "domain": "speculative_rows",
+        "maximum_m": 4,
+        "donors": 1,
+        "geometry_gaps": []
+      },
+      {
+        "n": 8192,
+        "k": 2048,
+        "quantization": 0,
+        "domain": "speculative_rows",
+        "maximum_m": 4,
+        "donors": 1,
+        "geometry_gaps": []
+      }
+    ],
+    "limit": "Geometry covers declared integer-M domains; provider restoration is tested on stated cases rather than exhaustively enqueued for every integer M."
+  },
+  "latest_serving_replay": {
+    "fixture": "Frozen previous AIOS error-path corpus, not a normal MCP/business-demo acceptance fixture",
+    "same_request_bodies_and_seed": true,
+    "prompt_counts_checked": true,
+    "autotune": false,
+    "model_calls": 50,
+    "http_200": 50,
+    "successful_streams": 49,
+    "failed_streams": 1,
+    "errors": [
+      {
+        "index": 9,
+        "errors": [
+          {
+            "message": "tool protocol error: invalid parameter name in tool call",
+            "type": "server_error",
+            "param": null,
+            "code": null
+          }
+        ]
+      }
+    ],
+    "gemm_prepares": 22710,
+    "range_prepares": 0,
+    "fallback_prepares": 0,
+    "recipes_unchanged": true,
+    "failed_call_one_based": 10,
+    "failed_call_token_counts": {
+      "prompt_tokens": 10512,
+      "reused_prompt_tokens": 8099,
+      "completion_tokens": 55
+    },
+    "http_200_not_equated_with_success": true
+  },
+  "package": {
+    "file": "qwen36-thor2-dynamic-fp8-kv-64k-final96-recipes.tar.gz",
+    "sha256": "47bc156f3da10a5359b64c5a4ece28f10cb59bdcb5385677276e4962c3bd3a8d",
+    "bytes": 202299,
+    "recipe_files": 1986,
+    "reused_recipe_files": 1986,
+    "new_recipe_files": 0,
+    "archive_integrity_checked": true,
+    "manifest_sha256": "efd5c5c98319837c4730bf38a7db0dbfb15a4512ad61f3c4e11dabb31b28edeb",
+    "launch_script_sha256": "9f8f643b65e7cfd356c1dc2513c03ff1a06d791309adae715c176cfde41b8105"
+  },
+  "launcher_smoke": {
+    "validated_profile_args": true,
+    "absolute_tuning_dir": true,
+    "online_tuning_disabled": true,
+    "mismatched_native_build_rejected_before_execution": true,
+    "no_gpu_or_business_actions": true,
+    "final_launch_script_sha256": "9f8f643b65e7cfd356c1dc2513c03ff1a06d791309adae715c176cfde41b8105",
+    "on_board_recipe_link_valid": true
+  },
+  "resource_closeout": {
+    "process_cwd_exe_fd_maps_in_task": [],
+    "files_verified": 2098,
+    "bytes_unchanged_after_dedup": true,
+    "deduplication": "Mode:                     real\nMethod:                   sha256\nFiles:                    2098\nLinked:                   4 files\nCompared:                 0 xattrs\nCompared:                 278156 files\nSaved:                    2.33 KiB\nDuration:                 0.055755 seconds\n",
+    "duplicate_verification": "Mode:                     real\nMethod:                   sha256\nFiles:                    2098\nLinked:                   0 files\nCompared:                 0 xattrs\nCompared:                 278152 files\nSaved:                    0 B\nDuration:                 0.049561 seconds\n",
+    "task_footprint": "132M\t/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage/run-20261204",
+    "full_task_footprint": "1.5G\t/home/wwxq/users/ChenxiHe231/work/aios-recipe-coverage",
+    "staging": [],
+    "files_over_1GiB": [],
+    "leases": {
+      "build-latest": {
+        "clocks_restored": true,
+        "owners_after": [],
+        "cleanup_errors": []
+      },
+      "prepare-validate-02": {
+        "clocks_restored": true,
+        "owners_after": [],
+        "cleanup_errors": []
+      },
+      "latest-frozen-replay": {
+        "clocks_restored": true,
+        "owners_after": [],
+        "cleanup_errors": []
+      }
+    },
+    "original_recipe_bank_unchanged": true
+  },
+  "initial_queue_attempt": {
+    "gpu_work_executed": false,
+    "reason": "Another task acquired shared board lock; first 30-second acquisition timed out, queued controller later completed."
+  },
+  "limitations": [
+    "Combined source includes the latest Final UTF-8 fix plus the previously authorized recipe range and Graph-lifetime fixes. Stock Final alone does not include the BF16/NVFP4 range extension.",
+    "Target dynamic-FP8 KV attention uses dedicated model kernels; no generic Attention preparation reports were emitted. Retained generic Attention records are not claimed as exercised in this run.",
+    "Frozen serving replay has one real tool-protocol failure; recipe readiness is separate from model correctness and performance acceptance.",
+    "Default batch-one text NVFP4/dynamic-FP8-KV profile only; images, other precision/layout/policy/hardware and multi-GPU need separate preparation.",
+    "No full business-demo TTFT/TPOT/end-to-end improvement percentage is accepted."
+  ]
+}

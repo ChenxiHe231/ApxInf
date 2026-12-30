@@ -1,0 +1,448 @@
+semantic,m,n,k,a_dtype,b_dtype,output_dtype,quantization,alpha_unit,fallback_prepares,reason
+0,465,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,465,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,465,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,465,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,465,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,465,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,465,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,465,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,465,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,468,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,468,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,468,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,468,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,468,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,468,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,468,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,468,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,468,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,470,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,470,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,470,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,470,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,470,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,470,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,470,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,470,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,470,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,471,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,471,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,471,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,471,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,471,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,471,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,471,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,471,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,471,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,476,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,476,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,476,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,476,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,476,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,476,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,476,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,476,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,476,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,477,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,477,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,477,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,477,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,477,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,477,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,477,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,477,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,477,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,613,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,613,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,613,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,613,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,613,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,613,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,613,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,613,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,613,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,614,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,614,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,614,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,614,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,614,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,614,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,614,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,614,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,614,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,642,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,642,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,642,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,642,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,642,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,642,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,642,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,642,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,642,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,687,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,687,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,687,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,687,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,687,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,687,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,687,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,687,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,687,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,725,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,725,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,725,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,725,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,725,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,725,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,725,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,725,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,725,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,749,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,749,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,749,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,749,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,749,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,749,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,749,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,749,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,749,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,772,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,772,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,772,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,772,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,772,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,772,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,772,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,772,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,772,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,773,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,773,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,773,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,773,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,773,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,773,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,773,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,773,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,773,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,808,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,808,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,808,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,808,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,808,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,808,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,808,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,808,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,808,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,900,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,900,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,900,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,900,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,900,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,900,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,900,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,900,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,900,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,920,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,920,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,920,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,920,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,920,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,920,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,920,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,920,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,920,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,927,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,927,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,927,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,927,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,927,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,927,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,927,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,927,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,927,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,943,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,943,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,943,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,943,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,943,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,943,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,943,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,943,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,943,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,951,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,951,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,951,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,951,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,951,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,951,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,951,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,951,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,951,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,962,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,962,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,962,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,962,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,962,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,962,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,962,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,962,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,962,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1088,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1088,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1088,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1088,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1088,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1088,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1088,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1088,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1088,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1099,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1099,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1099,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1099,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1099,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1099,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1099,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1099,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1099,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1129,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1129,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1129,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1129,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1129,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1129,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1129,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1129,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1129,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1242,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1242,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1242,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1242,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1242,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1242,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1242,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1242,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1242,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1267,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1267,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1267,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1267,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1267,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1267,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1267,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1267,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1267,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1345,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1345,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1345,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1345,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1345,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1345,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1345,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1345,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1345,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1384,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1384,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1384,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1384,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1384,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1384,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1384,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1384,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1384,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1399,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1399,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1399,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1399,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1399,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1399,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1399,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1399,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1399,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1518,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1518,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1518,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1518,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1518,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1518,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1518,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1518,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1518,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1578,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1578,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1578,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1578,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1578,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1578,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1578,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1578,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1578,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1582,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1582,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1582,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1582,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1582,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1582,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1582,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1582,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1582,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1604,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1604,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1604,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1604,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1604,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1604,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1604,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1604,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1604,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1707,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1707,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1707,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1707,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1707,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1707,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1707,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1707,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1707,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1772,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1772,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1772,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1772,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1772,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1772,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1772,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1772,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1772,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1798,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1798,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1798,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1798,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1798,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1798,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1798,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1798,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1798,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1832,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1832,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1832,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1832,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1832,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1832,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1832,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1832,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1832,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1984,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1984,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1984,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1984,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1984,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1984,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,1984,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1984,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,1984,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2007,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2007,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2007,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2007,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2007,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2007,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2007,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2007,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2007,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2010,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2010,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2010,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2010,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2010,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2010,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2010,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2010,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2010,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2249,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2249,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2249,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2249,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2249,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2249,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2249,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2249,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2249,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2371,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2371,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2371,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2371,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2371,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2371,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2371,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2371,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2371,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2413,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2413,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2413,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2413,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2413,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2413,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2413,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2413,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2413,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2589,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2589,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2589,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2589,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2589,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2589,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2589,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2589,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2589,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2745,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2745,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2745,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2745,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2745,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2745,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2745,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2745,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2745,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2889,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2889,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2889,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2889,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2889,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2889,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,2889,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2889,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,2889,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,3347,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3347,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3347,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3347,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,3347,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3347,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3347,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,3347,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,3347,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,3507,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3507,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3507,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3507,512,2048,3,3,2,1,0,20,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,3507,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3507,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3507,2048,4096,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,3507,4096,2048,3,3,2,1,0,30,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,3507,8192,2048,3,3,2,1,0,40,No geometry recipe in selected namespace; inspect compatible family donor distance and restorable configuration
+0,3668,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3668,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3668,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3668,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3668,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3828,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3828,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3828,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3828,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,3828,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,8099,1,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,8099,32,2048,2,2,2,0,1,60,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,8099,256,2048,2,2,2,0,1,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,8099,512,2048,6,6,2,4,0,80,No geometry recipe in selected namespace; Final disables range reuse for this quantization
+0,8099,2048,512,6,6,2,4,0,40,No geometry recipe in selected namespace; Final disables range reuse for this quantization

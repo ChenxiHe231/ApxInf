@@ -1,0 +1,61 @@
+{
+  "kv_capacity": 69635,
+  "cases": [
+    {
+      "id": "scalar-8",
+      "prefix_tokens": 0,
+      "input_tokens": 8,
+      "output_tokens": 8,
+      "scalar": true
+    },
+    {
+      "id": "mtp-8",
+      "prefix_tokens": 0,
+      "input_tokens": 8,
+      "output_tokens": 8,
+      "scalar": false
+    },
+    {
+      "id": "scalar-unseen-257",
+      "prefix_tokens": 0,
+      "input_tokens": 257,
+      "output_tokens": 8,
+      "scalar": true
+    },
+    {
+      "id": "mtp-teacher-boundary-2049",
+      "prefix_tokens": 0,
+      "input_tokens": 2049,
+      "output_tokens": 8,
+      "scalar": false
+    },
+    {
+      "id": "scalar-64k",
+      "prefix_tokens": 0,
+      "input_tokens": 65536,
+      "output_tokens": 8,
+      "scalar": true
+    },
+    {
+      "id": "mtp-64k",
+      "prefix_tokens": 0,
+      "input_tokens": 65536,
+      "output_tokens": 8,
+      "scalar": false
+    },
+    {
+      "id": "mtp-append-at-64k",
+      "prefix_tokens": 61440,
+      "input_tokens": 4096,
+      "output_tokens": 8,
+      "scalar": false
+    },
+    {
+      "id": "mtp-64k-plus-4k",
+      "prefix_tokens": 0,
+      "input_tokens": 65536,
+      "output_tokens": 4096,
+      "scalar": false
+    }
+  ]
+}
