@@ -21,9 +21,9 @@ use super::{
 pub struct TargetWeights {
     pub embedding: Tensor,
     pub head: Tensor,
-    /// Per-row symmetric INT8 copy of `head` for the single-token decode GEMV.
-    pub head_int8: Tensor,
-    pub head_int8_scales: Tensor,
+    /// Per-row symmetric packed INT6 copy of `head` for the single-token decode GEMV.
+    pub head_int6: Tensor,
+    pub head_int6_scales: Tensor,
     pub final_mixer: HyperConnectionWeights,
     pub layers: Vec<Rc<LayerWeights>>,
     pub ple: PleLookup,
@@ -63,15 +63,15 @@ impl ModelWeights {
                 "unexpected lm_head.weight shape",
             ));
         }
-        let head_int8 =
-            ctx.allocate_output(vec![head_dims[0], head_dims[1]].into(), apxinf_core::DType::I8)?;
-        let head_int8_scales =
+        let head_int6 =
+            ctx.allocate_output(vec![head_dims[0], head_dims[1] * 3 / 4].into(), apxinf_core::DType::I8)?;
+        let head_int6_scales =
             ctx.allocate_output(vec![head_dims[0]].into(), apxinf_core::DType::F32)?;
-        apxinf_cuda_new::ops::head_int8_quantize(
+        apxinf_cuda_new::ops::head_int6_quantize(
             ctx,
             &head,
-            &head_int8,
-            &head_int8_scales,
+            &head_int6,
+            &head_int6_scales,
         )?;
         let final_mixer = load_hyper_connection(
             ctx,
@@ -98,8 +98,8 @@ impl ModelWeights {
             target: Rc::new(TargetWeights {
                 embedding,
                 head,
-                head_int8,
-                head_int8_scales,
+                head_int6,
+                head_int6_scales,
                 final_mixer,
                 layers,
                 ple,

@@ -571,3 +571,162 @@ extern "C" int32_t apxinf_bf16_gemv_exact_staged(
       static_cast<__nv_bfloat16*>(output), (int)n, (int)k);
   return cudaGetLastError() == cudaSuccess ? 0 : -3;
 }
+
+namespace head6 {
+
+
+__device__ __forceinline__ void pack_chunk(const int q[16], uint32_t* out) {
+  uint32_t w[3] = {0u, 0u, 0u};
+#pragma unroll
+  for (int j = 0; j < 16; ++j) {
+    const uint32_t v = static_cast<uint32_t>(q[j]) & 63u;
+    const int pos = 6 * j;
+    const int wi = pos >> 5;
+    const int sh = pos & 31;
+    if (sh <= 26) {
+      w[wi] |= v << sh;
+    } else {
+      w[wi] |= v << sh;
+      w[wi + 1] |= v >> (32 - sh);
+    }
+  }
+  out[0] = w[0];
+  out[1] = w[1];
+  out[2] = w[2];
+}
+
+__global__ __launch_bounds__(128) void quantize_kernel(
+    const __nv_bfloat16* __restrict__ W, uint32_t* __restrict__ Q,
+    float* __restrict__ S, int n) {
+  constexpr int kK = 2048;
+  const int row = blockIdx.x;
+  if (row >= n) return;
+  const int chunk = threadIdx.x;  // 0..127, 16 weights each
+  const __nv_bfloat16* src = W + static_cast<size_t>(row) * kK + chunk * 16;
+  const uint4 r0 = *reinterpret_cast<const uint4*>(src);
+  const uint4 r1 = *reinterpret_cast<const uint4*>(src + 8);
+  const uint32_t words[8] = {r0.x, r0.y, r0.z, r0.w, r1.x, r1.y, r1.z, r1.w};
+  float v[16];
+  float lmax = 0.0f;
+#pragma unroll
+  for (int j = 0; j < 8; ++j) {
+    const __nv_bfloat162 p = *reinterpret_cast<const __nv_bfloat162*>(&words[j]);
+    const float2 f = __bfloat1622float2(p);
+    v[2 * j] = f.x;
+    v[2 * j + 1] = f.y;
+    lmax = fmaxf(lmax, fmaxf(fabsf(f.x), fabsf(f.y)));
+  }
+  const int lane = threadIdx.x & 31;
+  const int warp = threadIdx.x >> 5;
+  for (int off = 16; off > 0; off >>= 1)
+    lmax = fmaxf(lmax, __shfl_xor_sync(0xffffffffu, lmax, off));
+  __shared__ float smax[4];
+  if (lane == 0) smax[warp] = lmax;
+  __syncthreads();
+  float mx = smax[0];
+#pragma unroll
+  for (int w = 1; w < 4; ++w) mx = fmaxf(mx, smax[w]);
+  const float inv = mx > 0.0f ? 31.0f / mx : 0.0f;
+  const float scale = mx > 0.0f ? mx / 31.0f : 0.0f;
+  int q[16];
+#pragma unroll
+  for (int j = 0; j < 16; ++j) {
+    int t = __float2int_rn(v[j] * inv);
+    t = t < -31 ? -31 : (t > 31 ? 31 : t);
+    q[j] = t;
+  }
+  uint32_t packed[3];
+  pack_chunk(q, packed);
+  uint32_t* dst = Q + static_cast<size_t>(row) * 384 + chunk * 3;
+  dst[0] = packed[0];
+  dst[1] = packed[1];
+  dst[2] = packed[2];
+  if (threadIdx.x == 0) S[row] = scale;
+}
+
+__device__ __forceinline__ int unpack6(uint32_t w_lo, uint32_t w_hi, int sh) {
+  const uint32_t raw = (sh <= 26) ? (w_lo >> sh) : ((w_lo >> sh) | (w_hi << (32 - sh)));
+  return static_cast<int>(raw << 26) >> 26;
+}
+
+__global__ __launch_bounds__(256) void gemv_kernel(
+    const __nv_bfloat16* __restrict__ x, const uint32_t* __restrict__ Q,
+    const float* __restrict__ S, __nv_bfloat16* __restrict__ y, int n) {
+  __shared__ float sx[2048];
+  // Transposed staging: for iteration it (0..3), lane l (0..31), value j (0..15),
+  // k = it*512 + l*16 + j is stored at ((it*4 + (j>>2))*32 + l)*4 + (j&3), so
+  // each lane reads its 16 values as 4 conflict-free float4 loads.
+  for (int idx = threadIdx.x; idx < 2048; idx += 256) {
+    const int it = idx >> 9;
+    const int rem = idx & 511;
+    const int l = rem >> 4;
+    const int j = rem & 15;
+    const int pos = ((it * 4 + (j >> 2)) * 32 + l) * 4 + (j & 3);
+    sx[pos] = __bfloat162float(x[idx]);
+  }
+  __syncthreads();
+  const int lane = threadIdx.x & 31;
+  const int warp = threadIdx.x >> 5;
+  const int row = blockIdx.x * 8 + warp;
+  if (row >= n) return;
+  const uint32_t* qr = Q + static_cast<size_t>(row) * 384;
+  float acc = 0.0f;
+#pragma unroll
+  for (int it = 0; it < 4; ++it) {
+    const int chunk = it * 32 + lane;
+    const uint32_t w0 = qr[chunk * 3 + 0];
+    const uint32_t w1 = qr[chunk * 3 + 1];
+    const uint32_t w2 = qr[chunk * 3 + 2];
+    const float4 x0 = *reinterpret_cast<const float4*>(sx + ((it * 4 + 0) * 32 + lane) * 4);
+    const float4 x1 = *reinterpret_cast<const float4*>(sx + ((it * 4 + 1) * 32 + lane) * 4);
+    const float4 x2 = *reinterpret_cast<const float4*>(sx + ((it * 4 + 2) * 32 + lane) * 4);
+    const float4 x3 = *reinterpret_cast<const float4*>(sx + ((it * 4 + 3) * 32 + lane) * 4);
+    // j=0..5 -> w0 (pos 0,6,12,18,24,30)
+    acc = fmaf(float(unpack6(w0, w1, 0)), x0.x, acc);
+    acc = fmaf(float(unpack6(w0, w1, 6)), x0.y, acc);
+    acc = fmaf(float(unpack6(w0, w1, 12)), x0.z, acc);
+    acc = fmaf(float(unpack6(w0, w1, 18)), x0.w, acc);
+    acc = fmaf(float(unpack6(w0, w1, 24)), x1.x, acc);
+    acc = fmaf(float(unpack6(w0, w1, 30)), x1.y, acc);
+    // j=6..10 -> w1 (pos 36,42,48,54,60 -> sh 4,10,16,22,28)
+    acc = fmaf(float(unpack6(w1, w2, 4)), x1.z, acc);
+    acc = fmaf(float(unpack6(w1, w2, 10)), x1.w, acc);
+    acc = fmaf(float(unpack6(w1, w2, 16)), x2.x, acc);
+    acc = fmaf(float(unpack6(w1, w2, 22)), x2.y, acc);
+    acc = fmaf(float(unpack6(w1, w2, 28)), x2.z, acc);
+    // j=11..15 -> w2 (pos 66..90 -> sh 2,8,14,20,26)
+    acc = fmaf(float(unpack6(w2, w2, 2)), x2.w, acc);
+    acc = fmaf(float(unpack6(w2, w2, 8)), x3.x, acc);
+    acc = fmaf(float(unpack6(w2, w2, 14)), x3.y, acc);
+    acc = fmaf(float(unpack6(w2, w2, 20)), x3.z, acc);
+    acc = fmaf(float(unpack6(w2, w2, 26)), x3.w, acc);
+  }
+#pragma unroll
+  for (int off = 16; off > 0; off >>= 1)
+    acc += __shfl_xor_sync(0xffffffffu, acc, off);
+  if (lane == 0) y[row] = __float2bfloat16_rn(acc * S[row]);
+}
+
+}  // namespace head6
+
+
+extern "C" int32_t apxinf_head_int6_quantize(
+    const void* weight, void* qweight, void* scales,
+    long long n, long long k, cudaStream_t stream) {
+  if (n <= 0 || k != 2048) return -1;
+  head6::quantize_kernel<<<(int)n, 128, 0, stream>>>(
+      static_cast<const __nv_bfloat16*>(weight),
+      static_cast<uint32_t*>(qweight), static_cast<float*>(scales), (int)n);
+  return cudaGetLastError() == cudaSuccess ? 0 : -3;
+}
+
+extern "C" int32_t apxinf_bf16_int6_gemv_nk(
+    const void* activation, const void* qweight, const void* scales,
+    void* output, long long n, long long k, cudaStream_t stream) {
+  if (n <= 0 || k != 2048) return -1;
+  head6::gemv_kernel<<<(int)((n + 7) / 8), 256, 0, stream>>>(
+      static_cast<const __nv_bfloat16*>(activation),
+      static_cast<const uint32_t*>(qweight), static_cast<const float*>(scales),
+      static_cast<__nv_bfloat16*>(output), (int)n);
+  return cudaGetLastError() == cudaSuccess ? 0 : -3;
+}

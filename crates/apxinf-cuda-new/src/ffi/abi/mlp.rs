@@ -92,6 +92,23 @@ unsafe extern "C" {
         k: i64,
         stream: CudaStream,
     ) -> i32;
+    pub(crate) fn apxinf_head_int6_quantize(
+        weight: *const c_void,
+        qweight: *mut c_void,
+        scales: *mut c_void,
+        n: i64,
+        k: i64,
+        stream: CudaStream,
+    ) -> i32;
+    pub(crate) fn apxinf_bf16_int6_gemv_nk(
+        activation: *const c_void,
+        qweight: *const c_void,
+        scales: *const c_void,
+        output: *mut c_void,
+        n: i64,
+        k: i64,
+        stream: CudaStream,
+    ) -> i32;
     pub(crate) fn apxinf_nvfp4_gemv(
         weight: *const c_void,
         weight_scales: *const c_void,

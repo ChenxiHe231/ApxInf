@@ -77,10 +77,10 @@ impl Model {
             || weights.head.shape().dims() != [248320, 2048]
             || weights.embedding.dtype() != dt
             || weights.head.dtype() != dt
-            || weights.head_int8.shape().dims() != [248320, 2048]
-            || weights.head_int8.dtype() != DType::I8
-            || weights.head_int8_scales.shape().dims() != [248320]
-            || weights.head_int8_scales.dtype() != DType::F32
+            || weights.head_int6.shape().dims() != [248320, 1536]
+            || weights.head_int6.dtype() != DType::I8
+            || weights.head_int6_scales.shape().dims() != [248320]
+            || weights.head_int6_scales.dtype() != DType::F32
             || weights.final_mixer.validate()? != dt
         {
             return Err(Error::Contract(
@@ -451,11 +451,11 @@ impl ModelPhase {
             && self.weights.head.dtype() == DType::BF16
             && self.head_output.dtype() == DType::BF16
         {
-            apxinf_cuda_new::ops::dense_gemv_int8_nk(
+            apxinf_cuda_new::ops::dense_gemv_int6_nk(
                 ctx,
                 &self.final_mixer.mixed,
-                &self.weights.head_int8,
-                &self.weights.head_int8_scales,
+                &self.weights.head_int6,
+                &self.weights.head_int6_scales,
                 &self.head_output,
             )?;
         } else {

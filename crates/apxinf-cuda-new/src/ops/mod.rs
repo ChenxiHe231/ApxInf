@@ -94,7 +94,7 @@ pub use mlp::{
     block_quantized_gemv, quantize_activation_per_tensor, rms_norm, scaled_gemv, swiglu,
     swiglu_round_product,
 };
-pub use mlp::{block_quantized_weight_gemv, dense_gemv, dense_gemv_exact_nk, dense_gemv_int8_nk, head_int8_quantize, swiglu_split};
+pub use mlp::{block_quantized_weight_gemv, dense_gemv, dense_gemv_exact_nk, dense_gemv_int6_nk, dense_gemv_int8_nk, head_int6_quantize, head_int8_quantize, swiglu_split};
 pub use moe::{
     combine_reference as routed_moe_combine_reference, fused_routed_moe, fused_routed_moe_concurrent,
     fused_routed_moe_available, fused_routed_moe_workspace_size, prepare_expert_fc1,
