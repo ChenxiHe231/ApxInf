@@ -88,50 +88,56 @@ template<class T>void enqueue_token1(Execution&e){const auto&b=e.bindings;auto s
  token1_fused<T><<<H,D,0,stream>>>(b.query,b.key,static_cast<const T*>(b.value),b.beta,b.gate_log,b.source,static_cast<T*>(b.output),b.state);
  check_cuda(cudaGetLastError());
 }
-template<class T>void enqueue(Execution&e){auto&p=e.r;const auto&b=e.bindings;auto stream=reinterpret_cast<cudaStream_t>(b.stream);int vectors=H*p.chunks*C*D,matrices=H*p.chunks*C*C;
+template<class T>void enqueue(Execution&e){auto&p=e.r;const auto&b=e.bindings;auto stream=reinterpret_cast<cudaStream_t>(b.stream);int vectors=H*p.chunks*C*D;
  if(p.tokens==1){enqueue_token1<T>(e);return;}
  cudaStreamCaptureStatus cap{};if(cudaStreamIsCapturing(stream,&cap)!=cudaSuccess)cap=cudaStreamCaptureStatusNone;
  const bool par=cap==cudaStreamCaptureStatusNone&&e.side&&e.handle_side;
- prefix<<<H*p.chunks,std::max(32,p.scan_x),0,stream>>>(b.gate_log,p.cum,p.tokens,p.chunks,p.scan_x);unpack<<<(vectors+255)/256,256,0,stream>>>(b.query,b.key,static_cast<const T*>(b.value),b.beta,p.cum,p.q,p.k,p.kb,p.u,p.kc,p.qd,p.kt,p.tokens,p.chunks);state_layout<<<H*D*D/256,256,0,stream>>>(b.source,p.state);
- long long hs=int64_t(p.chunks)*C*D,as=int64_t(p.chunks)*C*C;
+ prefix<<<H*p.chunks,std::max(32,p.scan_x),0,stream>>>(b.gate_log,p.cum,p.tokens,p.chunks,p.scan_x);
+ unpack<<<(vectors+255)/256,256,0,stream>>>(b.query,b.key,static_cast<const T*>(b.value),b.beta,p.cum,p.q,p.k,p.kb,p.u,p.kc,p.qd,p.kt,p.tokens,p.chunks);
+ state_layout<<<H*D*D/256,256,0,stream>>>(b.source,p.state);
+ long long hs=int64_t(p.chunks)*C*D,as=int64_t(p.chunks)*C*C;int count=H*p.chunks;float one=1.f;
  if(par){
-  // Overlap the independent vendor calls (at solve vs ut solve, kc solve vs
-  // up solve, inter/update products vs the sequential state chain) on a
-  // second stream. Every cuBLAS call keeps its exact shape and inputs.
   check_cuda(cudaEventRecord(e.ev_unpack,stream));
   check_cuda(cudaStreamWaitEvent(e.side,e.ev_unpack,0));
-  mm_h(e.handle_side,p.q,false,p.k,true,p.at,C,C,D,D,D,C*D,C*D,C*C,H*p.chunks);
-  check_cuda(cudaEventRecord(e.ev_side_done,e.side));
-  mm(e,p.kb,false,p.k,true,p.ut,C,C,D,D,D,C*D,C*D,C*C,H*p.chunks);
-  check_cuda(cudaStreamWaitEvent(stream,e.ev_side_done,0));
-  pairwise<<<(matrices+255)/256,256,0,stream>>>(p.ut,p.at,p.cum,matrices);
+  seq_bmm<0,true><<<dim3(1,1,count),128,0,e.side>>>(p.q,D,C*D,p.k,D,C*D,p.at,C,C*C,C,C,D,p.cum);
+  seq_bmm<0,true><<<dim3(1,1,count),128,0,stream>>>(p.kb,D,C*D,p.k,D,C*D,p.ut,C,C*C,C,C,D,p.cum);
   check_cuda(cudaEventRecord(e.ev_pw,stream));
   check_cuda(cudaStreamWaitEvent(e.side,e.ev_pw,0));
-  float one=1;
-  blas(cublasStrsmBatched(e.handle_side,CUBLAS_SIDE_RIGHT,CUBLAS_FILL_MODE_UPPER,CUBLAS_OP_N,CUBLAS_DIAG_UNIT,D,C,&one,(const float*const*)p.ap,C,p.kp,D,H*p.chunks));
+  blas(cublasStrsmBatched(e.handle_side,CUBLAS_SIDE_RIGHT,CUBLAS_FILL_MODE_UPPER,CUBLAS_OP_N,CUBLAS_DIAG_UNIT,D,C,&one,(const float*const*)p.ap,C,p.kp,D,count));
   check_cuda(cudaEventRecord(e.ev_side_done,e.side));
-  blas(cublasStrsmBatched(e.handle,CUBLAS_SIDE_RIGHT,CUBLAS_FILL_MODE_UPPER,CUBLAS_OP_N,CUBLAS_DIAG_UNIT,D,C,&one,(const float*const*)p.ap,C,p.up,D,H*p.chunks));
+  blas(cublasStrsmBatched(e.handle,CUBLAS_SIDE_RIGHT,CUBLAS_FILL_MODE_UPPER,CUBLAS_OP_N,CUBLAS_DIAG_UNIT,D,C,&one,(const float*const*)p.ap,C,p.up,D,count));
   check_cuda(cudaStreamWaitEvent(stream,e.ev_side_done,0));
- }else{systems(e);pairwise<<<(matrices+255)/256,256,0,stream>>>(p.ut,p.at,p.cum,matrices);solve(e);}
+ }else{
+  seq_bmm<0,true><<<dim3(1,1,count),128,0,stream>>>(p.kb,D,C*D,p.k,D,C*D,p.ut,C,C*C,C,C,D,p.cum);
+  seq_bmm<0,true><<<dim3(1,1,count),128,0,stream>>>(p.q,D,C*D,p.k,D,C*D,p.at,C,C*C,C,C,D,p.cum);
+  blas(cublasStrsmBatched(e.handle,CUBLAS_SIDE_RIGHT,CUBLAS_FILL_MODE_UPPER,CUBLAS_OP_N,CUBLAS_DIAG_UNIT,D,C,&one,(const float*const*)p.ap,C,p.up,D,count));
+  blas(cublasStrsmBatched(e.handle,CUBLAS_SIDE_RIGHT,CUBLAS_FILL_MODE_UPPER,CUBLAS_OP_N,CUBLAS_DIAG_UNIT,D,C,&one,(const float*const*)p.ap,C,p.kp,D,count));
+ }
  for(int chunk=0;chunk<p.chunks;++chunk){
   if(par){
    check_cuda(cudaEventRecord(e.ev_state,stream));
    check_cuda(cudaStreamWaitEvent(e.side,e.ev_state,0));
-   mm_h(e.handle_side,p.qd+chunk*C*D,false,p.state,false,p.inter,C,D,D,D,D,hs,D*D,C*D,H);
+   seq_bmm<1,false><<<dim3(1,2,H),128,0,e.side>>>(p.qd+chunk*C*D,D,hs,p.state,D,D*D,p.inter,D,C*D,C,D,D,nullptr);
    check_cuda(cudaEventRecord(e.ev_mm2,e.side));
-   mm(e,p.kc+chunk*C*D,false,p.state,false,p.pred,C,D,D,D,D,hs,D*D,C*D,H);
+   seq_bmm<1,false><<<dim3(1,2,H),128,0,stream>>>(p.kc+chunk*C*D,D,hs,p.state,D,D*D,p.pred,D,C*D,C,D,D,nullptr);
    subtract<<<H*C*D/256,256,0,stream>>>(p.u,p.pred,chunk,p.chunks);
    check_cuda(cudaEventRecord(e.ev_u,stream));
    check_cuda(cudaStreamWaitEvent(e.side,e.ev_u,0));
-   mm_h(e.handle_side,p.kt+chunk*C*D,true,p.u+chunk*C*D,false,p.update,D,D,C,D,D,hs,hs,D*D,H);
+   seq_bmm<2,false><<<dim3(2,2,H),128,0,e.side>>>(p.kt+chunk*C*D,D,hs,p.u+chunk*C*D,D,hs,p.update,D,D*D,D,D,C,nullptr);
    check_cuda(cudaEventRecord(e.ev_side_done,e.side));
-   mm(e,p.at+chunk*C*C,false,p.u+chunk*C*D,false,p.intra,C,D,C,C,D,as,hs,C*D,H);
+   seq_bmm<1,false><<<dim3(1,2,H),128,0,stream>>>(p.at+chunk*C*C,C,as,p.u+chunk*C*D,D,hs,p.intra,D,C*D,C,D,C,nullptr);
    check_cuda(cudaStreamWaitEvent(stream,e.ev_mm2,0));
    output<<<H*C*D/256,256,0,stream>>>(p.inter,p.intra,static_cast<T*>(b.output),p.tokens,chunk);
    check_cuda(cudaStreamWaitEvent(stream,e.ev_side_done,0));
    state_update<<<H*D*D/256,256,0,stream>>>(p.state,p.update,p.cum,chunk,p.chunks);
   }else{
-   mm(e,p.kc+chunk*C*D,false,p.state,false,p.pred,C,D,D,D,D,hs,D*D,C*D,H);subtract<<<H*C*D/256,256,0,stream>>>(p.u,p.pred,chunk,p.chunks);mm(e,p.qd+chunk*C*D,false,p.state,false,p.inter,C,D,D,D,D,hs,D*D,C*D,H);mm(e,p.at+chunk*C*C,false,p.u+chunk*C*D,false,p.intra,C,D,C,C,D,as,hs,C*D,H);output<<<H*C*D/256,256,0,stream>>>(p.inter,p.intra,static_cast<T*>(b.output),p.tokens,chunk);mm(e,p.kt+chunk*C*D,true,p.u+chunk*C*D,false,p.update,D,D,C,D,D,hs,hs,D*D,H);state_update<<<H*D*D/256,256,0,stream>>>(p.state,p.update,p.cum,chunk,p.chunks);
+   seq_bmm<1,false><<<dim3(1,2,H),128,0,stream>>>(p.kc+chunk*C*D,D,hs,p.state,D,D*D,p.pred,D,C*D,C,D,D,nullptr);
+   subtract<<<H*C*D/256,256,0,stream>>>(p.u,p.pred,chunk,p.chunks);
+   seq_bmm<1,false><<<dim3(1,2,H),128,0,stream>>>(p.qd+chunk*C*D,D,hs,p.state,D,D*D,p.inter,D,C*D,C,D,D,nullptr);
+   seq_bmm<1,false><<<dim3(1,2,H),128,0,stream>>>(p.at+chunk*C*C,C,as,p.u+chunk*C*D,D,hs,p.intra,D,C*D,C,D,C,nullptr);
+   output<<<H*C*D/256,256,0,stream>>>(p.inter,p.intra,static_cast<T*>(b.output),p.tokens,chunk);
+   seq_bmm<2,false><<<dim3(2,2,H),128,0,stream>>>(p.kt+chunk*C*D,D,hs,p.u+chunk*C*D,D,hs,p.update,D,D*D,D,D,C,nullptr);
+   state_update<<<H*D*D/256,256,0,stream>>>(p.state,p.update,p.cum,chunk,p.chunks);
   }
  }
  state_layout<<<H*D*D/256,256,0,stream>>>(p.state,b.state);check_cuda(cudaGetLastError());
