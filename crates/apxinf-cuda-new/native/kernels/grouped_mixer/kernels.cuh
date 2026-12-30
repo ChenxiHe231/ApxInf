@@ -13,6 +13,8 @@ template <typename T> __device__ T round_value(float value);
 template <> __device__ __half round_value(float value) { return __float2half_rn(value); }
 template <> __device__ __nv_bfloat16 round_value(float value) { return __float2bfloat16_rn(value); }
 template <typename T> __device__ float rounded(float value) { return to_float(round_value<T>(value)); }
+template <typename T> struct alignas(8) Vec4 { T x[4]; };
+template <typename T> struct alignas(16) Vec8 { T x[8]; };
 
 // Each stream has its own gamma. The shared gamma row is NOT reused for
 // every group. Zero-centered gamma is added to one in FP32 before casting.
@@ -87,6 +89,200 @@ __global__ void ordered_norm_kernel(const T* input, const T* gamma, T* output,
         __fmul_rn(to_float(input[base + c]), scratch[0]),
         __fadd_rn(1.0f, to_float(gamma[gamma_base + c])));
     output[base + c] = round_value<T>(value);
+  }
+}
+
+// Vectorized ordered RMS norm: identical per-lane accumulation ownership
+// (4-element chunks strided by blockDim.x), identical reduction tree, and
+// elementwise output arithmetic. Only the memory accesses are vectorized.
+template <typename T>
+__global__ void ordered_norm_vec_kernel(const T* input, const T* gamma, T* output,
+                                        int groups, int cols, float epsilon) {
+  const int row = blockIdx.x;
+  const int64_t base = int64_t(row) * cols;
+  const int64_t gamma_base = int64_t(row % groups) * cols;
+  __shared__ __align__(16) T staged[2048];
+  float acc[4] = {0, 0, 0, 0};
+  const int chunks = cols / 4;
+  for (int chunk = threadIdx.x; chunk < chunks; chunk += blockDim.x) {
+    const int off = chunk * 4;
+    const Vec4<T> v = *reinterpret_cast<const Vec4<T>*>(input + base + off);
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+      float value = to_float(v.x[j]);
+      acc[j] = __fadd_rn(acc[j], __fmul_rn(value, value));
+    }
+    *reinterpret_cast<Vec4<T>*>(&staged[off]) = v;
+  }
+  float sum = __fadd_rn(__fadd_rn(__fadd_rn(acc[0], acc[1]), acc[2]), acc[3]);
+  __shared__ float scratch[512];
+  scratch[threadIdx.x] = sum;
+  for (int offset = blockDim.x / 2; offset >= 32; offset >>= 1) {
+    __syncthreads();
+    if (threadIdx.x < offset) {
+      sum = __fadd_rn(sum, scratch[threadIdx.x + offset]);
+      scratch[threadIdx.x] = sum;
+    }
+  }
+  __syncthreads();
+  for (int offset = 16; offset; offset >>= 1) {
+    sum = __fadd_rn(sum, __shfl_down_sync(0xffffffffu, sum, offset));
+  }
+  if (!threadIdx.x) {
+    float mean = __fmul_rn(sum, 1.0f / cols);
+    scratch[0] = rsqrtf(__fadd_rn(mean, epsilon));
+  }
+  __syncthreads();
+  const int vecs = cols / 8;
+  for (int v = threadIdx.x; v < vecs; v += blockDim.x) {
+    const int c0 = v * 8;
+    const Vec8<T> sv = *reinterpret_cast<const Vec8<T>*>(&staged[c0]);
+    const Vec8<T> gv = *reinterpret_cast<const Vec8<T>*>(gamma + gamma_base + c0);
+    Vec8<T> outv;
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+      outv.x[k] = round_value<T>(__fmul_rn(
+          __fmul_rn(to_float(sv.x[k]), scratch[0]),
+          __fadd_rn(1.0f, to_float(gv.x[k]))));
+    }
+    *reinterpret_cast<Vec8<T>*>(output + base + c0) = outv;
+  }
+}
+
+// Vectorized operation 10: identical arithmetic and reduction tree to
+// write_injection_norm_kernel, with vectorized loads/stores and shared
+// staging of the written dtype values.
+template <typename T>
+__global__ void write_injection_norm_vec_kernel(
+    const T* residual, const T* block, const T* logits, T* out,
+    const T* next_gamma, T* normalized_next, int groups, int cols,
+    float next_epsilon) {
+  const int group_row = blockIdx.x;
+  const int token = group_row / groups;
+  const int64_t base = int64_t(group_row) * cols;
+  const int64_t block_base = int64_t(token) * cols;
+  const float scaled = rounded<T>(to_float(logits[group_row]) / groups);
+  const float sigmoid = 1.0f / (1.0f + expf(-scaled));
+  const float gate = rounded<T>(2.0f * rounded<T>(sigmoid));
+  __shared__ __align__(16) T staged[2048];
+  float acc[4] = {0, 0, 0, 0};
+  const int chunks = cols / 4;
+  for (int chunk = threadIdx.x; chunk < chunks; chunk += blockDim.x) {
+    const int off = chunk * 4;
+    const Vec4<T> rv = *reinterpret_cast<const Vec4<T>*>(residual + base + off);
+    const Vec4<T> bv = *reinterpret_cast<const Vec4<T>*>(block + block_base + off);
+    Vec4<T> wv;
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+      const float injection = rounded<T>(to_float(bv.x[j]) * gate);
+      const float value = to_float(rv.x[j]) + injection;
+      const T written = round_value<T>(value);
+      wv.x[j] = written;
+      const float v = to_float(written);
+      acc[j] = __fadd_rn(acc[j], __fmul_rn(v, v));
+    }
+    *reinterpret_cast<Vec4<T>*>(out + base + off) = wv;
+    *reinterpret_cast<Vec4<T>*>(&staged[off]) = wv;
+  }
+  float sum = __fadd_rn(__fadd_rn(__fadd_rn(acc[0], acc[1]), acc[2]), acc[3]);
+  __shared__ float scratch[512];
+  scratch[threadIdx.x] = sum;
+  for (int offset = blockDim.x / 2; offset >= 32; offset >>= 1) {
+    __syncthreads();
+    if (threadIdx.x < offset) {
+      sum = __fadd_rn(sum, scratch[threadIdx.x + offset]);
+      scratch[threadIdx.x] = sum;
+    }
+  }
+  __syncthreads();
+  for (int offset = 16; offset; offset >>= 1) {
+    sum = __fadd_rn(sum, __shfl_down_sync(0xffffffffu, sum, offset));
+  }
+  if (!threadIdx.x) {
+    float mean = __fmul_rn(sum, 1.0f / cols);
+    scratch[0] = rsqrtf(__fadd_rn(mean, next_epsilon));
+  }
+  __syncthreads();
+  const int64_t gamma_base = int64_t(group_row % groups) * cols;
+  const int vecs = cols / 8;
+  for (int v = threadIdx.x; v < vecs; v += blockDim.x) {
+    const int c0 = v * 8;
+    const Vec8<T> sv = *reinterpret_cast<const Vec8<T>*>(&staged[c0]);
+    const Vec8<T> gv = *reinterpret_cast<const Vec8<T>*>(next_gamma + gamma_base + c0);
+    Vec8<T> nv;
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+      nv.x[k] = round_value<T>(__fmul_rn(
+          __fmul_rn(to_float(sv.x[k]), scratch[0]),
+          __fadd_rn(1.0f, to_float(gv.x[k]))));
+    }
+    *reinterpret_cast<Vec8<T>*>(normalized_next + base + c0) = nv;
+  }
+}
+
+// Vectorized operation 7 (WriteWithInjectionLogits): per-element arithmetic is
+// identical; the per-group gate is recomputed identically per 8-element vector.
+template <typename T>
+__global__ void write_injection_vec_kernel(const T* input, const T* auxiliary,
+                                           const T* weight, T* out, int64_t count,
+                                           int groups, int cols) {
+  const int cols8 = cols / 8;
+  const int64_t total = count / 8;
+  for (int64_t v = int64_t(blockIdx.x) * blockDim.x + threadIdx.x;
+       v < total; v += int64_t(blockDim.x) * gridDim.x) {
+    const int64_t group_row = v / cols8;
+    const int c8 = int(v - group_row * cols8) * 8;
+    const int64_t token = group_row / groups;
+    const int64_t i = group_row * cols + c8;
+    const int64_t j = token * cols + c8;
+    const float scaled = rounded<T>(to_float(weight[group_row]) / groups);
+    const float sigmoid = 1.0f / (1.0f + expf(-scaled));
+    const float gate = rounded<T>(2.0f * rounded<T>(sigmoid));
+    const Vec8<T> iv = *reinterpret_cast<const Vec8<T>*>(input + i);
+    const Vec8<T> xv = *reinterpret_cast<const Vec8<T>*>(auxiliary + j);
+    Vec8<T> outv;
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+      const float injection = rounded<T>(to_float(xv.x[k]) * gate);
+      outv.x[k] = round_value<T>(to_float(iv.x[k]) + injection);
+    }
+    *reinterpret_cast<Vec8<T>*>(out + i) = outv;
+  }
+}
+
+// Vectorized operation 8 (WriteWithSharedLogits): the per-token rounded group
+// gate is computed once per block with the exact scalar expression and the
+// per-element injection/write arithmetic is unchanged.
+template <typename T>
+__global__ void write_shared_vec_kernel(const T* input, const T* auxiliary,
+                                        const T* weight, T* out, int groups, int cols) {
+  const int group_row = blockIdx.x;
+  const int token = group_row / groups;
+  __shared__ float shared_gate;
+  if (threadIdx.x == 0) {
+    float sum = 0;
+    for (int g = 0; g < groups; ++g) {
+      const int64_t j = int64_t(token) * groups + g;
+      sum += rounded<T>(1.0f / (1.0f + expf(-to_float(weight[j]))));
+    }
+    shared_gate = rounded<T>(sum / groups);
+  }
+  __syncthreads();
+  const float gate = shared_gate;
+  const int cols8 = cols / 8;
+  const int64_t base = int64_t(group_row) * cols;
+  const int64_t block_base = int64_t(token) * cols;
+  for (int v = threadIdx.x; v < cols8; v += blockDim.x) {
+    const int c = v * 8;
+    const Vec8<T> iv = *reinterpret_cast<const Vec8<T>*>(input + base + c);
+    const Vec8<T> xv = *reinterpret_cast<const Vec8<T>*>(auxiliary + block_base + c);
+    Vec8<T> outv;
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+      const float injection = rounded<T>(to_float(xv.x[k]) * gate);
+      outv.x[k] = round_value<T>(to_float(iv.x[k]) + injection);
+    }
+    *reinterpret_cast<Vec8<T>*>(out + base + c) = outv;
   }
 }
 
@@ -348,7 +544,13 @@ cudaError_t launch_typed(const apxinf_grouped_mixer_spec_t& s,
   auto stream = reinterpret_cast<cudaStream_t>(b.stream);
   if (s.operation == 6) {
     const int lanes = s.reserved == 0 ? 128 : s.reserved;
-    ordered_norm_kernel<T><<<s.tokens * s.groups, lanes, 0, stream>>>(input, weight, output, s.groups, s.cols, b.epsilon);
+    const bool vec = s.cols % 8 == 0 && s.cols <= 2048 &&
+        ((reinterpret_cast<uintptr_t>(input) | reinterpret_cast<uintptr_t>(output) |
+          reinterpret_cast<uintptr_t>(weight)) % 16 == 0);
+    if (vec)
+      ordered_norm_vec_kernel<T><<<s.tokens * s.groups, lanes, 0, stream>>>(input, weight, output, s.groups, s.cols, b.epsilon);
+    else
+      ordered_norm_kernel<T><<<s.tokens * s.groups, lanes, 0, stream>>>(input, weight, output, s.groups, s.cols, b.epsilon);
   } else if (s.operation == 0) {
     norm_kernel<T><<<s.tokens * s.groups, 256, 0, stream>>>(input, weight, output, s.groups, s.cols, b.epsilon);
   } else if (s.operation == 5) {
@@ -362,15 +564,33 @@ cudaError_t launch_typed(const apxinf_grouped_mixer_spec_t& s,
     }
   } else if (s.operation == 10) {
     const int lanes = static_cast<int>(s.reserved == 0 ? 128 : s.reserved);
-    write_injection_norm_kernel<T><<<s.tokens * s.groups, lanes, 0, stream>>>(
-        input, auxiliary, weight, output, static_cast<const T*>(b.next_gamma),
-        static_cast<T*>(b.normalized_next), s.groups, s.cols, b.epsilon);
+    const bool vec = s.cols % 8 == 0 && s.cols <= 2048 &&
+        ((reinterpret_cast<uintptr_t>(input) | reinterpret_cast<uintptr_t>(output) |
+          reinterpret_cast<uintptr_t>(auxiliary) |
+          reinterpret_cast<uintptr_t>(b.next_gamma) |
+          reinterpret_cast<uintptr_t>(b.normalized_next)) % 16 == 0);
+    if (vec)
+      write_injection_norm_vec_kernel<T><<<s.tokens * s.groups, lanes, 0, stream>>>(
+          input, auxiliary, weight, output, static_cast<const T*>(b.next_gamma),
+          static_cast<T*>(b.normalized_next), s.groups, s.cols, b.epsilon);
+    else
+      write_injection_norm_kernel<T><<<s.tokens * s.groups, lanes, 0, stream>>>(
+          input, auxiliary, weight, output, static_cast<const T*>(b.next_gamma),
+          static_cast<T*>(b.normalized_next), s.groups, s.cols, b.epsilon);
   } else {
     const bool aligned = s.cols % 8 == 0 &&
         ((reinterpret_cast<uintptr_t>(input) | reinterpret_cast<uintptr_t>(output) |
           reinterpret_cast<uintptr_t>(auxiliary)) % 16 == 0) &&
         (s.operation != 4 || reinterpret_cast<uintptr_t>(weight) % 16 == 0);
-    if (std::is_same_v<T, __nv_bfloat16> && aligned && (s.operation == 2 || s.operation == 4)) {
+    if (aligned && s.operation == 7) {
+      const int64_t vectors = int64_t(s.tokens) * s.groups * (s.cols / 8);
+      const int blocks = static_cast<int>(std::min<int64_t>((vectors + 255) / 256, 4096));
+      write_injection_vec_kernel<T><<<blocks, 256, 0, stream>>>(input, auxiliary, weight, output,
+          int64_t(s.tokens) * s.groups * s.cols, s.groups, s.cols);
+    } else if (aligned && s.operation == 8) {
+      write_shared_vec_kernel<T><<<s.tokens * s.groups, 256, 0, stream>>>(
+          input, auxiliary, weight, output, s.groups, s.cols);
+    } else if (std::is_same_v<T, __nv_bfloat16> && aligned && (s.operation == 2 || s.operation == 4)) {
       const int64_t vectors = int64_t(s.tokens) * (s.operation == 2 ? 1 : s.groups) * (s.cols / 8);
       int blocks = static_cast<int>(std::min<int64_t>((vectors + 255) / 256, 4096));
       if (s.operation == 2)
