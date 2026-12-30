@@ -431,21 +431,60 @@ pub(super) fn forward_with_scalar_state(
     {
         return Err(Error::Contract("invalid GDN phase input/state"));
     }
+    let mut pre_scan_done = false;
     if buffers.tokens == 1 {
         // The merged [qkv; a; b] and z projections share only `hidden` and
         // write disjoint buffers; during graph capture fork them into
         // parallel branches with disjoint provider scratch (same arithmetic).
+        // The cached scalar prepare/scan chain depends only on the qkv_ab
+        // projection (not on z), so keep it on the qkv_ab branch: z stays on
+        // the other branch while the convolved Q/K/V proposal and in-place
+        // recurrent scan execute (same kernels, same arithmetic, same order;
+        // disjoint writable buffers).
         let captured = apxinf_cuda_new::capture_independent(
             ctx,
             buffers,
             |bufs| {
                 apxinf_cuda_new::with_scratch_group(1, || {
-                    let merged = bufs.qkv_ab.as_mut().ok_or(Error::Contract(
-                        "missing merged GDN qkv buffer",
-                    ))?;
-                    let mut args = GemmArgs::new(hidden, &weights.qkv_ab, merged);
-                    args.weight_layout = GemmWeightLayout::OutputMajor;
-                    gemm(ctx, args)
+                    {
+                        let merged = bufs.qkv_ab.as_mut().ok_or(Error::Contract(
+                            "missing merged GDN qkv buffer",
+                        ))?;
+                        let mut args = GemmArgs::new(hidden, &weights.qkv_ab, merged);
+                        args.weight_layout = GemmWeightLayout::OutputMajor;
+                        gemm(ctx, args)?;
+                    }
+                    if scalar_with_state {
+                        let prepare_args = GdnStagedPrepareArgs {
+                            qkv: &bufs.qkv,
+                            conv_weight: &weights.convolution,
+                            history: &state.history,
+                            a: &bufs.a,
+                            b: &bufs.b,
+                            a_log: &weights.a_log,
+                            dt_bias: &weights.dt_bias,
+                            query: &bufs.q,
+                            key: &bufs.k,
+                            value: &bufs.v,
+                            gate_log: &bufs.g,
+                            beta: &bufs.beta,
+                            proposed_history: &state.history,
+                        };
+                        gdn_staged_prepare_source_order_in_place(ctx, prepare_args)?;
+                        let scan_args = GdnRecurrentScanArgs {
+                            source: &state.recurrent,
+                            query: &bufs.q,
+                            key: &bufs.k,
+                            value: &bufs.v,
+                            gate_log: &bufs.g,
+                            beta: &bufs.beta,
+                            state: &state.recurrent,
+                            output: &bufs.core_heads,
+                            checkpoints: None,
+                        };
+                        gdn_recurrent_scan_in_place(ctx, scan_args)?;
+                    }
+                    Ok::<(), Error>(())
                 })
             },
             |bufs| {
@@ -466,6 +505,8 @@ pub(super) fn forward_with_scalar_state(
                 args.weight_layout = GemmWeightLayout::OutputMajor;
                 gemm(ctx, args)?;
             }
+        } else if scalar_with_state {
+            pre_scan_done = true;
         }
     } else {
         if !buffers.qkv_precomputed {
@@ -498,61 +539,63 @@ pub(super) fn forward_with_scalar_state(
             gemm(ctx, args)?;
         }
     }
-    let proposed_history = if scalar_with_state {
-        &state.history
-    } else {
-        &buffers.proposed_history
-    };
-    let prepare_args = GdnStagedPrepareArgs {
-        qkv: &buffers.qkv,
-        conv_weight: &weights.convolution,
-        history: &state.history,
-        a: &buffers.a,
-        b: &buffers.b,
-        a_log: &weights.a_log,
-        dt_bias: &weights.dt_bias,
-        query: &buffers.q,
-        key: &buffers.k,
-        value: &buffers.v,
-        gate_log: &buffers.g,
-        beta: &buffers.beta,
-        proposed_history,
-    };
-    if scalar_with_state {
-        gdn_staged_prepare_source_order_in_place(ctx, prepare_args)?;
-    } else {
-        gdn_staged_prepare_source_order(ctx, prepare_args)?;
-    }
-    if let Some(chunk) = buffers.chunk.as_ref().filter(|_| !scalar_with_state) {
-        chunk.enqueue()?;
-    } else if scalar_with_state {
-        let args = GdnRecurrentScanArgs {
-            source: &state.recurrent,
+    if !pre_scan_done {
+        let proposed_history = if scalar_with_state {
+            &state.history
+        } else {
+            &buffers.proposed_history
+        };
+        let prepare_args = GdnStagedPrepareArgs {
+            qkv: &buffers.qkv,
+            conv_weight: &weights.convolution,
+            history: &state.history,
+            a: &buffers.a,
+            b: &buffers.b,
+            a_log: &weights.a_log,
+            dt_bias: &weights.dt_bias,
             query: &buffers.q,
             key: &buffers.k,
             value: &buffers.v,
             gate_log: &buffers.g,
             beta: &buffers.beta,
-            state: &state.recurrent,
-            output: &buffers.core_heads,
-            checkpoints: None,
+            proposed_history,
         };
-        gdn_recurrent_scan_in_place(ctx, args)?;
-    } else {
-        gdn_recurrent_scan_separate(
-            ctx,
-            GdnRecurrentScanArgs {
+        if scalar_with_state {
+            gdn_staged_prepare_source_order_in_place(ctx, prepare_args)?;
+        } else {
+            gdn_staged_prepare_source_order(ctx, prepare_args)?;
+        }
+        if let Some(chunk) = buffers.chunk.as_ref().filter(|_| !scalar_with_state) {
+            chunk.enqueue()?;
+        } else if scalar_with_state {
+            let args = GdnRecurrentScanArgs {
                 source: &state.recurrent,
                 query: &buffers.q,
                 key: &buffers.k,
                 value: &buffers.v,
                 gate_log: &buffers.g,
                 beta: &buffers.beta,
-                state: &buffers.proposed_recurrent,
+                state: &state.recurrent,
                 output: &buffers.core_heads,
-                checkpoints: buffers.verifier.as_ref().map(|v| &v.checkpoints),
-            },
-        )?;
+                checkpoints: None,
+            };
+            gdn_recurrent_scan_in_place(ctx, args)?;
+        } else {
+            gdn_recurrent_scan_separate(
+                ctx,
+                GdnRecurrentScanArgs {
+                    source: &state.recurrent,
+                    query: &buffers.q,
+                    key: &buffers.k,
+                    value: &buffers.v,
+                    gate_log: &buffers.g,
+                    beta: &buffers.beta,
+                    state: &buffers.proposed_recurrent,
+                    output: &buffers.core_heads,
+                    checkpoints: buffers.verifier.as_ref().map(|v| &v.checkpoints),
+                },
+            )?;
+        }
     }
     if let Some(verifier) = &buffers.verifier {
         copy_cuda_to_cuda(ctx, &state.history, &verifier.old_history)?;

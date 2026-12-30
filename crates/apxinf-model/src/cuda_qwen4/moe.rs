@@ -418,12 +418,6 @@ pub fn forward(ctx: &CudaContext, weights: &DenseWeights, buffers: &mut MoeBuffe
             buffers,
             |bufs| {
                 apxinf_cuda_new::with_scratch_group(1, || {
-                    project(
-                        ctx,
-                        &bufs.input,
-                        &weights.shared_output_gate,
-                        &mut bufs.shared_gate,
-                    )?;
                     project(ctx, &bufs.input, &weights.router, &mut bufs.logits)?;
                     routed_moe_route_topk_source_order(
                         ctx,
@@ -463,18 +457,20 @@ pub fn forward(ctx: &CudaContext, weights: &DenseWeights, buffers: &mut MoeBuffe
                         &weights.shared_down,
                         &mut bufs.shared,
                     )?;
+                    // The shared output gate only feeds the final combine, so
+                    // keep it on the non-critical (shared-expert) branch.
+                    project(
+                        ctx,
+                        &bufs.input,
+                        &weights.shared_output_gate,
+                        &mut bufs.shared_gate,
+                    )?;
                     Ok::<(), Error>(())
                 })
             },
         )?;
         if !captured {
             apxinf_cuda_new::with_scratch_group(1, || {
-                project(
-                    ctx,
-                    &buffers.input,
-                    &weights.shared_output_gate,
-                    &mut buffers.shared_gate,
-                )?;
                 project(ctx, &buffers.input, &weights.router, &mut buffers.logits)?;
                 routed_moe_route_topk_source_order(
                     ctx,
@@ -511,6 +507,12 @@ pub fn forward(ctx: &CudaContext, weights: &DenseWeights, buffers: &mut MoeBuffe
                     &buffers.shared_intermediate,
                     &weights.shared_down,
                     &mut buffers.shared,
+                )?;
+                project(
+                    ctx,
+                    &buffers.input,
+                    &weights.shared_output_gate,
+                    &mut buffers.shared_gate,
                 )?;
                 Ok::<(), Error>(())
             })?;
