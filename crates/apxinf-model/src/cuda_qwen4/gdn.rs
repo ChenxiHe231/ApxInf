@@ -1,7 +1,11 @@
 //! GDN profile composition with source-order FP32 state proposals. Scalar,
 //! prefill and short verification share arithmetic; verification proposes
 //! every rollback prefix. Whole-model acceptance remains separate.
-use super::{config::PrecisionProfile, device_weights::load_tensor, loader::CheckpointReader};
+use super::{
+    config::PrecisionProfile,
+    device_weights::{load_tensor, load_tensor_transposed},
+    loader::CheckpointReader,
+};
 use apxinf_core::{DType, Error, Result, Tensor};
 use apxinf_cuda_new::ops::{
     gdn_recurrent_scan_in_place, gdn_recurrent_scan_separate, gdn_sigmoid_norm,
@@ -64,10 +68,18 @@ impl GdnWeights {
         prefix: &str,
         profile: PrecisionProfile,
     ) -> Result<Self> {
+        // Stored transposed `[K, N]` so the z projection uses the faster
+        // `KN` (OP_N cuBLAS) form; numerics match the output-major call.
+        // Load it before `take` captures `reader` mutably.
+        let z = load_tensor_transposed(
+            ctx,
+            reader,
+            &format!("{prefix}.in_proj_z.weight"),
+            profile,
+        )?;
         let mut take =
             |suffix: &str| load_tensor(ctx, reader, &format!("{prefix}.{suffix}"), profile);
         let qkv_weight = take("in_proj_qkv.weight")?;
-        let z = take("in_proj_z.weight")?;
         let a_weight = take("in_proj_a.weight")?;
         let b_weight = take("in_proj_b.weight")?;
         let output = take("out_proj.weight")?;
@@ -108,7 +120,7 @@ impl GdnWeights {
         let tensors: [(&Tensor, &[usize]); 11] = [
             (&self.qkv_ab, &[8256, 2048]),
             (&self.qkv, &[8192, 2048]),
-            (&self.z, &[4096, 2048]),
+            (&self.z, &[2048, 4096]),
             (&self.a, &[32, 2048]),
             (&self.ab, &[64, 2048]),
             (&self.b, &[32, 2048]),
@@ -489,8 +501,7 @@ pub(super) fn forward_with_scalar_state(
             },
             |bufs| {
                 apxinf_cuda_new::with_scratch_group(2, || {
-                    let mut args = GemmArgs::new(hidden, &weights.z, &mut bufs.z);
-                    args.weight_layout = GemmWeightLayout::OutputMajor;
+                    let args = GemmArgs::new(hidden, &weights.z, &mut bufs.z);
                     gemm(ctx, args)
                 })
             },
@@ -500,9 +511,13 @@ pub(super) fn forward_with_scalar_state(
                 .qkv_ab
                 .as_mut()
                 .ok_or(Error::Contract("missing merged GDN qkv buffer"))?;
-            for (weight, out) in [(&weights.qkv_ab, merged), (&weights.z, &mut buffers.z)] {
-                let mut args = GemmArgs::new(hidden, weight, out);
+            {
+                let mut args = GemmArgs::new(hidden, &weights.qkv_ab, merged);
                 args.weight_layout = GemmWeightLayout::OutputMajor;
+                gemm(ctx, args)?;
+            }
+            {
+                let args = GemmArgs::new(hidden, &weights.z, &mut buffers.z);
                 gemm(ctx, args)?;
             }
         } else if scalar_with_state {
@@ -530,12 +545,10 @@ pub(super) fn forward_with_scalar_state(
             side.ready.record(ctx.stream()).map_err(Error::Cuda)?;
             side.stream.wait_event(&side.ready).map_err(Error::Cuda)?;
             let mut args = GemmArgs::new(hidden, &weights.z, &mut buffers.z);
-            args.weight_layout = GemmWeightLayout::OutputMajor;
             args.stream = Some(&side.stream);
             apxinf_cuda_new::with_scratch_group(3, || gemm(ctx, args))?;
         } else {
-            let mut args = GemmArgs::new(hidden, &weights.z, &mut buffers.z);
-            args.weight_layout = GemmWeightLayout::OutputMajor;
+            let args = GemmArgs::new(hidden, &weights.z, &mut buffers.z);
             gemm(ctx, args)?;
         }
     }
