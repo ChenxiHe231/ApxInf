@@ -34,6 +34,9 @@ apxinf_status_t apxinf_block_indexer_prepare(apxinf_runtime_t runtime,
 typedef struct {
   uint32_t version, dtype;
   int64_t rows, capacity, row_offset;
+  /* Highest block group scored by apxinf_block_indexer_select; groups at or
+   * beyond this are never read because visible <= group_limit. */
+  int64_t group_limit;
 } apxinf_block_indexer_select_spec_t;
 typedef struct {
   const void* query;             /* T[rows,4,128] */

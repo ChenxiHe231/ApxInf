@@ -1,24 +1,60 @@
 //! GDN profile composition with source-order FP32 state proposals. Scalar,
 //! prefill and short verification share arithmetic; verification proposes
 //! every rollback prefix. Whole-model acceptance remains separate.
-use super::{config::PrecisionProfile, device_weights::load_tensor, loader::CheckpointReader};
+use super::{
+    config::PrecisionProfile,
+    device_weights::{load_tensor, load_tensor_transposed},
+    loader::CheckpointReader,
+};
 use apxinf_core::{DType, Error, Result, Tensor};
 use apxinf_cuda_new::ops::{
-    gdn_recurrent_scan_separate, gdn_sigmoid_norm, gdn_staged_prepare_source_order, gemm, GdnGate,
+    gdn_recurrent_scan_in_place, gdn_recurrent_scan_separate, gdn_sigmoid_norm,
+    gdn_staged_prepare_source_order, gdn_staged_prepare_source_order_in_place, gemm, GdnGate,
     GdnGatedNormArgs, GdnRecurrentScanArgs, GemmArgs, GemmWeightLayout,
 };
 use apxinf_cuda_new::transfers::{copy_cuda_to_cuda, matrix_rows, zero_cuda};
 use apxinf_cuda_new::{
-    CudaContext, GdnStagedPrepareArgs, PreparedGdnChunkScan, PreparedGdnChunkScanArgs,
+    CudaContext, CudaEvent, CudaStream, GdnStagedPrepareArgs, PreparedGdnChunkScan,
+    PreparedGdnChunkScanArgs,
 };
+
+/// Persistent side stream and fork/join events for the multi-row prefill path.
+/// Used to overlap the independent `z` projection GEMM with staged prepare and
+/// the chunk scan; every call keeps its exact shape, inputs and arithmetic.
+pub(super) struct GdnSideStream {
+    pub stream: CudaStream,
+    pub ready: CudaEvent,
+    pub done: CudaEvent,
+}
+
+/// Contiguous single-row view of a column slice of `source`.
+fn column_view(
+    ctx: &CudaContext,
+    source: &Tensor,
+    start: usize,
+    shape: Vec<usize>,
+) -> Result<Tensor> {
+    let elem = source.dtype().size_in_bytes();
+    let bytes: usize = shape.iter().product::<usize>() * elem;
+    let buffer = apxinf_cuda_new::CudaBuffer::from_tensor(source).map_err(Error::Cuda)?;
+    buffer
+        .view(start * elem, bytes)
+        .map_err(Error::Cuda)?
+        .as_tensor(apxinf_core::Shape::new(shape), source.dtype())
+        .map_err(Error::Cuda)
+}
 
 /// Supported deployment weights originate in the strict BF16 checkpoint loader;
 /// the FP16 profile converts those source values once before upload.
 pub struct GdnWeights {
+    /// Concatenated [qkv; a; b] rows for a single-token GEMM.
+    pub qkv_ab: Tensor,
     pub qkv: Tensor,
     pub z: Tensor,
     pub a: Tensor,
     pub b: Tensor,
+    /// Concatenated [a; b] rows.
+    pub ab: Tensor,
     pub output: Tensor,
     pub convolution: Tensor,
     pub a_log: Tensor,
@@ -32,18 +68,46 @@ impl GdnWeights {
         prefix: &str,
         profile: PrecisionProfile,
     ) -> Result<Self> {
+        // Stored transposed `[K, N]` so the z projection uses the faster
+        // `KN` (OP_N cuBLAS) form; numerics match the output-major call.
+        // Load it before `take` captures `reader` mutably.
+        let z = load_tensor_transposed(
+            ctx,
+            reader,
+            &format!("{prefix}.in_proj_z.weight"),
+            profile,
+        )?;
         let mut take =
             |suffix: &str| load_tensor(ctx, reader, &format!("{prefix}.{suffix}"), profile);
+        let qkv_weight = take("in_proj_qkv.weight")?;
+        let a_weight = take("in_proj_a.weight")?;
+        let b_weight = take("in_proj_b.weight")?;
+        let output = take("out_proj.weight")?;
+        let convolution = take("conv1d.weight")?.reshape(vec![8192, 4])?;
+        let a_log = take("A_log")?;
+        let dt_bias = take("dt_bias")?;
+        let norm = take("norm.weight")?;
+        let dt = a_weight.dtype();
+        let qkv_ab = ctx.allocate_output(vec![8256, 2048].into(), dt)?;
+        copy_cuda_to_cuda(ctx, &qkv_weight, &matrix_rows(ctx, &qkv_ab, 0, 8192)?)?;
+        copy_cuda_to_cuda(ctx, &a_weight, &matrix_rows(ctx, &qkv_ab, 8192, 32)?)?;
+        copy_cuda_to_cuda(ctx, &b_weight, &matrix_rows(ctx, &qkv_ab, 8224, 32)?)?;
+        let qkv = matrix_rows(ctx, &qkv_ab, 0, 8192)?;
+        let a = matrix_rows(ctx, &qkv_ab, 8192, 32)?;
+        let b = matrix_rows(ctx, &qkv_ab, 8224, 32)?;
+        let ab = matrix_rows(ctx, &qkv_ab, 8192, 64)?;
         let result = Self {
-            qkv: take("in_proj_qkv.weight")?,
-            z: take("in_proj_z.weight")?,
-            a: take("in_proj_a.weight")?,
-            b: take("in_proj_b.weight")?,
-            output: take("out_proj.weight")?,
-            convolution: take("conv1d.weight")?.reshape(vec![8192, 4])?,
-            a_log: take("A_log")?,
-            dt_bias: take("dt_bias")?,
-            norm: take("norm.weight")?,
+            qkv_ab,
+            qkv,
+            z,
+            a,
+            b,
+            ab,
+            output,
+            convolution,
+            a_log,
+            dt_bias,
+            norm,
         };
         result.validate()?;
         Ok(result)
@@ -53,10 +117,12 @@ impl GdnWeights {
         if !matches!(dt, DType::BF16 | DType::F16) {
             return Err(Error::Contract("invalid GDN profile dtype"));
         }
-        let tensors: [(&Tensor, &[usize]); 9] = [
+        let tensors: [(&Tensor, &[usize]); 11] = [
+            (&self.qkv_ab, &[8256, 2048]),
             (&self.qkv, &[8192, 2048]),
-            (&self.z, &[4096, 2048]),
+            (&self.z, &[2048, 4096]),
             (&self.a, &[32, 2048]),
+            (&self.ab, &[64, 2048]),
             (&self.b, &[32, 2048]),
             (&self.output, &[2048, 4096]),
             (&self.convolution, &[8192, 4]),
@@ -94,7 +160,15 @@ impl GdnState {
     }
     /// Publish a complete accepted phase. Partial acceptance uses `commit_prefix`
     /// with checkpoints prepared by `GdnBuffers::new_verifier`.
-    pub fn commit_final(&self, ctx: &CudaContext, phase: &GdnBuffers) -> Result<()> {
+    pub fn commit_final(
+        &self,
+        ctx: &CudaContext,
+        phase: &GdnBuffers,
+        in_place_scalar: bool,
+    ) -> Result<()> {
+        if in_place_scalar {
+            return Ok(());
+        }
         copy_cuda_to_cuda(ctx, &phase.proposed_history, &self.history)?;
         copy_cuda_to_cuda(ctx, &phase.proposed_recurrent, &self.recurrent)
     }
@@ -117,7 +191,7 @@ impl GdnState {
             return Ok(());
         }
         if accepted == phase.tokens {
-            return self.commit_final(ctx, phase);
+            return self.commit_final(ctx, phase, false);
         }
         copy_cuda_to_cuda(ctx, &verifier.histories[accepted - 1], &self.history)?;
         copy_cuda_to_cuda(ctx, &verifier.states[accepted - 1], &self.recurrent)
@@ -132,6 +206,7 @@ struct VerifierBuffers {
     history_copies: Vec<(Tensor, Tensor)>,
 }
 pub struct GdnBuffers {
+    qkv_ab: Option<Tensor>,
     qkv: Tensor,
     z: Tensor,
     a: Tensor,
@@ -149,6 +224,10 @@ pub struct GdnBuffers {
     tokens: usize,
     verifier: Option<VerifierBuffers>,
     chunk: Option<PreparedGdnChunkScan>,
+    side: Option<GdnSideStream>,
+    /// Multi-tile prefill supplies `qkv` from one batched projection over all
+    /// tiles (bitwise identical GEMM); the per-tile qkv GEMM is then skipped.
+    qkv_precomputed: bool,
     pub proposed_history: Tensor,
     pub proposed_recurrent: Tensor,
     pub output: Tensor,
@@ -187,15 +266,30 @@ impl GdnBuffers {
         let core = alloc(vec![tokens, 4096], dt)?;
         let z = alloc(vec![tokens, 4096], dt)?;
         let gated = alloc(vec![tokens, 4096], dt)?;
+        let (qkv_ab, qkv, a, b) = if tokens == 1 {
+            let merged = alloc(vec![1, 8256], dt)?;
+            let qkv = column_view(ctx, &merged, 0, vec![1, 8192])?;
+            let a = column_view(ctx, &merged, 8192, vec![1, 32])?;
+            let b = column_view(ctx, &merged, 8224, vec![1, 32])?;
+            (Some(merged), qkv, a, b)
+        } else {
+            (
+                None,
+                alloc(vec![tokens, 8192], dt)?,
+                alloc(vec![tokens, 32], dt)?,
+                alloc(vec![tokens, 32], dt)?,
+            )
+        };
         Ok(Self {
             q: q.reshape(vec![tokens, 16, 128])?,
             k: k.reshape(vec![tokens, 16, 128])?,
             v: v.reshape(vec![tokens, 32, 128])?,
             g,
             beta,
-            qkv: alloc(vec![tokens, 8192], dt)?,
-            a: alloc(vec![tokens, 32], dt)?,
-            b: alloc(vec![tokens, 32], dt)?,
+            qkv_ab,
+            qkv,
+            a,
+            b,
             z_heads: z.reshape(vec![tokens, 32, 128])?,
             z,
             core_heads: core.reshape(vec![tokens, 32, 128])?,
@@ -205,10 +299,42 @@ impl GdnBuffers {
             tokens,
             verifier: None,
             chunk: None,
+            qkv_precomputed: false,
+            side: if tokens > 1 {
+                Some(GdnSideStream {
+                    stream: CudaStream::new().map_err(Error::Cuda)?,
+                    ready: CudaEvent::new(ctx.device_id()).map_err(Error::Cuda)?,
+                    done: CudaEvent::new(ctx.device_id()).map_err(Error::Cuda)?,
+                })
+            } else {
+                None
+            },
             proposed_history: alloc(vec![4, 8192], dt)?,
             proposed_recurrent: alloc(vec![32, 128, 128], DType::F32)?,
             output: alloc(vec![tokens, 2048], dt)?,
         })
+    }
+
+    /// Point `qkv` at a multi-tile prefill slice (host descriptor only).
+    pub(super) fn retarget_qkv(&mut self, qkv: Tensor) -> Result<()> {
+        if qkv.shape().dims() != [self.tokens, 8192] || qkv.dtype() != self.qkv.dtype() {
+            return Err(Error::Contract("retargeted GDN qkv shape/dtype mismatch"));
+        }
+        self.qkv = qkv;
+        self.qkv_precomputed = true;
+        Ok(())
+    }
+    /// Restore the phase-owned `qkv` buffer and the per-tile projection path.
+    pub(super) fn restore_qkv(&mut self, qkv: Tensor) -> Result<()> {
+        if qkv.shape().dims() != [self.tokens, 8192] || qkv.dtype() != self.qkv.dtype() {
+            return Err(Error::Contract("restored GDN qkv shape/dtype mismatch"));
+        }
+        self.qkv = qkv;
+        self.qkv_precomputed = false;
+        Ok(())
+    }
+    pub(super) fn qkv_tensor(&self) -> Tensor {
+        self.qkv.clone()
     }
 
     /// Bind the source chunk transform to the canonical FP32 recurrent state.
@@ -317,19 +443,122 @@ pub(super) fn forward_with_scalar_state(
     {
         return Err(Error::Contract("invalid GDN phase input/state"));
     }
-    for (weight, out) in [
-        (&weights.qkv, &mut buffers.qkv),
-        (&weights.z, &mut buffers.z),
-        (&weights.a, &mut buffers.a),
-        (&weights.b, &mut buffers.b),
-    ] {
-        let mut args = GemmArgs::new(hidden, weight, out);
-        args.weight_layout = GemmWeightLayout::OutputMajor;
-        gemm(ctx, args)?;
+    let mut pre_scan_done = false;
+    if buffers.tokens == 1 {
+        // The merged [qkv; a; b] and z projections share only `hidden` and
+        // write disjoint buffers; during graph capture fork them into
+        // parallel branches with disjoint provider scratch (same arithmetic).
+        // The cached scalar prepare/scan chain depends only on the qkv_ab
+        // projection (not on z), so keep it on the qkv_ab branch: z stays on
+        // the other branch while the convolved Q/K/V proposal and in-place
+        // recurrent scan execute (same kernels, same arithmetic, same order;
+        // disjoint writable buffers).
+        let captured = apxinf_cuda_new::capture_independent(
+            ctx,
+            buffers,
+            |bufs| {
+                apxinf_cuda_new::with_scratch_group(1, || {
+                    {
+                        let merged = bufs.qkv_ab.as_mut().ok_or(Error::Contract(
+                            "missing merged GDN qkv buffer",
+                        ))?;
+                        let mut args = GemmArgs::new(hidden, &weights.qkv_ab, merged);
+                        args.weight_layout = GemmWeightLayout::OutputMajor;
+                        gemm(ctx, args)?;
+                    }
+                    if scalar_with_state {
+                        let prepare_args = GdnStagedPrepareArgs {
+                            qkv: &bufs.qkv,
+                            conv_weight: &weights.convolution,
+                            history: &state.history,
+                            a: &bufs.a,
+                            b: &bufs.b,
+                            a_log: &weights.a_log,
+                            dt_bias: &weights.dt_bias,
+                            query: &bufs.q,
+                            key: &bufs.k,
+                            value: &bufs.v,
+                            gate_log: &bufs.g,
+                            beta: &bufs.beta,
+                            proposed_history: &state.history,
+                        };
+                        gdn_staged_prepare_source_order_in_place(ctx, prepare_args)?;
+                        let scan_args = GdnRecurrentScanArgs {
+                            source: &state.recurrent,
+                            query: &bufs.q,
+                            key: &bufs.k,
+                            value: &bufs.v,
+                            gate_log: &bufs.g,
+                            beta: &bufs.beta,
+                            state: &state.recurrent,
+                            output: &bufs.core_heads,
+                            checkpoints: None,
+                        };
+                        gdn_recurrent_scan_in_place(ctx, scan_args)?;
+                    }
+                    Ok::<(), Error>(())
+                })
+            },
+            |bufs| {
+                apxinf_cuda_new::with_scratch_group(2, || {
+                    let args = GemmArgs::new(hidden, &weights.z, &mut bufs.z);
+                    gemm(ctx, args)
+                })
+            },
+        )?;
+        if !captured {
+            let merged = buffers
+                .qkv_ab
+                .as_mut()
+                .ok_or(Error::Contract("missing merged GDN qkv buffer"))?;
+            {
+                let mut args = GemmArgs::new(hidden, &weights.qkv_ab, merged);
+                args.weight_layout = GemmWeightLayout::OutputMajor;
+                gemm(ctx, args)?;
+            }
+            {
+                let args = GemmArgs::new(hidden, &weights.z, &mut buffers.z);
+                gemm(ctx, args)?;
+            }
+        } else if scalar_with_state {
+            pre_scan_done = true;
+        }
+    } else {
+        if !buffers.qkv_precomputed {
+            let mut args = GemmArgs::new(hidden, &weights.qkv, &mut buffers.qkv);
+            args.weight_layout = GemmWeightLayout::OutputMajor;
+            gemm(ctx, args)?;
+        }
+        for (weight, out) in [(&weights.a, &mut buffers.a), (&weights.b, &mut buffers.b)] {
+            let mut args = GemmArgs::new(hidden, weight, out);
+            args.weight_layout = GemmWeightLayout::OutputMajor;
+            gemm(ctx, args)?;
+        }
+        // The z projection only reads `hidden` and writes `buffers.z`, which
+        // no staged preparation or chunk-scan input aliases. When it overlaps
+        // on the side stream it shares arithmetic but no dependencies.
+        let overlap = buffers.chunk.is_some()
+            && buffers.side.is_some()
+            && !apxinf_cuda_new::is_capturing();
+        if overlap {
+            let side = buffers.side.as_ref().expect("side stream checked");
+            side.ready.record(ctx.stream()).map_err(Error::Cuda)?;
+            side.stream.wait_event(&side.ready).map_err(Error::Cuda)?;
+            let mut args = GemmArgs::new(hidden, &weights.z, &mut buffers.z);
+            args.stream = Some(&side.stream);
+            apxinf_cuda_new::with_scratch_group(3, || gemm(ctx, args))?;
+        } else {
+            let args = GemmArgs::new(hidden, &weights.z, &mut buffers.z);
+            gemm(ctx, args)?;
+        }
     }
-    gdn_staged_prepare_source_order(
-        ctx,
-        GdnStagedPrepareArgs {
+    if !pre_scan_done {
+        let proposed_history = if scalar_with_state {
+            &state.history
+        } else {
+            &buffers.proposed_history
+        };
+        let prepare_args = GdnStagedPrepareArgs {
             qkv: &buffers.qkv,
             conv_weight: &weights.convolution,
             history: &state.history,
@@ -342,32 +571,59 @@ pub(super) fn forward_with_scalar_state(
             value: &buffers.v,
             gate_log: &buffers.g,
             beta: &buffers.beta,
-            proposed_history: &buffers.proposed_history,
-        },
-    )?;
-    if let Some(chunk) = buffers.chunk.as_ref().filter(|_| !scalar_with_state) {
-        chunk.enqueue()?;
-    } else {
-        gdn_recurrent_scan_separate(
-            ctx,
-            GdnRecurrentScanArgs {
+            proposed_history,
+        };
+        if scalar_with_state {
+            gdn_staged_prepare_source_order_in_place(ctx, prepare_args)?;
+        } else {
+            gdn_staged_prepare_source_order(ctx, prepare_args)?;
+        }
+        if let Some(chunk) = buffers.chunk.as_ref().filter(|_| !scalar_with_state) {
+            chunk.enqueue()?;
+        } else if scalar_with_state {
+            let args = GdnRecurrentScanArgs {
                 source: &state.recurrent,
                 query: &buffers.q,
                 key: &buffers.k,
                 value: &buffers.v,
                 gate_log: &buffers.g,
                 beta: &buffers.beta,
-                state: &buffers.proposed_recurrent,
+                state: &state.recurrent,
                 output: &buffers.core_heads,
-                checkpoints: buffers.verifier.as_ref().map(|v| &v.checkpoints),
-            },
-        )?;
+                checkpoints: None,
+            };
+            gdn_recurrent_scan_in_place(ctx, args)?;
+        } else {
+            gdn_recurrent_scan_separate(
+                ctx,
+                GdnRecurrentScanArgs {
+                    source: &state.recurrent,
+                    query: &buffers.q,
+                    key: &buffers.k,
+                    value: &buffers.v,
+                    gate_log: &buffers.g,
+                    beta: &buffers.beta,
+                    state: &buffers.proposed_recurrent,
+                    output: &buffers.core_heads,
+                    checkpoints: buffers.verifier.as_ref().map(|v| &v.checkpoints),
+                },
+            )?;
+        }
     }
     if let Some(verifier) = &buffers.verifier {
         copy_cuda_to_cuda(ctx, &state.history, &verifier.old_history)?;
         for (source, destination) in &verifier.history_copies {
             copy_cuda_to_cuda(ctx, source, destination)?;
         }
+    }
+    if buffers.tokens > 1
+        && buffers.chunk.is_some()
+        && buffers.side.is_some()
+        && !apxinf_cuda_new::is_capturing()
+    {
+        let side = buffers.side.as_ref().expect("side stream checked");
+        side.done.record(&side.stream).map_err(Error::Cuda)?;
+        ctx.stream().wait_event(&side.done).map_err(Error::Cuda)?;
     }
     gdn_sigmoid_norm(
         ctx,

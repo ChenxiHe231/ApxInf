@@ -84,6 +84,10 @@ pub struct Qwen4 {
     error: Option<String>,
     graph_enabled: bool,
     exact_prefill: Option<ExactPrefill>,
+    /// Prepared traversal of the layer-major multi-tile prefill path. Its
+    /// session caches every native GEMM/attention execution so timed prefill
+    /// requests reuse prepared plans instead of rebuilding them per call.
+    multi_prefill_session: Option<ExecutionSession>,
     prefill_chunk_limit: usize,
     backend: CudaNewBackend,
 }
@@ -254,7 +258,7 @@ impl Qwen4 {
                 "Qwen4 requires the source-profile NVFP4 activation AOT artifacts",
             ));
         }
-        let weights = ModelWeights::load(ctx, &config, path, profile)?;
+        let weights = ModelWeights::load(ctx, &config, path, profile, source_exact)?;
         let mut model = Model::new(
             ctx,
             &config,
@@ -295,7 +299,9 @@ impl Qwen4 {
                     GraphWorkspace::new(64 * 1024 * 1024, device_id)?,
                     scratch.clone(),
                 );
-                let step = prepare_text_phase(ctx, session, source_exact, || {
+                // The scalar decode traversal is fully device-driven on every
+                // profile (including source-exact), so capture it for replay.
+                let step = PreparedPhase::prepare_and_capture(ctx, session, || {
                     phase.forward_cached_scalar(ctx)
                 })?;
                 step.synchronize()?;
@@ -316,6 +322,31 @@ impl Qwen4 {
         for bound in &phases {
             bound.phase.reset_request_errors(ctx)?;
         }
+        let multi_prefill_session = if source_exact {
+            if let Some(index) = phases.iter().position(|phase| phase.rows == 128) {
+                let session = ExecutionSession::with_provider_workspace(
+                    GraphWorkspace::new(128 * 1024 * 1024, device_id)?,
+                    scratch.clone(),
+                );
+                let tokens = vec![0u32; 16 * 128];
+                {
+                    let bound = &mut phases[index].phase;
+                    session.prepare(|| {
+                        bound.forward_multi_tile(ctx, &model, &tokens, 16, None)
+                    })?;
+                }
+                Self::check_flags(&phases[index].phase)?;
+                model.reset(ctx)?;
+                for bound in &phases {
+                    bound.phase.reset_request_errors(ctx)?;
+                }
+                Some(session)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         backend.synchronize()?;
         let last_hidden =
             ctx.allocate_output(vec![1, 8192].into(), profile.nonquantized_dtype())?;
@@ -341,6 +372,7 @@ impl Qwen4 {
                 rotary: cos_sin,
                 workspace: scratch,
             }),
+            multi_prefill_session,
             prefill_chunk_limit: 128,
             backend,
         })
@@ -400,6 +432,64 @@ impl Qwen4 {
             .ok_or(Error::Contract("Qwen4 prefill phase was not prepared"))
     }
 
+    /// Layer-major multi-tile prefill is available for exact eager phases on
+    /// fresh requests whose length is a multiple of the 128-row chunk.
+    fn multi_tile_tiles(&self, rows: usize) -> Option<usize> {
+        if self.exact_prefill.is_some()
+            && self.prefill_chunk_limit == 128
+            && !self.reuse_enabled
+            && self.position == 0
+            && rows >= 256
+            && rows % 128 == 0
+            && rows / 128 <= 16
+            && self.phases.iter().any(|p| p.rows == 128)
+        {
+            Some(rows / 128)
+        } else {
+            None
+        }
+    }
+
+    fn run_multi_prefill(
+        &mut self,
+        tokens: &[u32],
+        tiles: usize,
+        all_logits: Option<&Tensor>,
+    ) -> Result<()> {
+        self.before_target_write();
+        let result = (|| {
+            let index = self
+                .phases
+                .iter()
+                .position(|p| p.rows == 128)
+                .ok_or(Error::Contract("Qwen4 128-row phase was not prepared"))?;
+            let session = if all_logits.is_none() && tiles == 16 {
+                self.multi_prefill_session.clone()
+            } else {
+                None
+            };
+            let ctx = self.backend.context();
+            let model = &self.model;
+            let bound = &mut self.phases[index];
+            match session {
+                Some(session) => session.run(|| {
+                    bound
+                        .phase
+                        .forward_multi_tile(ctx, model, tokens, tiles, all_logits)
+                })?,
+                None => {
+                    bound
+                        .phase
+                        .forward_multi_tile(ctx, model, tokens, tiles, all_logits)?
+                }
+            }
+            Self::check_flags(&bound.phase)?;
+            ctx.synchronize().map_err(Error::Cuda)?;
+            Ok(())
+        })();
+        self.finish_target_write(result, tokens.len())
+    }
+
     fn upload_phase_input(
         ctx: &CudaContext,
         phase: &ModelPhase,
@@ -437,14 +527,18 @@ impl Qwen4 {
         } else {
             &bound.prepared
         };
-        if graph_enabled {
+        // Source-exact scalar decode captures the same traversal; its
+        // source-ordered indexer fast path is valid while the position stays
+        // inside the captured branch (complete <= 512 groups).
+        let replay = graph_enabled || (cached && prepared.is_captured() && position <= 2047);
+        if replay {
             prepared.replay()?;
         } else {
             prepared.run(|| bound.phase.forward_at(ctx, cached, position))?;
         }
         prepared.synchronize()?;
         Self::check_flags(&bound.phase)?;
-        bound.phase.commit_final(ctx)?;
+        bound.phase.commit_final(ctx, cached)?;
         ctx.synchronize().map_err(Error::Cuda)
     }
 
@@ -495,7 +589,7 @@ impl Qwen4 {
                     phase.forward_at(ctx, false, self.position)
                 })?;
                 Self::check_flags(&phase)?;
-                phase.commit_final(ctx)?;
+                phase.commit_final(ctx, false)?;
                 ctx.synchronize().map_err(Error::Cuda)?;
                 Ok(prepared)
             })();
@@ -747,6 +841,27 @@ impl Qwen4 {
             .prefix
             .as_ref()
             .map_or(0, |p| p.key.reusable(tokens, boundary, draft));
+        if !draft && count == 0 && boundary == 0 {
+            if let Some(tiles) = self.multi_tile_tiles(tokens.len()) {
+                self.run_multi_prefill(tokens, tiles, None)?;
+                let ctx = self.backend.context();
+                let phase = self.prefill_phase(128)?;
+                let target_hidden = phase.phase.target_hidden.clone().reshape(vec![128, 8192])?;
+                let logits = phase.last_logits.clone();
+                let hidden = matrix_rows(ctx, &target_hidden, 127, 1)?;
+                if let Err(error) = copy_cuda_to_cuda(ctx, &hidden, &self.last_hidden) {
+                    self.invalidate_prefix();
+                    self.error = Some(error.to_string());
+                    return Err(error);
+                }
+                if let Err(error) = self.backend.synchronize() {
+                    self.invalidate_prefix();
+                    self.error = Some(error.to_string());
+                    return Err(error);
+                }
+                return Ok(logits);
+            }
+        }
         let mut last_logits = None;
         if self.reuse_enabled && count != 0 {
             let prefix = self.prefix.as_ref().unwrap();
@@ -1078,6 +1193,19 @@ impl LlmTrait for Qwen4 {
             .backend
             .context()
             .allocate_output(vec![token_ids.len(), 248320].into(), DType::F32)?;
+        if let Some(tiles) = self.multi_tile_tiles(token_ids.len()) {
+            if let Err(error) = self.run_multi_prefill(token_ids, tiles, Some(&output)) {
+                self.invalidate_prefix();
+                self.error = Some(error.to_string());
+                return Err(error);
+            }
+            if let Err(error) = self.backend.synchronize() {
+                self.invalidate_prefix();
+                self.error = Some(error.to_string());
+                return Err(error);
+            }
+            return Ok(output);
+        }
         let mut offset = 0;
         let mut schedule = Vec::new();
         while offset < token_ids.len() {

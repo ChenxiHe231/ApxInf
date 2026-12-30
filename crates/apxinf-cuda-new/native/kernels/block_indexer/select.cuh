@@ -166,8 +166,11 @@ __global__ void source_head_scores(const float* dots, const int32_t* position,
 template <typename T>
 cudaError_t launch_selection(const T* query, const T* compressed,
     const int32_t* position, float* scores, int32_t* indices, int32_t* flags,
-    int rows, int capacity, int row_offset, cudaStream_t stream) {
-  score_blocks<T><<<dim3(rows, ((capacity + 3) / 4 + 63) / 64), 256, 0, stream>>>(
+    int rows, int capacity, int row_offset, int64_t group_limit, cudaStream_t stream) {
+  const int blocks = (capacity + 3) / 4;
+  const int limit = group_limit < 0 || group_limit > blocks ? blocks : static_cast<int>(group_limit);
+  const int yblocks = limit > 0 ? (limit + 63) / 64 : 1;
+  score_blocks<T><<<dim3(rows, yblocks), 256, 0, stream>>>(
       query, compressed, position, scores, rows, capacity, row_offset);
   auto error = cudaGetLastError();
   if (error != cudaSuccess) return error;

@@ -87,7 +87,7 @@ fn source_grouped_real_experts_graph_retains_owners_and_context() -> AnyResult<(
     let ctx = CudaContext::new_with_autotune(0, false).map_err(apxinf_core::Error::Cuda)?;
     let mut reader = CheckpointReader::open(&config, checkpoint)?;
     // Load one existing expert layer; PLE, target layers and draft are not loaded.
-    let mut experts = Some(Nvfp4Experts::load(&ctx, &config, &mut reader, 0)?);
+    let mut experts = Some(Nvfp4Experts::load(&ctx, &config, &mut reader, 0, false)?);
     let expert_bytes = reader.payload_bytes_copied();
     drop(reader);
     let mut cases = 0usize;

@@ -7,7 +7,10 @@ extern "C" {
 /* Operations: 0 group RMS(+1 gamma), 1 scaled SiLU, 2 sigmoid group
  * read/mean, 3 scaled sigmoid injection weights, 4 grouped residual write,
  * 5 signed-sqrt dot gate with shared value broadcast,
- * 6 ordered group RMS (cols2048, fixed four-accumulator/128-lane tree).
+ * 6 ordered group RMS (cols2048, fixed four-accumulator/128-lane tree),
+ * 10 op7 residual write plus ordered RMS norm of its output (cols2048,
+ * reserved = next norm lanes, epsilon = next norm epsilon, next_gamma and
+ * normalized_next bindings carry the following read's gamma and output).
  * All tensors share dtype F16/BF16, all output storage is caller-owned. */
 typedef struct {
   uint32_t version, operation, dtype;
@@ -23,6 +26,8 @@ typedef struct {
   void* output;
   apxinf_cuda_stream_t stream;
   float epsilon;
+  const void* next_gamma;
+  void* normalized_next;
 } apxinf_grouped_mixer_bindings_t;
 apxinf_status_t apxinf_grouped_mixer_launch(
     apxinf_runtime_t runtime, const apxinf_grouped_mixer_spec_t* spec,

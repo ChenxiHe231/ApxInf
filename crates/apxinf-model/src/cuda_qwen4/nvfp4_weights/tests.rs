@@ -161,6 +161,7 @@ fn resident_layer_upload_preserves_first_last_experts_and_calibration() {
             source(name)
         },
         0,
+        false,
     )
     .unwrap();
     assert_eq!(consumed.len(), EXPERTS * 12);

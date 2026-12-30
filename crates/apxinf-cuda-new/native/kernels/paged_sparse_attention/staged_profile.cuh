@@ -282,13 +282,26 @@ cudaError_t launch(const apxinf_paged_sparse_attention_spec_t& s,
   // The adapter validates pages and produces packed indices before these stages.
   const dim3 score_grid((kSparseKeys + kTile - 1) / kTile, 2, s.rows);
   const bool exact=s.reserved>=3,scalar=exact&&(s.rows==1||s.reserved==4);
+  const bool need_kind2=!scalar && (s.pool_width%8!=0) && (s.pool_width%2!=0) &&
+      (std::is_same<T,__nv_bfloat16>::value || s.rows>=64);
   if(exact){
     namespace e=::apxinf::cuda_new::paged_sparse_source;
-    e::scores16<T><<<score_grid,kWarp,0,stream>>>((const T*)b.query,pool,b.pages,b.checked_indices,b.position,scores,s.rows,s.capacity,s.flat_pages,s.pool_width,s.scale,scalar);
+    if(!scalar && (s.rows % 2 == 0)) {
+      const int tiles=(kSparseKeys + kTile - 1) / kTile;
+      const int chunks=(tiles + e::kScoreChunk - 1) / e::kScoreChunk;
+      e::scores16_pair<T><<<dim3(chunks, 2, s.rows / 2),kWarp,0,stream>>>((const T*)b.query,pool,b.pages,b.checked_indices,b.position,scores,s.rows,s.capacity,s.flat_pages,s.pool_width,s.scale,scalar);
+    } else {
+      e::scores16<T><<<score_grid,kWarp,0,stream>>>((const T*)b.query,pool,b.pages,b.checked_indices,b.position,scores,s.rows,s.capacity,s.flat_pages,s.pool_width,s.scale,scalar);
+    }
     auto check=cudaGetLastError();if(check!=cudaSuccess)return check;
-    e::scores8<T><<<dim3((kSparseKeys+7)/8,2,s.rows),kWarp,0,stream>>>((const T*)b.query,pool,b.pages,b.checked_indices,b.position,scores,s.rows,s.capacity,s.flat_pages,s.pool_width,s.scale,scalar);
-    check=cudaGetLastError();if(check!=cudaSuccess)return check;
-    e::scalar_scores<T><<<(s.rows*kHeads*kSparseKeys+127)/128,128,0,stream>>>((const T*)b.query,pool,b.pages,b.checked_indices,b.position,scores,s.rows,s.capacity,s.flat_pages,s.pool_width,s.scale,scalar);
+    if(need_kind2){
+      e::scores8<T><<<dim3((kSparseKeys+7)/8,2,s.rows),kWarp,0,stream>>>((const T*)b.query,pool,b.pages,b.checked_indices,b.position,scores,s.rows,s.capacity,s.flat_pages,s.pool_width,s.scale,scalar);
+      check=cudaGetLastError();if(check!=cudaSuccess)return check;
+    }
+    if(scalar){
+      e::scalar_scores<T><<<(s.rows*kHeads*kSparseKeys*8+255)/256,256,0,stream>>>((const T*)b.query,pool,b.pages,b.checked_indices,b.position,scores,s.rows,s.capacity,s.flat_pages,s.pool_width,s.scale,scalar);
+      check=cudaGetLastError();if(check!=cudaSuccess)return check;
+    }
   }else if (s.rows == 128 || s.rows <= 4) {
     score<T, true><<<score_grid, kWarp, 0, stream>>>(
         static_cast<const T*>(b.query), pool, b.pages, b.checked_indices, scores,
@@ -321,11 +334,20 @@ cudaError_t launch(const apxinf_paged_sparse_attention_spec_t& s,
   const dim3 value_grid(kHeadSize / kTile, 2, s.rows);
   if(exact){
     namespace e=::apxinf::cuda_new::paged_sparse_source;
-    e::values<T,16><<<value_grid,kWarp,0,stream>>>(probs,pool,b.pages,b.checked_indices,b.position,(T*)b.output,s.rows,s.capacity,s.flat_pages,s.pool_width,scalar);
+    if(!scalar && (s.rows % 2 == 0)) {
+      e::values16_pair<T><<<dim3(1, 2, s.rows / 2),4*kWarp,0,stream>>>(probs,pool,b.pages,b.checked_indices,b.position,(T*)b.output,s.rows,s.capacity,s.flat_pages,s.pool_width,scalar);
+    } else {
+      e::values<T,16><<<value_grid,kWarp,0,stream>>>(probs,pool,b.pages,b.checked_indices,b.position,(T*)b.output,s.rows,s.capacity,s.flat_pages,s.pool_width,scalar);
+    }
     auto check=cudaGetLastError();if(check!=cudaSuccess)return check;
-    e::values<T,8><<<dim3(32,2,s.rows),kWarp,0,stream>>>(probs,pool,b.pages,b.checked_indices,b.position,(T*)b.output,s.rows,s.capacity,s.flat_pages,s.pool_width,scalar);
-    check=cudaGetLastError();if(check!=cudaSuccess)return check;
-    e::scalar_values<T><<<(s.rows*kHeads*kHeadSize+127)/128,128,0,stream>>>(probs,pool,b.pages,b.checked_indices,b.position,(T*)b.output,s.rows,s.capacity,s.flat_pages,s.pool_width,scalar);
+    if(need_kind2){
+      e::values<T,8><<<dim3(32,2,s.rows),kWarp,0,stream>>>(probs,pool,b.pages,b.checked_indices,b.position,(T*)b.output,s.rows,s.capacity,s.flat_pages,s.pool_width,scalar);
+      check=cudaGetLastError();if(check!=cudaSuccess)return check;
+    }
+    if(scalar){
+      e::scalar_values<T><<<(s.rows*kHeads*kHeadSize+127)/128,128,0,stream>>>(probs,pool,b.pages,b.checked_indices,b.position,(T*)b.output,s.rows,s.capacity,s.flat_pages,s.pool_width,scalar);
+      check=cudaGetLastError();if(check!=cudaSuccess)return check;
+    }
   }else if ((s.rows == 1 || s.rows == 128) && s.pool_width == kHeadSize) {
     value_product<T, true><<<value_grid, kWarp, 0, stream>>>(
         probs, pool, b.pages, b.checked_indices, b.position, static_cast<T*>(b.output),

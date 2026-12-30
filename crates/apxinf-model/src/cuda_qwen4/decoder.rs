@@ -15,8 +15,8 @@ use super::{
 };
 use apxinf_core::{Error, Result, Tensor};
 use apxinf_cuda_new::ops::block_indexer::SourceBlockIndexerWorkspace;
-use apxinf_cuda_new::ops::elementwise_add;
-use apxinf_cuda_new::transfers::{matrix_rows, zero_cuda};
+use apxinf_cuda_new::ops::{elementwise_add, gemm, GemmArgs, GemmWeightLayout};
+use apxinf_cuda_new::transfers::{copy_cuda_to_cuda, matrix_rows, zero_cuda};
 use apxinf_cuda_new::{SourceExactMoeWorkspace, CudaContext, PreparedPagedSparseAttention};
 use std::rc::Rc;
 
@@ -42,6 +42,7 @@ impl LayerWeights {
         reader: &mut CheckpointReader,
         layer: usize,
         profile: PrecisionProfile,
+        source_exact: bool,
     ) -> Result<Self> {
         config.validate()?;
         let kind = *config
@@ -84,7 +85,7 @@ impl LayerWeights {
             )?,
             attention,
             dense_moe: DenseWeights::load(ctx, reader, &format!("{prefix}.mlp"), profile)?,
-            experts: Nvfp4Experts::load(ctx, config, reader, layer)?,
+            experts: Nvfp4Experts::load(ctx, config, reader, layer, source_exact)?,
             // The strict pinned config admits only PLE layer number2.
             ple: if layer == 1 {
                 Some(PleWeights::load(ctx, reader, profile)?)
@@ -222,6 +223,13 @@ pub struct LayerPhase {
     moe: MoeBuffers,
     pub output: Tensor,
     verifier: bool,
+    input_norm_prepared: bool,
+    /// Multi-tile prefill never consumes the fused next-layer norm, so it is
+    /// skipped there (same written output arithmetic, no dead norm pass).
+    norm_fusion_suppressed: bool,
+    output_norm: Option<Tensor>,
+    next_norm_gamma: Option<Tensor>,
+    next_norm_lanes: u32,
 }
 impl LayerPhase {
     /// Views of completed prepared storage for explicit diagnostics. Read them
@@ -288,7 +296,7 @@ impl LayerPhase {
         bindings: LayerBindings<'_>,
         profile: PrecisionProfile,
     ) -> Result<Self> {
-        Self::prepare(ctx, weights, state, bindings, profile, false, None)
+        Self::prepare(ctx, weights, state, bindings, profile, false, None, None, None)
     }
     /// Short verification keeps recurrent and PLE proposals for every prefix.
     /// KV/indexer rows beyond the published length remain uncommitted storage.
@@ -299,7 +307,7 @@ impl LayerPhase {
         bindings: LayerBindings<'_>,
         profile: PrecisionProfile,
     ) -> Result<Self> {
-        Self::prepare(ctx, weights, state, bindings, profile, true, None)
+        Self::prepare(ctx, weights, state, bindings, profile, true, None, None, None)
     }
     pub(super) fn new_source_exact(
         ctx: &CudaContext,
@@ -310,8 +318,34 @@ impl LayerPhase {
         verifier: bool,
         workspace: &SourceExactMoeWorkspace,
     ) -> Result<Self> {
-        Self::prepare(ctx, weights, state, bindings, profile, verifier, Some(workspace))
+        Self::prepare(ctx, weights, state, bindings, profile, verifier, Some(workspace), None, None)
     }
+    /// Non-verifier layer that adopts a preceding fused write's normalized
+    /// input and optionally emits the next reader's normalized buffer.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new_fused(
+        ctx: &CudaContext,
+        weights: Rc<LayerWeights>,
+        state: Rc<LayerState>,
+        bindings: LayerBindings<'_>,
+        profile: PrecisionProfile,
+        exact_workspace: Option<&SourceExactMoeWorkspace>,
+        adopt_normalized: Option<&Tensor>,
+        next_norm_gamma: Option<&Tensor>,
+    ) -> Result<Self> {
+        Self::prepare(
+            ctx,
+            weights,
+            state,
+            bindings,
+            profile,
+            false,
+            exact_workspace,
+            adopt_normalized,
+            next_norm_gamma,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
     fn prepare(
         ctx: &CudaContext,
         weights: Rc<LayerWeights>,
@@ -320,6 +354,8 @@ impl LayerPhase {
         profile: PrecisionProfile,
         verifier: bool,
         exact_workspace: Option<&SourceExactMoeWorkspace>,
+        adopt_normalized: Option<&Tensor>,
+        next_norm_gamma: Option<&Tensor>,
     ) -> Result<Self> {
         let shape = bindings.input.shape().dims();
         let dt = profile.nonquantized_dtype();
@@ -340,8 +376,24 @@ impl LayerPhase {
         } else {
             HyperConnectionBuffers::new
         };
-        let attention_hc = prepare_hc(ctx, rows, dt)?;
+        let attention_hc = match adopt_normalized {
+            Some(existing) if !verifier => {
+                HyperConnectionBuffers::prepare_adopting(ctx, rows, dt, existing)?
+            }
+            _ => prepare_hc(ctx, rows, dt)?,
+        };
         let mlp_hc = prepare_hc(ctx, rows, dt)?;
+        let next_norm_gamma = if verifier {
+            None
+        } else {
+            next_norm_gamma.cloned()
+        };
+        let output_norm = match &next_norm_gamma {
+            Some(_) => Some(ctx.allocate_output(vec![rows, 4, 2048].into(), dt)?),
+            None => None,
+        };
+        let input_norm_prepared = adopt_normalized.is_some() && !verifier;
+        let next_norm_lanes = super::config::grouped_rms_lanes(rows, 4);
         let attention = match (&weights.attention, &state.attention) {
             (AttentionKind::Gdn(_), AttentionState::Gdn(gdn_state)) => {
                 let mut buffers = if verifier {
@@ -448,6 +500,11 @@ impl LayerPhase {
             moe,
             output: ctx.allocate_output(shape.into(), dt)?,
             verifier,
+            input_norm_prepared,
+            norm_fusion_suppressed: false,
+            output_norm,
+            next_norm_gamma,
+            next_norm_lanes,
         })
     }
     /// Execute complete original layer order. All allocations/views and native
@@ -461,7 +518,249 @@ impl LayerPhase {
         scalar_with_state: bool,
         source_indexer: Option<(&SourceBlockIndexerWorkspace, usize)>,
     ) -> Result<()> {
-        let input = if let Some(ple) = &mut self.ple {
+        self.forward_pre_moe(ctx, scalar_with_state, source_indexer)?;
+        moe::forward(ctx, &self.weights.dense_moe, &mut self.moe)?;
+        self.write_moe_output(ctx)
+    }
+    pub(super) fn input_tensor(&self) -> &Tensor {
+        &self.input
+    }
+    /// Point a per-tile buffer at a multi-tile slice (host descriptor only).
+    pub(super) fn retarget_input(&mut self, input: Tensor) -> Result<()> {
+        if input.shape().dims() != self.input.shape().dims()
+            || input.dtype() != self.input.dtype()
+        {
+            return Err(Error::Contract("retargeted layer input shape/dtype mismatch"));
+        }
+        self.input = input;
+        Ok(())
+    }
+    pub(super) fn retarget_after_attention(&mut self, after: Tensor) -> Result<()> {
+        if after.shape().dims() != self.after_attention.shape().dims()
+            || after.dtype() != self.after_attention.dtype()
+        {
+            return Err(Error::Contract(
+                "retargeted layer after-attention shape/dtype mismatch",
+            ));
+        }
+        self.after_attention = after;
+        Ok(())
+    }
+    pub(super) fn retarget_output(&mut self, output: Tensor) -> Result<()> {
+        if output.shape().dims() != self.output.shape().dims()
+            || output.dtype() != self.output.dtype()
+        {
+            return Err(Error::Contract("retargeted layer output shape/dtype mismatch"));
+        }
+        self.output = output;
+        Ok(())
+    }
+    pub(super) fn output_tensor(&self) -> &Tensor {
+        &self.output
+    }
+    pub(super) fn after_attention_tensor(&self) -> &Tensor {
+        &self.after_attention
+    }
+    pub(super) fn mlp_hc_buffers(&self) -> &HyperConnectionBuffers {
+        &self.mlp_hc
+    }
+    pub(super) fn mlp_hc_buffers_mut(&mut self) -> &mut HyperConnectionBuffers {
+        &mut self.mlp_hc
+    }
+    pub(super) fn moe_buffers(&self) -> &MoeBuffers {
+        &self.moe
+    }
+    pub(super) fn moe_buffers_mut(&mut self) -> &mut MoeBuffers {
+        &mut self.moe
+    }
+    pub(super) fn moe_prepare_inputs(&mut self, ctx: &CudaContext) -> Result<()> {
+        moe::prepare_inputs(ctx, &self.weights.dense_moe, &mut self.moe)
+    }
+    pub(super) fn moe_prepare_shared(&mut self, ctx: &CudaContext) -> Result<()> {
+        moe::prepare_shared(ctx, &self.weights.dense_moe, &mut self.moe)
+    }
+    pub(super) fn set_ple_embeddings(&mut self, ctx: &CudaContext, source: &Tensor) -> Result<()> {
+        let ple = self
+            .ple
+            .as_mut()
+            .ok_or(Error::Contract("missing PLE phase"))?;
+        copy_cuda_to_cuda(ctx, source, &ple.embeddings)
+    }
+    pub(super) fn has_ple(&self) -> bool {
+        self.ple.is_some()
+    }
+    pub(super) fn is_gdn(&self) -> bool {
+        matches!(self.weights.attention, AttentionKind::Gdn(_))
+    }
+    /// Multi-tile phase A: attention hyper-connection read for one tile whose
+    /// `mixed`/injection outputs are slices of shared multi-tile storage.
+    pub(super) fn multi_read_attention_hc(
+        &mut self,
+        ctx: &CudaContext,
+        mixed: Tensor,
+        injection_logits: Tensor,
+    ) -> Result<()> {
+        self.attention_hc.retarget_mixed(mixed)?;
+        self.attention_hc.retarget_injection_logits(injection_logits)?;
+        hyper_connection::read(
+            ctx,
+            &self.weights.attention_hc,
+            &self.input,
+            &mut self.attention_hc,
+        )
+    }
+    /// Point the attention HC outputs at one tile's multi-tile slices.
+    pub(super) fn retarget_attention_views(
+        &mut self,
+        mixed: Tensor,
+        injection_logits: Tensor,
+    ) -> Result<()> {
+        self.attention_hc.retarget_mixed(mixed)?;
+        self.attention_hc.retarget_injection_logits(injection_logits)?;
+        Ok(())
+    }
+    pub(super) fn attention_mixed_tensor(&self) -> Tensor {
+        self.attention_hc.mixed.clone()
+    }
+    pub(super) fn attention_injection_tensor(&self) -> Tensor {
+        self.attention_hc.injection_logits_view().clone()
+    }
+    pub(super) fn retarget_gdn_qkv(&mut self, qkv: Tensor) -> Result<()> {
+        match &mut self.attention {
+            AttentionPhase::Gdn(buffers) => buffers.retarget_qkv(qkv),
+            _ => Err(Error::Contract("multi-tile GDN qkv on sparse layer")),
+        }
+    }
+    pub(super) fn retarget_sparse_projections(
+        &mut self,
+        query_gate: Tensor,
+        key: Tensor,
+        value: Tensor,
+    ) -> Result<()> {
+        match &mut self.attention {
+            AttentionPhase::Sparse { main, .. } => {
+                main.retarget_projections(query_gate, key, value)
+            }
+            _ => Err(Error::Contract(
+                "multi-tile sparse projections on GDN layer",
+            )),
+        }
+    }
+    pub(super) fn retarget_indexer_projection(&mut self, projection: Tensor) -> Result<()> {
+        match &mut self.attention {
+            AttentionPhase::Sparse { indexer, .. } => indexer.retarget_projection(projection),
+            _ => Err(Error::Contract(
+                "multi-tile indexer projection on GDN layer",
+            )),
+        }
+    }
+    pub(super) fn gdn_qkv_tensor(&self) -> Option<Tensor> {
+        match &self.attention {
+            AttentionPhase::Gdn(buffers) => Some(buffers.qkv_tensor()),
+            _ => None,
+        }
+    }
+    pub(super) fn sparse_projection_tensors(&self) -> Option<(Tensor, Tensor, Tensor)> {
+        match &self.attention {
+            AttentionPhase::Sparse { main, .. } => Some(main.projection_tensors()),
+            _ => None,
+        }
+    }
+    pub(super) fn indexer_projection_tensor(&self) -> Option<Tensor> {
+        match &self.attention {
+            AttentionPhase::Sparse { indexer, .. } => Some(indexer.projection_tensor()),
+            _ => None,
+        }
+    }
+    /// Restore all attention buffers retargeted for multi-tile prefill.
+    pub(super) fn restore_multi_attention_views(
+        &mut self,
+        mixed: Tensor,
+        injection_logits: Tensor,
+        gdn_qkv: Option<Tensor>,
+        sparse_projections: Option<(Tensor, Tensor, Tensor)>,
+        indexer_projection: Option<Tensor>,
+    ) -> Result<()> {
+        self.attention_hc.retarget_mixed(mixed)?;
+        self.attention_hc.retarget_injection_logits(injection_logits)?;
+        match (
+            &mut self.attention,
+            gdn_qkv,
+            sparse_projections,
+            indexer_projection,
+        ) {
+            (AttentionPhase::Gdn(buffers), Some(qkv), None, None) => buffers.restore_qkv(qkv),
+            (
+                AttentionPhase::Sparse { main, indexer, .. },
+                None,
+                Some((query_gate, key, value)),
+                Some(projection),
+            ) => {
+                main.restore_projections(query_gate, key, value)?;
+                indexer.restore_projection(projection)
+            }
+            _ => Err(Error::Contract(
+                "multi-tile attention view restore mismatch",
+            )),
+        }
+    }
+    /// Multi-tile phase B: one batched GDN qkv projection over all tiles.
+    pub(super) fn multi_project_gdn(
+        &self,
+        ctx: &CudaContext,
+        hidden: &Tensor,
+        qkv: &mut Tensor,
+    ) -> Result<()> {
+        match &self.weights.attention {
+            AttentionKind::Gdn(weights) => {
+                let mut args = GemmArgs::new(hidden, &weights.qkv, qkv);
+                args.weight_layout = GemmWeightLayout::OutputMajor;
+                gemm(ctx, args)
+            }
+            _ => Err(Error::Contract("multi-tile GDN projection on sparse layer")),
+        }
+    }
+    /// Multi-tile phase B: batched sparse q/k/v and indexer projections.
+    pub(super) fn multi_project_sparse(
+        &self,
+        ctx: &CudaContext,
+        hidden: &Tensor,
+        query_gate: &mut Tensor,
+        key: &mut Tensor,
+        value: &mut Tensor,
+        indexer_projection: &mut Tensor,
+    ) -> Result<()> {
+        match &self.weights.attention {
+            AttentionKind::Sparse { main, indexer } => {
+                for (weight, out) in [
+                    (&main.query_gate, query_gate),
+                    (&main.key, key),
+                    (&main.value, value),
+                ] {
+                    let mut args = GemmArgs::new(hidden, weight, out);
+                    args.weight_layout = GemmWeightLayout::OutputMajor;
+                    gemm(ctx, args)?;
+                }
+                let mut args = GemmArgs::new(hidden, &indexer.projection, indexer_projection);
+                args.weight_layout = GemmWeightLayout::OutputMajor;
+                gemm(ctx, args)
+            }
+            _ => Err(Error::Contract(
+                "multi-tile sparse projection on GDN layer",
+            )),
+        }
+    }
+
+    /// PLE injection, attention/GDN contribution, HC read/write and the MLP
+    /// hyper-connection read. Leaves the MoE input in `mlp_hc.mixed` and the
+    /// attention residual in `after_attention`.
+    pub(super) fn forward_pre_moe(
+        &mut self,
+        ctx: &CudaContext,
+        scalar_with_state: bool,
+        source_indexer: Option<(&SourceBlockIndexerWorkspace, usize)>,
+    ) -> Result<()> {
+        if let Some(ple) = &mut self.ple {
             let weights = self
                 .weights
                 .ple
@@ -482,16 +781,40 @@ impl LayerPhase {
             )?;
             elementwise_add(ctx, &self.input, &ple.math.contribution, &ple.bus)?;
             ple.history.propose(ctx)?;
-            &ple.bus
-        } else {
-            &self.input
+        }
+        let input = match &self.ple {
+            Some(ple) => &ple.bus,
+            None => &self.input,
         };
-        hyper_connection::read(
-            ctx,
-            &self.weights.attention_hc,
-            input,
-            &mut self.attention_hc,
-        )?;
+        if self.input_norm_prepared {
+            hyper_connection::read_prepared(
+                ctx,
+                &self.weights.attention_hc,
+                &mut self.attention_hc,
+            )?;
+        } else {
+            hyper_connection::read(
+                ctx,
+                &self.weights.attention_hc,
+                input,
+                &mut self.attention_hc,
+            )?;
+        }
+        self.forward_attention_pre_moe(ctx, scalar_with_state, source_indexer)
+    }
+
+    /// Attention/GDN contribution, HC write and the MLP hyper-connection read,
+    /// assuming `attention_hc.mixed` is already prepared for this tile.
+    pub(super) fn forward_attention_pre_moe(
+        &mut self,
+        ctx: &CudaContext,
+        scalar_with_state: bool,
+        source_indexer: Option<(&SourceBlockIndexerWorkspace, usize)>,
+    ) -> Result<()> {
+        let input = match &self.ple {
+            Some(ple) => &ple.bus,
+            None => &self.input,
+        };
         let contribution = match (
             &self.weights.attention,
             &self.state.attention,
@@ -565,35 +888,93 @@ impl LayerPhase {
             }
             _ => return Err(Error::Contract("decoder prepared attention kind differs")),
         };
-        hyper_connection::write(
-            ctx,
-            input,
-            contribution,
-            &self.attention_hc,
-            &self.after_attention,
-        )?;
-        hyper_connection::read(
-            ctx,
-            &self.weights.mlp_hc,
-            &self.after_attention,
-            &mut self.mlp_hc,
-        )?;
-        moe::forward(ctx, &self.weights.dense_moe, &mut self.moe)?;
-        hyper_connection::write(
-            ctx,
-            &self.after_attention,
-            &self.moe.output,
-            &self.mlp_hc,
-            &self.output,
-        )
+        if self.verifier {
+            hyper_connection::write(
+                ctx,
+                input,
+                contribution,
+                &self.attention_hc,
+                &self.after_attention,
+            )?;
+            hyper_connection::read(
+                ctx,
+                &self.weights.mlp_hc,
+                &self.after_attention,
+                &mut self.mlp_hc,
+            )
+        } else {
+            hyper_connection::write_with_norm(
+                ctx,
+                input,
+                contribution,
+                &self.attention_hc,
+                &self.after_attention,
+                &self.weights.mlp_hc.norm,
+                self.mlp_hc.normalized(),
+                hyper_connection::EPSILON,
+                self.mlp_hc.rms_lanes(),
+            )?;
+            hyper_connection::read_prepared(
+                ctx,
+                &self.weights.mlp_hc,
+                &mut self.mlp_hc,
+            )
+        }
+    }
+    /// Hyper-connection write of the MoE output into this layer output, fused
+    /// with the next reader RMSNorm when prepared.
+    fn write_moe_output(&self, ctx: &CudaContext) -> Result<()> {
+        if self.norm_fusion_suppressed {
+            return hyper_connection::write(
+                ctx,
+                &self.after_attention,
+                &self.moe.output,
+                &self.mlp_hc,
+                &self.output,
+            );
+        }
+        match (&self.next_norm_gamma, &self.output_norm) {
+            (Some(gamma), Some(normalized_next)) => hyper_connection::write_with_norm(
+                ctx,
+                &self.after_attention,
+                &self.moe.output,
+                &self.mlp_hc,
+                &self.output,
+                gamma,
+                normalized_next,
+                hyper_connection::EPSILON,
+                self.next_norm_lanes,
+            ),
+            _ => hyper_connection::write(
+                ctx,
+                &self.after_attention,
+                &self.moe.output,
+                &self.mlp_hc,
+                &self.output,
+            ),
+        }
+    }
+    pub(super) fn forward_post_moe(&mut self, ctx: &CudaContext) -> Result<()> {
+        moe::finish(ctx, &mut self.moe)?;
+        self.write_moe_output(ctx)
+    }
+
+    pub(super) fn output_norm(&self) -> Option<&Tensor> {
+        self.output_norm.as_ref()
+    }
+    pub(super) fn set_input_norm_prepared(&mut self, prepared: bool) {
+        self.input_norm_prepared = prepared
+    }
+    pub(super) fn set_norm_fusion_suppressed(&mut self, suppressed: bool) {
+        self.norm_fusion_suppressed = suppressed
     }
     /// Publish the whole accepted phase. The model publishes the shared position
     /// only after all layers/logits succeed.
-    pub fn commit_final(&self, ctx: &CudaContext) -> Result<()> {
+    pub fn commit_final(&self, ctx: &CudaContext, in_place_scalar: bool) -> Result<()> {
         if let (AttentionState::Gdn(state), AttentionPhase::Gdn(buffers)) =
             (&self.state.attention, &self.attention)
         {
-            state.commit_final(ctx, buffers)?;
+            state.commit_final(ctx, buffers, in_place_scalar)?;
         }
         if let Some(ple) = &self.ple {
             ple.history.commit_final(ctx)?;

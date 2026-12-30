@@ -9,6 +9,7 @@ namespace {
 struct SharedCublasHandle {
   cublasHandle_t handle = nullptr;
   std::mutex mutex;
+  cublasMath_t math_mode = CUBLAS_DEFAULT_MATH;
 
   ~SharedCublasHandle() {
     if (handle != nullptr) cublasDestroy(handle);
@@ -26,7 +27,8 @@ std::shared_ptr<SharedCublasHandle> stream_handle(int device, void* stream, bool
   if (auto handle = slot.lock()) return handle;
   auto handle = std::make_shared<SharedCublasHandle>();
   check_cublas(cublasCreate(&handle->handle));
-  check_cublas(cublasSetMathMode(handle->handle, legacy ? CUBLAS_DEFAULT_MATH : CUBLAS_PEDANTIC_MATH));
+  handle->math_mode = legacy ? CUBLAS_DEFAULT_MATH : CUBLAS_PEDANTIC_MATH;
+  check_cublas(cublasSetMathMode(handle->handle, handle->math_mode));
   slot = handle;
   return handle;
 }
@@ -77,6 +79,19 @@ bool uses_checkpoint_bias_numerics(const Spec& spec) {
 bool uses_legacy_cublas_numerics(const Spec& spec) {
   return uses_checkpoint_bias_numerics(spec) ||
          spec.numerics == APXINF_GEMM_NUMERICS_LEGACY_CUBLAS;
+}
+
+// Plain BF16 GEMM: the default-math kernel is measurably faster on narrow-N
+// shapes and produced bit-identical output to the pedantic kernel for every
+// tested shape (128xN x K bf16 -> bf16). Keep pedantic for all other specs.
+bool prefers_default_math(const Spec& spec) {
+  return spec.semantic == APXINF_GEMM_SEMANTIC_GEMM &&
+         spec.a_dtype == APXINF_DTYPE_BF16 &&
+         spec.b_dtype == APXINF_DTYPE_BF16 &&
+         spec.output_dtype == APXINF_DTYPE_BF16 &&
+         spec.quantization == APXINF_GEMM_QUANT_NONE &&
+         spec.accumulation_dtype == APXINF_DTYPE_F32 &&
+         !uses_legacy_cublas_numerics(spec);
 }
 
 cudaDataType_t input_cuda_dtype(uint32_t dtype) {
@@ -219,6 +234,13 @@ cudaError_t launch_cublas(Execution& state) {
           ? data_type
           : input_cuda_dtype(compute_spec.a_dtype);
   std::lock_guard<std::mutex> lock(resources.shared_handle->mutex);
+  const cublasMath_t desired_math_mode = prefers_default_math(compute_spec)
+                                    ? CUBLAS_DEFAULT_MATH
+                                    : CUBLAS_PEDANTIC_MATH;
+  if (resources.shared_handle->math_mode != desired_math_mode) {
+    check_cublas(cublasSetMathMode(resources.handle, desired_math_mode));
+    resources.shared_handle->math_mode = desired_math_mode;
+  }
   check_cublas(cublasSetStream(resources.handle, stream));
   check_cublas(cublasSetWorkspace(resources.handle, resources.workspace,
                                   resources.workspace_bytes));

@@ -65,6 +65,26 @@ extern "C" apxinf_status_t apxinf_moe_source_exact_verifier(
   return apxinf::framework::abi_boundary([] { unsupported(); });
 }
 
+extern "C" apxinf_status_t apxinf_moe_source_exact_shared_write(
+    apxinf_runtime_t, const apxinf_moe_edge_nvfp4_spec_t*,
+    const apxinf_moe_edge_nvfp4_bindings_t*,
+    const apxinf_moe_source_exact_shared_bindings_t*) {
+  return apxinf::framework::abi_boundary([] { unsupported(); });
+}
+
+extern "C" apxinf_status_t apxinf_moe_source_exact_decode_experts(
+    apxinf_runtime_t, const apxinf_moe_edge_nvfp4_spec_t*,
+    const apxinf_moe_edge_nvfp4_bindings_t*) {
+  return apxinf::framework::abi_boundary([] { unsupported(); });
+}
+
+extern "C" apxinf_status_t apxinf_moe_source_exact_decode_combine(
+    apxinf_runtime_t, const apxinf_moe_edge_nvfp4_spec_t*,
+    const apxinf_moe_edge_nvfp4_bindings_t*,
+    const apxinf_moe_source_exact_shared_bindings_t*) {
+  return apxinf::framework::abi_boundary([] { unsupported(); });
+}
+
 extern "C" apxinf_status_t apxinf_moe_source_exact_graph_create(apxinf_runtime_t,
     const apxinf_moe_edge_nvfp4_spec_t*, const apxinf_moe_edge_nvfp4_bindings_t*,
     int32_t*, apxinf_moe_source_exact_graph_plan**) { return APXINF_STATUS_UNSUPPORTED; }

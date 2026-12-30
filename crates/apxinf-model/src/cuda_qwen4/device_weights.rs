@@ -16,6 +16,59 @@ pub fn load_tensor(
     to_cuda_on_stream(ctx, convert_source(reader.take(name)?, profile)?)
 }
 
+/// Load a 2-D source weight, transpose it on the host and upload the physical
+/// `[cols, rows]` row-major matrix. The GEMM then consumes it with the `KN`
+/// weight layout (`OP_N` cuBLAS form) instead of transposing per launch.
+pub fn load_tensor_transposed(
+    ctx: &CudaContext,
+    reader: &mut CheckpointReader,
+    name: &str,
+    profile: PrecisionProfile,
+) -> Result<Tensor> {
+    let source = convert_source(reader.take(name)?, profile)?;
+    let dims = source.shape().dims().to_vec();
+    if dims.len() != 2 {
+        return Err(Error::Contract("transposed Qwen4 weight must be rank-2"));
+    }
+    let (rows, cols) = (dims[0], dims[1]);
+    let bytes = source
+        .storage()
+        .as_cpu()
+        .ok_or(Error::Contract("Qwen4 source weight is not on CPU"))?;
+    if bytes.len() != rows * cols * 2 {
+        return Err(Error::Contract(
+            "transposed Qwen4 weight must be a 16-bit tensor",
+        ));
+    }
+    let mut transposed = vec![0u8; bytes.len()];
+    const TILE: usize = 32;
+    let mut r0 = 0;
+    while r0 < rows {
+        let r1 = (r0 + TILE).min(rows);
+        let mut c0 = 0;
+        while c0 < cols {
+            let c1 = (c0 + TILE).min(cols);
+            for row in r0..r1 {
+                for col in c0..c1 {
+                    let s = (row * cols + col) * 2;
+                    let d = (col * rows + row) * 2;
+                    transposed[d] = bytes[s];
+                    transposed[d + 1] = bytes[s + 1];
+                }
+            }
+            c0 = c1;
+        }
+        r0 = r1;
+    }
+    let tensor = Tensor::from_raw(
+        vec![cols, rows].into(),
+        source.dtype(),
+        Device::Cpu,
+        transposed,
+    )?;
+    to_cuda_on_stream(ctx, tensor)
+}
+
 fn convert_source(source: Tensor, profile: PrecisionProfile) -> Result<Tensor> {
     if source.device() != Device::Cpu || source.dtype() != DType::BF16 {
         return Err(Error::Contract(

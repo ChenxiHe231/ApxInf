@@ -118,18 +118,20 @@ impl Nvfp4Experts {
         config: &Qwen4Config,
         reader: &mut CheckpointReader,
         layer: usize,
+        repack: bool,
     ) -> Result<Self> {
         config.validate()?;
         if layer >= config.text_config.num_hidden_layers {
             return Err(invalid("target expert layer is outside the checkpoint"));
         }
-        Self::load_from(ctx, &mut |name| reader.take(name), layer)
+        Self::load_from(ctx, &mut |name| reader.take(name), layer, repack)
     }
 
     fn load_from(
         ctx: &CudaContext,
         take: &mut impl FnMut(&str) -> Result<Tensor>,
         layer: usize,
+        repack: bool,
     ) -> Result<Self> {
         // Flatten only the preparation views. Backend consumers retain the
         // documented rank-3 weight and rank-6 scale representations below.
@@ -160,16 +162,19 @@ impl Nvfp4Experts {
                 let host = Tensor::from_raw(vec![1, data.len()].into(), dtype, Device::Cpu, data)?;
                 copy_cpu_rows_to_cuda_on_stream(ctx, host, destination, expert)
             };
-            upload(packed.fc1_weight, DType::E2M1Pair, &fc1_weight)?;
+            let fc1_weight_bytes = if repack {
+                repack_fc1_weights(&packed.fc1_weight)
+            } else {
+                packed.fc1_weight
+            };
+            upload(fc1_weight_bytes, DType::E2M1Pair, &fc1_weight)?;
             upload(packed.fc1_scales, DType::F8E4M3, &fc1_scales)?;
-            copy_cpu_rows_to_cuda_on_stream(
-                ctx,
-                packed
-                    .fc2_weight
-                    .reshape(vec![1, HIDDEN * INTERMEDIATE / 2])?,
-                &fc2_weight,
-                expert,
-            )?;
+            let fc2_weight_bytes = if repack {
+                repack_fc2_weights(bytes(&packed.fc2_weight)?)
+            } else {
+                bytes(&packed.fc2_weight)?.to_vec()
+            };
+            upload(fc2_weight_bytes, DType::E2M1Pair, &fc2_weight)?;
             upload(packed.fc2_scales, DType::F8E4M3, &fc2_scales)?;
             a1.push(packed.fc1_alpha);
             a2.push(packed.fc2_alpha);
@@ -223,6 +228,59 @@ fn bytes(tensor: &Tensor) -> Result<&[u8]> {
         .storage()
         .as_cpu()
         .ok_or_else(|| invalid("expert source must be on CPU"))
+}
+
+/// Repack canonical `[1024, 1024]` FC1 E2M1 pairs into the decode nibble order
+/// read by `decode_fc1_kernel`. Pure byte permutation; values are unchanged.
+fn repack_fc1_weights(canonical: &[u8]) -> Vec<u8> {
+    const ROWS: usize = 2 * INTERMEDIATE;
+    const ROW_BYTES: usize = HIDDEN / 2;
+    debug_assert_eq!(canonical.len(), ROWS * ROW_BYTES);
+    let mut out = vec![0u8; ROWS * ROW_BYTES];
+    for row in 0..ROWS {
+        let s = &canonical[row * ROW_BYTES..(row + 1) * ROW_BYTES];
+        let d = &mut out[row * ROW_BYTES..(row + 1) * ROW_BYTES];
+        for g in 0..8usize {
+            for u in 0..8usize {
+                let base = g * 128 + u * 16;
+                let shift = 4 * (u & 1);
+                for c in 0..8usize {
+                    let t = g * 8 + c;
+                    let b = 16 * t + (u >> 1);
+                    let n0 = (s[b] >> shift) & 15;
+                    let n1 = (s[b + 4] >> shift) & 15;
+                    let n2 = (s[b + 8] >> shift) & 15;
+                    let n3 = (s[b + 12] >> shift) & 15;
+                    d[base + 2 * c] = n0 | (n1 << 4);
+                    d[base + 2 * c + 1] = n2 | (n3 << 4);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Repack canonical `[2048, 256]` FC2 E2M1 pairs into the decode nibble order
+/// read by `decode_fc2_kernel`. Pure byte permutation; values are unchanged.
+fn repack_fc2_weights(canonical: &[u8]) -> Vec<u8> {
+    const ROWS: usize = HIDDEN;
+    const ROW_BYTES: usize = INTERMEDIATE / 2;
+    debug_assert_eq!(canonical.len(), ROWS * ROW_BYTES);
+    let mut out = vec![0u8; ROWS * ROW_BYTES];
+    for row in 0..ROWS {
+        let s = &canonical[row * ROW_BYTES..(row + 1) * ROW_BYTES];
+        let d = &mut out[row * ROW_BYTES..(row + 1) * ROW_BYTES];
+        for u in 0..16usize {
+            let shift = 4 * (u & 1);
+            for c in 0..16usize {
+                let b = 16 * c + (u >> 1);
+                let n0 = (s[b] >> shift) & 15;
+                let n1 = (s[b + 8] >> shift) & 15;
+                d[u * 16 + c] = n0 | (n1 << 4);
+            }
+        }
+    }
+    out
 }
 
 fn check_host(tensor: &Tensor, dtype: DType, shape: &[usize]) -> Result<()> {

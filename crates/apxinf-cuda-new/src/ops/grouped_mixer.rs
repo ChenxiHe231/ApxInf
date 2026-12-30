@@ -87,6 +87,41 @@ pub enum GroupedMixerArgs<'a> {
         gates: &'a Tensor,
         output: &'a Tensor,
     },
+    /// `Write` fused with `InjectionWeights`: `logits` is `[tokens, groups]`.
+    WriteWithInjectionLogits {
+        residual: &'a Tensor,
+        block: &'a Tensor,
+        logits: &'a Tensor,
+        output: &'a Tensor,
+    },
+    /// `Write` fused with the unit-normalized `Read` gate: `logits` is
+    /// `[tokens, groups]`, the gate is the rounded group mean of rounded
+    /// sigmoids, and residual/block follow `Write`.
+    WriteWithSharedLogits {
+        residual: &'a Tensor,
+        block: &'a Tensor,
+        logits: &'a Tensor,
+        output: &'a Tensor,
+    },
+    /// `WriteWithInjectionLogits` followed by the ordered RMS norm of its
+    /// written output, with the next read's `next_gamma` and reduction width.
+    WriteWithInjectionLogitsAndNorm {
+        residual: &'a Tensor,
+        block: &'a Tensor,
+        logits: &'a Tensor,
+        next_gamma: &'a Tensor,
+        output: &'a Tensor,
+        normalized_next: &'a Tensor,
+        epsilon: f32,
+        lanes: u32,
+    },
+    /// `T(T(silu(T(input / groups))) * auxiliary)` over equal rank-2 shapes.
+    ScaledSiluMultiply {
+        input: &'a Tensor,
+        auxiliary: &'a Tensor,
+        groups: usize,
+        output: &'a Tensor,
+    },
 }
 
 /// All operands share BF16/F16 dtype and the context device. Output is
@@ -95,13 +130,24 @@ pub enum GroupedMixerArgs<'a> {
 pub fn grouped_mixer(ctx: &CudaContext, args: GroupedMixerArgs<'_>) -> Result<()> {
     let reduction_lanes = match &args {
         GroupedMixerArgs::RmsNormOrderedWithLanes { lanes, .. }
-        | GroupedMixerArgs::SignedSqrtDotGateOrdered { lanes, .. } => {
+        | GroupedMixerArgs::SignedSqrtDotGateOrdered { lanes, .. }
+        | GroupedMixerArgs::WriteWithInjectionLogitsAndNorm { lanes, .. } => {
             if !matches!(*lanes, 32 | 64 | 128 | 256 | 512) {
                 return Err(invalid("unsupported ordered grouped reduction width"));
             }
             *lanes
         }
         _ => 0,
+    };
+    let next_gamma_tensor = match &args {
+        GroupedMixerArgs::WriteWithInjectionLogitsAndNorm { next_gamma, .. } => Some(*next_gamma),
+        _ => None,
+    };
+    let normalized_next_tensor = match &args {
+        GroupedMixerArgs::WriteWithInjectionLogitsAndNorm { normalized_next, .. } => {
+            Some(*normalized_next)
+        }
+        _ => None,
     };
     let (operation, input, auxiliary, weight, output, groups, epsilon) = match args {
         GroupedMixerArgs::SignedSqrtDotGate {
@@ -214,6 +260,76 @@ pub fn grouped_mixer(ctx: &CudaContext, args: GroupedMixerArgs<'_>) -> Result<()
             }
             (4, residual, Some(block), Some(gates), output, s[1], 0.0)
         }
+        GroupedMixerArgs::WriteWithInjectionLogits {
+            residual,
+            block,
+            logits,
+            output,
+        } => {
+            let s = residual.shape().dims();
+            if s.len() != 3
+                || block.shape().dims() != [s[0], s[2]]
+                || logits.shape().dims() != [s[0], s[1]]
+                || output.shape().dims() != s
+            {
+                return Err(invalid("invalid grouped residual write shapes"));
+            }
+            (7, residual, Some(block), Some(logits), output, s[1], 0.0)
+        }
+        GroupedMixerArgs::WriteWithSharedLogits {
+            residual,
+            block,
+            logits,
+            output,
+        } => {
+            let s = residual.shape().dims();
+            if s.len() != 3
+                || block.shape().dims() != [s[0], s[2]]
+                || logits.shape().dims() != [s[0], s[1]]
+                || output.shape().dims() != s
+            {
+                return Err(invalid("invalid grouped residual write shapes"));
+            }
+            (8, residual, Some(block), Some(logits), output, s[1], 0.0)
+        }
+        GroupedMixerArgs::WriteWithInjectionLogitsAndNorm {
+            residual,
+            block,
+            logits,
+            output,
+            epsilon,
+            ..
+        } => {
+            let s = residual.shape().dims();
+            let g = next_gamma_tensor.map(|t| t.shape().dims().to_vec());
+            let n = normalized_next_tensor.map(|t| t.shape().dims().to_vec());
+            if s.len() != 3
+                || s[2] != 2048
+                || block.shape().dims() != [s[0], s[2]]
+                || logits.shape().dims() != [s[0], s[1]]
+                || output.shape().dims() != s
+                || g.as_deref() != Some(&[s[1], s[2]][..])
+                || n.as_deref() != Some(&s[..])
+                || !(epsilon.is_finite() && epsilon > 0.0)
+            {
+                return Err(invalid("invalid grouped residual write/norm shapes"));
+            }
+            (10, residual, Some(block), Some(logits), output, s[1], epsilon)
+        }
+        GroupedMixerArgs::ScaledSiluMultiply {
+            input,
+            auxiliary,
+            groups,
+            output,
+        } => {
+            if input.ndim() != 2
+                || auxiliary.shape() != input.shape()
+                || output.shape() != input.shape()
+            {
+                return Err(invalid("scaled SiLU multiply requires equal rank-2 shapes"));
+            }
+            (9, input, Some(auxiliary), None, output, groups, 0.0)
+        }
     };
     let dims = input.shape().dims();
     let (tokens, cols) = (dims[0], dims[dims.len() - 1]);
@@ -234,6 +350,12 @@ pub fn grouped_mixer(ctx: &CudaContext, args: GroupedMixerArgs<'_>) -> Result<()
         .map(|t| tensor_storage(ctx, t, dt, t.shape().dims()))
         .transpose()?;
     let w = weight
+        .map(|t| tensor_storage(ctx, t, dt, t.shape().dims()))
+        .transpose()?;
+    let ng = next_gamma_tensor
+        .map(|t| tensor_storage(ctx, t, dt, t.shape().dims()))
+        .transpose()?;
+    let nn = normalized_next_tensor
         .map(|t| tensor_storage(ctx, t, dt, t.shape().dims()))
         .transpose()?;
     let out_start = out.ptr() as usize;
@@ -273,6 +395,10 @@ pub fn grouped_mixer(ctx: &CudaContext, args: GroupedMixerArgs<'_>) -> Result<()
         output: out.ptr(),
         stream: ctx.stream().handle(),
         epsilon,
+        next_gamma: ng.as_ref().map_or(std::ptr::null(), |b| b.ptr() as *const _),
+        normalized_next: nn
+            .as_ref()
+            .map_or(std::ptr::null_mut(), |b| b.ptr() as *mut _),
     };
     unsafe {
         status::check(abi::apxinf_grouped_mixer_launch(

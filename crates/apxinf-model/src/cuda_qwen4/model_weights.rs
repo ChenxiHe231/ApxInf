@@ -21,6 +21,9 @@ use super::{
 pub struct TargetWeights {
     pub embedding: Tensor,
     pub head: Tensor,
+    /// Per-row symmetric packed INT6 copy of `head` for the single-token decode GEMV.
+    pub head_int6: Tensor,
+    pub head_int6_scales: Tensor,
     pub final_mixer: HyperConnectionWeights,
     pub layers: Vec<Rc<LayerWeights>>,
     pub ple: PleLookup,
@@ -43,6 +46,7 @@ impl ModelWeights {
         config: &Qwen4Config,
         path: &Path,
         profile: PrecisionProfile,
+        source_exact: bool,
     ) -> Result<Self> {
         config.validate()?;
         let mut reader = CheckpointReader::open(config, path)?;
@@ -53,6 +57,22 @@ impl ModelWeights {
             profile,
         )?;
         let head = load_tensor(ctx, &mut reader, "lm_head.weight", profile)?;
+        let head_dims = head.shape().dims().to_vec();
+        if head_dims.as_slice() != [248320, 2048] {
+            return Err(apxinf_core::Error::Contract(
+                "unexpected lm_head.weight shape",
+            ));
+        }
+        let head_int6 =
+            ctx.allocate_output(vec![head_dims[0], head_dims[1] * 3 / 4].into(), apxinf_core::DType::I8)?;
+        let head_int6_scales =
+            ctx.allocate_output(vec![head_dims[0]].into(), apxinf_core::DType::F32)?;
+        apxinf_cuda_new::ops::head_int6_quantize(
+            ctx,
+            &head,
+            &head_int6,
+            &head_int6_scales,
+        )?;
         let final_mixer = load_hyper_connection(
             ctx,
             &mut reader,
@@ -68,6 +88,7 @@ impl ModelWeights {
                 &mut reader,
                 index,
                 profile,
+                source_exact,
             )?));
         }
         let ple = PleLookup::load(ctx, config, &mut reader)?;
@@ -77,6 +98,8 @@ impl ModelWeights {
             target: Rc::new(TargetWeights {
                 embedding,
                 head,
+                head_int6,
+                head_int6_scales,
                 final_mixer,
                 layers,
                 ple,

@@ -305,22 +305,56 @@ pub fn forward(
     {
         return Err(Error::Contract("invalid PLE phase input"));
     }
-    project(ctx, embeddings, &weights.key, &mut buffers.key)?;
-    project(ctx, embeddings, &weights.value, &mut buffers.value)?;
-    normalize(
+    // The key projection + its normalization and the value projection + the
+    // query normalization write disjoint buffers; during graph capture fork
+    // them into parallel branches with disjoint provider scratch (same host
+    // order and arithmetic; eager keeps the serial order).
+    let captured = apxinf_cuda_new::capture_independent(
         ctx,
-        &buffers.key_groups,
-        &weights.norm_key,
-        &buffers.key_normalized,
-        buffers.rms_lanes,
+        buffers,
+        |bufs| {
+            apxinf_cuda_new::with_scratch_group(1, || {
+                project(ctx, embeddings, &weights.key, &mut bufs.key)?;
+                normalize(
+                    ctx,
+                    &bufs.key_groups,
+                    &weights.norm_key,
+                    &bufs.key_normalized,
+                    bufs.rms_lanes,
+                )
+            })
+        },
+        |bufs| {
+            apxinf_cuda_new::with_scratch_group(2, || {
+                project(ctx, embeddings, &weights.value, &mut bufs.value)?;
+                normalize(
+                    ctx,
+                    hidden,
+                    &weights.norm_query,
+                    &bufs.query_normalized,
+                    bufs.rms_lanes,
+                )
+            })
+        },
     )?;
-    normalize(
-        ctx,
-        hidden,
-        &weights.norm_query,
-        &buffers.query_normalized,
-        buffers.rms_lanes,
-    )?;
+    if !captured {
+        project(ctx, embeddings, &weights.key, &mut buffers.key)?;
+        project(ctx, embeddings, &weights.value, &mut buffers.value)?;
+        normalize(
+            ctx,
+            &buffers.key_groups,
+            &weights.norm_key,
+            &buffers.key_normalized,
+            buffers.rms_lanes,
+        )?;
+        normalize(
+            ctx,
+            hidden,
+            &weights.norm_query,
+            &buffers.query_normalized,
+            buffers.rms_lanes,
+        )?;
+    }
     let gate = match buffers.gate_lanes {
         Some(lanes) => GroupedMixerArgs::SignedSqrtDotGateOrdered {
             key: &buffers.key_normalized,

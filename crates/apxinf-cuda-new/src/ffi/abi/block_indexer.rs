@@ -29,6 +29,7 @@ pub(crate) struct SelectSpec {
     pub rows: i64,
     pub capacity: i64,
     pub row_offset: i64,
+    pub group_limit: i64,
 }
 #[repr(C)]
 pub(crate) struct SelectBindings {

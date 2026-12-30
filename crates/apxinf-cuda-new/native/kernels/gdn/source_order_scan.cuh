@@ -19,12 +19,24 @@ template<class T, bool Checkpoints = false>
 __global__ void source_order_scan(const float* q,const float* k,const T* v,
     const float* g,const float* beta,const float* source,float* state,T* output,
     int tokens, float* checkpoints = nullptr) {
-  const int row=(blockIdx.x*blockDim.x+threadIdx.x)/4;
-  const int y=threadIdx.x%4;
+  // Stage 32 rows of state through padded shared memory so global accesses are
+  // coalesced float4 (128B) transactions; arithmetic order is unchanged.
+  __shared__ __align__(16) float sh[32][132];
+  const int block_row=blockIdx.x*32;
+  const int tid=threadIdx.x;
+  for(int idx=tid;idx<1024;idx+=blockDim.x) {
+    const int r=idx>>5,c4=(idx&31)*4;
+    *reinterpret_cast<float4*>(&sh[r][c4])=
+        *reinterpret_cast<const float4*>(source+(int64_t)(block_row+r)*128+c4);
+  }
+  __syncthreads();
+  const int row_local=tid/4;
+  const int row=block_row+row_local;
+  const int y=tid%4;
   const int head=row/128,key_head=head/2;
   float current[32];
   #pragma unroll
-  for(int i=0;i<32;++i)current[i]=source[row*128+y+4*i];
+  for(int i=0;i<32;++i)current[i]=sh[row_local][y+4*i];
   constexpr float scale=0.08838834764831844055f;
   for(int token=0;token<tokens;++token) {
     float keys[32];const float alpha=expf(g[token*32+head]);
@@ -64,7 +76,13 @@ __global__ void source_order_scan(const float* q,const float* k,const T* v,
     }
   }
   #pragma unroll
-  for(int i=0;i<32;++i)state[row*128+y+4*i]=current[i];
+  for(int i=0;i<32;++i)sh[row_local][y+4*i]=current[i];
+  __syncthreads();
+  for(int idx=tid;idx<1024;idx+=blockDim.x) {
+    const int r=idx>>5,c4=(idx&31)*4;
+    *reinterpret_cast<float4*>(state+(int64_t)(block_row+r)*128+c4)=
+        *reinterpret_cast<const float4*>(&sh[r][c4]);
+  }
 }
 
 

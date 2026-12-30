@@ -19,8 +19,8 @@ pub mod gdn_staged_prepare;
 pub mod gdn_chunk_scan;
 pub use gdn_chunk_scan::{PreparedGdnChunkScanArgs, PreparedGdnChunkScan};
 pub use gdn_staged_prepare::{gdn_staged_prepare, gdn_recurrent_verify_separate,
-    GdnStagedPrepareArgs, GdnRecurrentVerifyArgs, gdn_staged_prepare_source_order,
-    gdn_recurrent_scan_separate, GdnRecurrentScanArgs};
+    GdnStagedPrepareArgs, GdnRecurrentVerifyArgs, gdn_staged_prepare_source_order, gdn_staged_prepare_source_order_in_place,
+    gdn_recurrent_scan_in_place, gdn_recurrent_scan_separate, GdnRecurrentScanArgs};
 pub mod grouped_mixer;
 pub mod ngram_hash;
 pub use ngram_hash::{ngram_hash, NgramHashArgs, NgramHashConfig, PreparedNgramHash};
@@ -94,7 +94,7 @@ pub use mlp::{
     block_quantized_gemv, quantize_activation_per_tensor, rms_norm, scaled_gemv, swiglu,
     swiglu_round_product,
 };
-pub use mlp::{block_quantized_weight_gemv, dense_gemv, swiglu_split};
+pub use mlp::{block_quantized_weight_gemv, dense_gemv, dense_gemv_exact_nk, dense_gemv_int6_nk, dense_gemv_int8_nk, head_int6_quantize, head_int8_quantize, swiglu_split};
 pub use moe::{
     combine_reference as routed_moe_combine_reference, fused_routed_moe, fused_routed_moe_concurrent,
     fused_routed_moe_available, fused_routed_moe_workspace_size, prepare_expert_fc1,
@@ -106,7 +106,7 @@ pub use moe::{
     ExpertAssignment, Nvfp4ExpertProjection, RoutePlan, RoutedMoeAddSharedArgs,
     RoutedMoeCombineArgs, RoutedMoeConfig, RoutedMoeNvfp4ExpertsArgs, RoutedMoeRouteArgs,
     RoutedMoeRouteTopkArgs, RoutedMoeSemantic, SharedExpertOutput,
-    PreparedRoutedMoe, PreparedRoutedMoeArgs, SourceExactMoeWorkspace,
+    PreparedRoutedMoe, PreparedRoutedMoeArgs, PreparedSourceExactMultiMoe, SourceExactMoeWorkspace,
 };
 pub use norm::{
     channel_l2_norm, channel_l2_norm_silu, fused_add_channel_l2_norm_silu, fused_add_norm,
