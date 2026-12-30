@@ -15,7 +15,7 @@ use super::{
 };
 use apxinf_core::{Error, Result, Tensor};
 use apxinf_cuda_new::ops::block_indexer::SourceBlockIndexerWorkspace;
-use apxinf_cuda_new::ops::elementwise_add;
+use apxinf_cuda_new::ops::{elementwise_add, gemm, GemmArgs, GemmWeightLayout};
 use apxinf_cuda_new::transfers::{copy_cuda_to_cuda, matrix_rows, zero_cuda};
 use apxinf_cuda_new::{SourceExactMoeWorkspace, CudaContext, PreparedPagedSparseAttention};
 use std::rc::Rc;
@@ -564,6 +564,9 @@ impl LayerPhase {
     pub(super) fn mlp_hc_buffers(&self) -> &HyperConnectionBuffers {
         &self.mlp_hc
     }
+    pub(super) fn mlp_hc_buffers_mut(&mut self) -> &mut HyperConnectionBuffers {
+        &mut self.mlp_hc
+    }
     pub(super) fn moe_buffers(&self) -> &MoeBuffers {
         &self.moe
     }
@@ -583,6 +586,171 @@ impl LayerPhase {
             .ok_or(Error::Contract("missing PLE phase"))?;
         copy_cuda_to_cuda(ctx, source, &ple.embeddings)
     }
+    pub(super) fn has_ple(&self) -> bool {
+        self.ple.is_some()
+    }
+    pub(super) fn is_gdn(&self) -> bool {
+        matches!(self.weights.attention, AttentionKind::Gdn(_))
+    }
+    /// Multi-tile phase A: attention hyper-connection read for one tile whose
+    /// `mixed`/injection outputs are slices of shared multi-tile storage.
+    pub(super) fn multi_read_attention_hc(
+        &mut self,
+        ctx: &CudaContext,
+        mixed: Tensor,
+        injection_logits: Tensor,
+    ) -> Result<()> {
+        self.attention_hc.retarget_mixed(mixed)?;
+        self.attention_hc.retarget_injection_logits(injection_logits)?;
+        hyper_connection::read(
+            ctx,
+            &self.weights.attention_hc,
+            &self.input,
+            &mut self.attention_hc,
+        )
+    }
+    /// Point the attention HC outputs at one tile's multi-tile slices.
+    pub(super) fn retarget_attention_views(
+        &mut self,
+        mixed: Tensor,
+        injection_logits: Tensor,
+    ) -> Result<()> {
+        self.attention_hc.retarget_mixed(mixed)?;
+        self.attention_hc.retarget_injection_logits(injection_logits)?;
+        Ok(())
+    }
+    pub(super) fn attention_mixed_tensor(&self) -> Tensor {
+        self.attention_hc.mixed.clone()
+    }
+    pub(super) fn attention_injection_tensor(&self) -> Tensor {
+        self.attention_hc.injection_logits_view().clone()
+    }
+    pub(super) fn retarget_gdn_qkv(&mut self, qkv: Tensor) -> Result<()> {
+        match &mut self.attention {
+            AttentionPhase::Gdn(buffers) => buffers.retarget_qkv(qkv),
+            _ => Err(Error::Contract("multi-tile GDN qkv on sparse layer")),
+        }
+    }
+    pub(super) fn retarget_sparse_projections(
+        &mut self,
+        query_gate: Tensor,
+        key: Tensor,
+        value: Tensor,
+    ) -> Result<()> {
+        match &mut self.attention {
+            AttentionPhase::Sparse { main, .. } => {
+                main.retarget_projections(query_gate, key, value)
+            }
+            _ => Err(Error::Contract(
+                "multi-tile sparse projections on GDN layer",
+            )),
+        }
+    }
+    pub(super) fn retarget_indexer_projection(&mut self, projection: Tensor) -> Result<()> {
+        match &mut self.attention {
+            AttentionPhase::Sparse { indexer, .. } => indexer.retarget_projection(projection),
+            _ => Err(Error::Contract(
+                "multi-tile indexer projection on GDN layer",
+            )),
+        }
+    }
+    pub(super) fn gdn_qkv_tensor(&self) -> Option<Tensor> {
+        match &self.attention {
+            AttentionPhase::Gdn(buffers) => Some(buffers.qkv_tensor()),
+            _ => None,
+        }
+    }
+    pub(super) fn sparse_projection_tensors(&self) -> Option<(Tensor, Tensor, Tensor)> {
+        match &self.attention {
+            AttentionPhase::Sparse { main, .. } => Some(main.projection_tensors()),
+            _ => None,
+        }
+    }
+    pub(super) fn indexer_projection_tensor(&self) -> Option<Tensor> {
+        match &self.attention {
+            AttentionPhase::Sparse { indexer, .. } => Some(indexer.projection_tensor()),
+            _ => None,
+        }
+    }
+    /// Restore all attention buffers retargeted for multi-tile prefill.
+    pub(super) fn restore_multi_attention_views(
+        &mut self,
+        mixed: Tensor,
+        injection_logits: Tensor,
+        gdn_qkv: Option<Tensor>,
+        sparse_projections: Option<(Tensor, Tensor, Tensor)>,
+        indexer_projection: Option<Tensor>,
+    ) -> Result<()> {
+        self.attention_hc.retarget_mixed(mixed)?;
+        self.attention_hc.retarget_injection_logits(injection_logits)?;
+        match (
+            &mut self.attention,
+            gdn_qkv,
+            sparse_projections,
+            indexer_projection,
+        ) {
+            (AttentionPhase::Gdn(buffers), Some(qkv), None, None) => buffers.restore_qkv(qkv),
+            (
+                AttentionPhase::Sparse { main, indexer, .. },
+                None,
+                Some((query_gate, key, value)),
+                Some(projection),
+            ) => {
+                main.restore_projections(query_gate, key, value)?;
+                indexer.restore_projection(projection)
+            }
+            _ => Err(Error::Contract(
+                "multi-tile attention view restore mismatch",
+            )),
+        }
+    }
+    /// Multi-tile phase B: one batched GDN qkv projection over all tiles.
+    pub(super) fn multi_project_gdn(
+        &self,
+        ctx: &CudaContext,
+        hidden: &Tensor,
+        qkv: &mut Tensor,
+    ) -> Result<()> {
+        match &self.weights.attention {
+            AttentionKind::Gdn(weights) => {
+                let mut args = GemmArgs::new(hidden, &weights.qkv, qkv);
+                args.weight_layout = GemmWeightLayout::OutputMajor;
+                gemm(ctx, args)
+            }
+            _ => Err(Error::Contract("multi-tile GDN projection on sparse layer")),
+        }
+    }
+    /// Multi-tile phase B: batched sparse q/k/v and indexer projections.
+    pub(super) fn multi_project_sparse(
+        &self,
+        ctx: &CudaContext,
+        hidden: &Tensor,
+        query_gate: &mut Tensor,
+        key: &mut Tensor,
+        value: &mut Tensor,
+        indexer_projection: &mut Tensor,
+    ) -> Result<()> {
+        match &self.weights.attention {
+            AttentionKind::Sparse { main, indexer } => {
+                for (weight, out) in [
+                    (&main.query_gate, query_gate),
+                    (&main.key, key),
+                    (&main.value, value),
+                ] {
+                    let mut args = GemmArgs::new(hidden, weight, out);
+                    args.weight_layout = GemmWeightLayout::OutputMajor;
+                    gemm(ctx, args)?;
+                }
+                let mut args = GemmArgs::new(hidden, &indexer.projection, indexer_projection);
+                args.weight_layout = GemmWeightLayout::OutputMajor;
+                gemm(ctx, args)
+            }
+            _ => Err(Error::Contract(
+                "multi-tile sparse projection on GDN layer",
+            )),
+        }
+    }
+
     /// PLE injection, attention/GDN contribution, HC read/write and the MLP
     /// hyper-connection read. Leaves the MoE input in `mlp_hc.mixed` and the
     /// attention residual in `after_attention`.
@@ -592,7 +760,7 @@ impl LayerPhase {
         scalar_with_state: bool,
         source_indexer: Option<(&SourceBlockIndexerWorkspace, usize)>,
     ) -> Result<()> {
-        let input = if let Some(ple) = &mut self.ple {
+        if let Some(ple) = &mut self.ple {
             let weights = self
                 .weights
                 .ple
@@ -613,9 +781,10 @@ impl LayerPhase {
             )?;
             elementwise_add(ctx, &self.input, &ple.math.contribution, &ple.bus)?;
             ple.history.propose(ctx)?;
-            &ple.bus
-        } else {
-            &self.input
+        }
+        let input = match &self.ple {
+            Some(ple) => &ple.bus,
+            None => &self.input,
         };
         if self.input_norm_prepared {
             hyper_connection::read_prepared(
@@ -631,6 +800,21 @@ impl LayerPhase {
                 &mut self.attention_hc,
             )?;
         }
+        self.forward_attention_pre_moe(ctx, scalar_with_state, source_indexer)
+    }
+
+    /// Attention/GDN contribution, HC write and the MLP hyper-connection read,
+    /// assuming `attention_hc.mixed` is already prepared for this tile.
+    pub(super) fn forward_attention_pre_moe(
+        &mut self,
+        ctx: &CudaContext,
+        scalar_with_state: bool,
+        source_indexer: Option<(&SourceBlockIndexerWorkspace, usize)>,
+    ) -> Result<()> {
+        let input = match &self.ple {
+            Some(ple) => &ple.bus,
+            None => &self.input,
+        };
         let contribution = match (
             &self.weights.attention,
             &self.state.attention,

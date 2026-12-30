@@ -138,6 +138,18 @@ struct WorkerPool {
             check(cudaStreamWaitEvent(main_stream, ev_done[i], 0));
         }
     }
+    cudaStream_t stream(int i) const { return streams[i]; }
+    void bind_start(cudaStream_t main_stream, uint8_t* workspace) {
+        check(cudaEventRecord(ev_start, main_stream));
+        const bool changed = workspace != bound_workspace;
+        for (int i = 0; i < kWorkers; ++i) {
+            check(cudaStreamWaitEvent(streams[i], ev_start, 0));
+            if (changed)
+                check(cublasSetWorkspace(handles[i], workspace + size_t(i) * kWorkspace, kWorkspace));
+        }
+        bound_workspace = workspace;
+    }
+    void join_all(cudaStream_t main_stream) { join(main_stream); }
     void linear(int worker, const float* x, const float* w, float* y, int rows, int out, int k) {
         const float one = 1.0F, zero = 0.0F;
         check(cublasSgemm(handles[worker], CUBLAS_OP_T, CUBLAS_OP_N, out, rows, k,
@@ -261,27 +273,32 @@ __global__ void scatter(int rows, const int32_t* route, const float* fc2, uint16
 int grid(int values) { return (values + kThreads - 1) / kThreads; }
 
 struct MultiBuffers {
+    static constexpr int kWorkers = 4;
     int32_t *maps;   // 2 * tiles * rows * top: src_row, global_route
     int32_t *slots;
     int32_t *fused_idx, *m1_idx;
     int32_t *fc2_fused_idx, *fc2_m1_idx, *scatter_idx;
     float *ones;
     uint8_t *blas;
-    float *a, *b1, *b2, *c1, *c2;
+    float *a[kWorkers], *b1[kWorkers], *b2[kWorkers], *c1[kWorkers], *c2[kWorkers];
     uint16_t *activated, *expert_output;
 
     MultiBuffers(Scratch& space, int tiles, int rows)
-        : maps(space.take<int32_t>(2 * size_t(tiles)*rows*kTop)), slots(space.take<int32_t>(rows*kTop)),
+        : maps(space.take<int32_t>(2 * size_t(tiles)*rows*kTop)), slots(space.take<int32_t>(size_t(tiles)*rows*kTop)),
           fused_idx(space.take<int32_t>(size_t(tiles)*rows*kTop)), m1_idx(space.take<int32_t>(size_t(tiles)*rows*kTop)),
           fc2_fused_idx(space.take<int32_t>(size_t(tiles)*rows*kTop)), fc2_m1_idx(space.take<int32_t>(size_t(tiles)*rows*kTop)),
           scatter_idx(space.take<int32_t>(size_t(tiles)*rows*kTop)),
-          ones(space.take<float>(rows*kTop)), blas(space.take<uint8_t>(4 * kWorkspace)),
-          a(space.take<float>(size_t(tiles)*rows*kHidden)), b1(space.take<float>(2*kIntermediate*kHidden)),
-          b2(space.take<float>(kHidden*kIntermediate)),
-          c1(space.take<float>(size_t(tiles)*rows*2*kIntermediate)),
-          c2(space.take<float>(size_t(tiles)*rows*kHidden)),
+          ones(space.take<float>(size_t(tiles)*rows*kTop)), blas(space.take<uint8_t>(4 * kWorkspace)),
           activated(space.take<uint16_t>(size_t(tiles)*rows*kIntermediate)),
-          expert_output(space.take<uint16_t>(size_t(tiles)*rows*kTop*kHidden)) {}
+          expert_output(space.take<uint16_t>(size_t(tiles)*rows*kTop*kHidden)) {
+        for (int i = 0; i < kWorkers; ++i) {
+            a[i] = space.take<float>(size_t(tiles)*rows*kHidden);
+            b1[i] = space.take<float>(2*kIntermediate*kHidden);
+            b2[i] = space.take<float>(kHidden*kIntermediate);
+            c1[i] = space.take<float>(size_t(tiles)*rows*2*kIntermediate);
+            c2[i] = space.take<float>(size_t(tiles)*rows*kHidden);
+        }
+    }
 };
 
 struct Weights {
@@ -303,12 +320,11 @@ __device__ __forceinline__ int gate_up_phys(int canonical, int intermediate) {
     return (pr / 64) * 128 + (1 - part) * 64 + pr % 64;
 }
 
-constexpr int kCHUNK = 16;
 constexpr int kROUT = 2;
 constexpr int kXPad = 18;  // stride (floats) per k_local, conflict-free float2 rows
 
-template <bool FC1, bool F16>
-__global__ void __launch_bounds__(256, 3) fused_rows(const float* __restrict__ A, const int* __restrict__ row_idx, int M,
+template <bool FC1, bool F16, int kCHUNK>
+__global__ void __launch_bounds__(256, 2) fused_rows(const float* __restrict__ A, const int* __restrict__ row_idx, int M,
     const uint8_t* __restrict__ packed, const uint8_t* __restrict__ scales,
     const float* __restrict__ global_ptr, float* __restrict__ C,
     const int32_t* __restrict__ global_route, uint16_t* __restrict__ routed, bool direct) {
@@ -322,8 +338,19 @@ __global__ void __launch_bounds__(256, 3) fused_rows(const float* __restrict__ A
     __shared__ float sE[128];
     __shared__ float sC[16];
     __shared__ __align__(16) float sScale[32 * (kJ * 16)];
+    __shared__ int sRowOff[kCHUNK];
     for (int i = threadIdx.x; i < 128; i += blockDim.x) sE[i] = kE4M3[i];
     if (threadIdx.x < 16) sC[threadIdx.x] = kCode[threadIdx.x];
+    // Per-y-block source row offsets (clamped; padded columns are discarded on
+    // store, so their accumulators may read a valid row instead of zero).
+    if (threadIdx.x < kCHUNK) {
+        const int n = threadIdx.x;
+        const int ybase_init = blockIdx.y * kCHUNK;
+        int nr = M - ybase_init;
+        if (nr > kCHUNK) nr = kCHUNK;
+        const int nc = n < nr ? n : nr - 1;
+        sRowOff[n] = row_idx[ybase_init + nc] * kK;
+    }
     __syncthreads();
     {
         constexpr int KG = kJ * 16;
@@ -369,15 +396,14 @@ __global__ void __launch_bounds__(256, 3) fused_rows(const float* __restrict__ A
 #pragma unroll
     for (int j = 0; j < kJ; ++j) {
         // Load X tile [k=256][n=kCHUNK] transposed into padded shared.
-        for (int idx = threadIdx.x; idx < kCHUNK * 256; idx += blockDim.x) {
-            const int k_local = idx & 255;
-            const int n = idx >> 8;
-            float v = 0.0f;
-            if (n < nrows) {
-                const int g_row = row_idx[ybase + n];
-                v = A[size_t(g_row) * kK + j * 256 + k_local];
+        {
+            const int k_local = threadIdx.x;
+            const int jbase = j * 256 + k_local;
+#pragma unroll 4
+            for (int n = 0; n < kCHUNK; ++n) {
+                const float v = A[sRowOff[n] + jbase];
+                smem.sX[k_local * kXPad + n] = v;
             }
-            smem.sX[k_local * kXPad + n] = v;
         }
         __syncthreads();
 #pragma unroll
@@ -448,10 +474,10 @@ __global__ void __launch_bounds__(256, 3) fused_rows(const float* __restrict__ A
         }
         __syncthreads();
     }
-    // Parallel exact sequential-lane combine via shared memory, two n-halves.
+    // Parallel exact sequential-lane combine via shared memory, n-halves of 8.
     float* comb = smem.sComb + warp * 512;
 #pragma unroll
-    for (int half = 0; half < 2; ++half) {
+    for (int half = 0; half < kCHUNK / 8; ++half) {
 #pragma unroll
         for (int r = 0; r < kROUT; ++r)
 #pragma unroll
@@ -863,7 +889,6 @@ void multi_routed(int tiles, int rows, const uint16_t* input_tiles, const int32_
     int32_t* d_route = buf.maps + total;
     check(cudaMemcpyAsync(d_src, src_row.data(), total * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
     check(cudaMemcpyAsync(d_route, global_route.data(), total * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
-    check(cudaStreamSynchronize(stream));
     constexpr size_t fc1_elements = 2 * kIntermediate * kHidden;
     constexpr size_t fc2_elements = kHidden * kIntermediate;
     // Search the weight unpack, activation QDQ and SwiGLU per expert across all
@@ -947,7 +972,38 @@ void multi_routed(int tiles, int rows, const uint16_t* input_tiles, const int32_
     if (!scatter_all.empty())
         check(cudaMemcpyAsync(buf.scatter_idx, scatter_all.data(),
             scatter_all.size() * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
-    for (size_t ai = 0; ai < active.size(); ++ai) {
+    // Overlap independent experts across the four worker streams so that the
+    // tail waves of every per-expert kernel are filled by peer experts. Each
+    // expert keeps its exact launch order, shapes and arithmetic; every worker
+    // owns a private slice of the row-indexed workspace, and the combine waits
+    // for all workers on the main stream.
+    pool.bind_start(stream, buf.blas);
+    std::vector<size_t> schedule(active.size());
+    std::vector<int> schedule_wk(active.size(), 0);
+    {
+        for (size_t i = 0; i < active.size(); ++i) schedule[i] = i;
+        std::sort(schedule.begin(), schedule.end(), [&](size_t x, size_t y) {
+            return counts[active[x]] > counts[active[y]];
+        });
+        long long load[WorkerPool::kWorkers] = {0, 0, 0, 0};
+        for (size_t i = 0; i < schedule.size(); ++i) {
+            const int e = active[schedule[i]];
+            int wk = 0;
+            for (int k = 1; k < WorkerPool::kWorkers; ++k)
+                if (load[k] < load[wk]) wk = k;
+            schedule_wk[i] = wk;
+            load[wk] += counts[e] + 4;
+        }
+    }
+    for (size_t si = 0; si < schedule.size(); ++si) {
+        const size_t ai = schedule[si];
+        const int wk = schedule_wk[si];
+        const cudaStream_t ws = pool.stream(wk);
+        float* wa = buf.a[wk];
+        float* wb1 = buf.b1[wk];
+        float* wb2 = buf.b2[wk];
+        float* wc1 = buf.c1[wk];
+        float* wc2 = buf.c2[wk];
         const int e = active[ai];
         const int R = counts[e];
         const int base = offsets[e];
@@ -956,25 +1012,37 @@ void multi_routed(int tiles, int rows, const uint16_t* input_tiles, const int32_
         const int32_t* route_e = d_route + base;
         // ---- FC1 ----
         if (!tk.fc1_blas.empty()) {
-            unpack_weight<<<grid(fc1_elements/4),kThreads,0,stream>>>(2*kIntermediate,kHidden,kIntermediate,
-                w.fc1+e*(fc1_elements/2),w.scale1+e*(fc1_elements/16),w.weight1+e,buf.b1);
+            unpack_weight<<<grid(fc1_elements/4),kThreads,0,ws>>>(2*kIntermediate,kHidden,kIntermediate,
+                w.fc1+e*(fc1_elements/2),w.scale1+e*(fc1_elements/16),w.weight1+e,wb1);
         }
-        quantize_unpack_rows<F16,true><<<grid(R*kHidden/16),kThreads,0,stream>>>(
-            R,kHidden,src_e,input_tiles,w.input1+e,buf.a);
-        check(cudaGetLastError());
-        if (!tk.fc1_blas.empty()) pool.bind(stream, buf.blas);
+        quantize_unpack_rows<F16,true><<<grid(R*kHidden/16),kThreads,0,ws>>>(
+            R,kHidden,src_e,input_tiles,w.input1+e,wa);
         if (tk.fc1_fused_cnt) {
             const int m2 = tk.fc1_fused_cnt;
-            dim3 fg(32, (m2 + 15) / 16);
-            fused_rows<true, F16><<<fg, 256, 0, stream>>>(buf.a, buf.fused_idx + tk.fc1_fused_off, m2,
-                w.fc1+e*(fc1_elements/2), w.scale1+e*(fc1_elements/16), w.weight1+e, buf.c1,
-                nullptr, nullptr, false);
+            const int full = m2 & ~15, rem = m2 - full;
+            const int32_t* fidx = buf.fused_idx + tk.fc1_fused_off;
+            if (full) {
+                dim3 fg(32, full >> 4);
+                fused_rows<true, F16, 16><<<fg, 256, 0, ws>>>(wa, fidx, full,
+                    w.fc1+e*(fc1_elements/2), w.scale1+e*(fc1_elements/16), w.weight1+e, wc1,
+                    nullptr, nullptr, false);
+            }
+            if (rem) {
+                if (rem <= 8)
+                    fused_rows<true, F16, 8><<<dim3(32, 1), 256, 0, ws>>>(wa, fidx + full, rem,
+                        w.fc1+e*(fc1_elements/2), w.scale1+e*(fc1_elements/16), w.weight1+e, wc1,
+                        nullptr, nullptr, false);
+                else
+                    fused_rows<true, F16, 16><<<dim3(32, 1), 256, 0, ws>>>(wa, fidx + full, rem,
+                        w.fc1+e*(fc1_elements/2), w.scale1+e*(fc1_elements/16), w.weight1+e, wc1,
+                        nullptr, nullptr, false);
+            }
         }
         if (tk.fc1_m1_cnt) {
             const int m1 = tk.fc1_m1_cnt;
             dim3 mg(32, m1);
-            fused_fc1_rows1<<<mg, 256, 0, stream>>>(buf.a, buf.m1_idx + tk.fc1_m1_off, m1,
-                w.fc1+e*(fc1_elements/2), w.scale1+e*(fc1_elements/16), w.weight1+e, buf.c1);
+            fused_fc1_rows1<<<mg, 256, 0, ws>>>(wa, buf.m1_idx + tk.fc1_m1_off, m1,
+                w.fc1+e*(fc1_elements/2), w.scale1+e*(fc1_elements/16), w.weight1+e, wc1);
         }
         if (!tk.fc1_blas.empty()) {
             const int nb = static_cast<int>(tk.fc1_blas.size());
@@ -987,38 +1055,44 @@ void multi_routed(int tiles, int rows, const uint16_t* input_tiles, const int32_
                 while (j >= 0 && tk.fc1_blas[order[j]][1] < mv) { order[j + 1] = order[j]; --j; }
                 order[j + 1] = v;
             }
-            int worker_load[WorkerPool::kWorkers] = {0, 0, 0, 0};
             for (int i = 0; i < nb; ++i) {
                 const auto& b = tk.fc1_blas[order[i]];
-                int wk = 0;
-                for (int k = 1; k < WorkerPool::kWorkers; ++k)
-                    if (worker_load[k] < worker_load[wk]) wk = k;
-                worker_load[wk] += 8 + 4 * b[1];
-                pool.linear(wk, buf.a + size_t(b[0]) * kHidden, buf.b1,
-                    buf.c1 + size_t(b[0]) * (2 * kIntermediate), b[1], 2 * kIntermediate, kHidden);
+                pool.linear(wk, wa + size_t(b[0]) * kHidden, wb1,
+                    wc1 + size_t(b[0]) * (2 * kIntermediate), b[1], 2 * kIntermediate, kHidden);
             }
-            pool.join(stream);
         }
-        check(cudaGetLastError());
+        // ---- FC2 ----
         if (!tk.fc2_blas.empty()) {
-            unpack_weight<<<grid(fc2_elements/4),kThreads,0,stream>>>(kHidden,kIntermediate,0,
-                w.fc2+e*(fc2_elements/2),w.scale2+e*(fc2_elements/16),w.weight2+e,buf.b2);
+            unpack_weight<<<grid(fc2_elements/4),kThreads,0,ws>>>(kHidden,kIntermediate,0,
+                w.fc2+e*(fc2_elements/2),w.scale2+e*(fc2_elements/16),w.weight2+e,wb2);
         }
-        swiglu_quantize_rows<F16><<<grid(R*kIntermediate/16),kThreads,0,stream>>>(
-            R,buf.c1,w.input2+e,buf.a);
-        check(cudaGetLastError());
-        if (!tk.fc2_blas.empty()) pool.bind(stream, buf.blas);
+        swiglu_quantize_rows<F16><<<grid(R*kIntermediate/16),kThreads,0,ws>>>(
+            R,wc1,w.input2+e,wa);
         if (tk.fc2_fused_cnt) {
             const int m2 = tk.fc2_fused_cnt;
-            dim3 fg(64, (m2 + 15) / 16);
-            fused_rows<false, F16><<<fg, 256, 0, stream>>>(buf.a, buf.fc2_fused_idx + tk.fc2_fused_off, m2,
-                w.fc2+e*(fc2_elements/2), w.scale2+e*(fc2_elements/16), w.weight2+e, buf.c2,
-                route_e, buf.expert_output, true);
+            const int full = m2 & ~15, rem = m2 - full;
+            const int32_t* fidx = buf.fc2_fused_idx + tk.fc2_fused_off;
+            if (full) {
+                dim3 fg(64, full >> 4);
+                fused_rows<false, F16, 16><<<fg, 256, 0, ws>>>(wa, fidx, full,
+                    w.fc2+e*(fc2_elements/2), w.scale2+e*(fc2_elements/16), w.weight2+e, wc2,
+                    route_e, buf.expert_output, true);
+            }
+            if (rem) {
+                if (rem <= 8)
+                    fused_rows<false, F16, 8><<<dim3(64, 1), 256, 0, ws>>>(wa, fidx + full, rem,
+                        w.fc2+e*(fc2_elements/2), w.scale2+e*(fc2_elements/16), w.weight2+e, wc2,
+                        route_e, buf.expert_output, true);
+                else
+                    fused_rows<false, F16, 16><<<dim3(64, 1), 256, 0, ws>>>(wa, fidx + full, rem,
+                        w.fc2+e*(fc2_elements/2), w.scale2+e*(fc2_elements/16), w.weight2+e, wc2,
+                        route_e, buf.expert_output, true);
+            }
         }
         if (tk.fc2_m1_cnt) {
             const int m1 = tk.fc2_m1_cnt;
             dim3 mg(128, m1);
-            fused_fc2_rows1<F16><<<mg, 256, 0, stream>>>(buf.a, buf.fc2_m1_idx + tk.fc2_m1_off, m1,
+            fused_fc2_rows1<F16><<<mg, 256, 0, ws>>>(wa, buf.fc2_m1_idx + tk.fc2_m1_off, m1,
                 w.fc2+e*(fc2_elements/2), w.scale2+e*(fc2_elements/16), w.weight2+e,
                 route_e, buf.expert_output);
         }
@@ -1033,33 +1107,28 @@ void multi_routed(int tiles, int rows, const uint16_t* input_tiles, const int32_
                 while (j >= 0 && tk.fc2_blas[order[j]][1] < mv) { order[j + 1] = order[j]; --j; }
                 order[j + 1] = v;
             }
-            int worker_load[WorkerPool::kWorkers] = {0, 0, 0, 0};
             for (int i = 0; i < nb; ++i) {
                 const auto& b = tk.fc2_blas[order[i]];
-                int wk = 0;
-                for (int k = 1; k < WorkerPool::kWorkers; ++k)
-                    if (worker_load[k] < worker_load[wk]) wk = k;
-                worker_load[wk] += 8 + 4 * b[1];
-                pool.linear(wk, buf.a + size_t(b[0]) * kIntermediate, buf.b2,
-                    buf.c2 + size_t(b[0]) * kHidden, b[1], kHidden, kIntermediate);
+                pool.linear(wk, wa + size_t(b[0]) * kIntermediate, wb2,
+                    wc2 + size_t(b[0]) * kHidden, b[1], kHidden, kIntermediate);
             }
-            pool.join(stream);
         }
         check(cudaGetLastError());
         if (tk.scatter_cnt) {
-            scatter_rows<F16><<<grid(tk.scatter_cnt*kHidden),kThreads,0,stream>>>(
-                tk.scatter_cnt,buf.scatter_idx + tk.scatter_off,route_e,buf.c2,buf.expert_output);
+            scatter_rows<F16><<<grid(tk.scatter_cnt*kHidden),kThreads,0,ws>>>(
+                tk.scatter_cnt,buf.scatter_idx + tk.scatter_off,route_e,wc2,buf.expert_output);
         }
         check(cudaGetLastError());
     }
-    for (int t = 0; t < tiles; ++t) {
-        rounding::metadata<<<grid(routes),kThreads,0,stream>>>(ids_tiles + size_t(t) * routes, buf.slots, buf.ones, routes);
-        rounding::combine<F16><<<grid(rows*kHidden),kThreads,0,stream>>>(
-            buf.expert_output + size_t(t) * routes * kHidden, weights_tiles + size_t(t) * routes,
-            buf.slots, output_tiles + size_t(t) * rows * kHidden, rows * kHidden, kHidden);
-    }
+    pool.join_all(stream);
+    // Every per-tile buffer is contiguous and route-indexed identically to the
+    // flattened [tiles*rows, ...] layout, so one metadata and one combine grid
+    // cover all tiles with the same per-token arithmetic.
+    rounding::metadata<<<grid(total), kThreads, 0, stream>>>(ids_tiles, buf.slots, buf.ones, total);
+    rounding::combine<F16><<<grid(tiles * rows * kHidden), kThreads, 0, stream>>>(
+        buf.expert_output, weights_tiles, buf.slots, output_tiles,
+        size_t(tiles) * rows * kHidden, kHidden);
     check(cudaGetLastError());
-    check(cudaStreamSynchronize(stream));
 }
 }  // namespace
 

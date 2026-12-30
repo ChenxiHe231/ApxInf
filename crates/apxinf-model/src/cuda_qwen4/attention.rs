@@ -106,6 +106,9 @@ pub struct AttentionBuffers {
     gate_group: Tensor,
     gated: Tensor,
     pub output: Tensor,
+    /// Multi-tile prefill supplies the q/k/v projections from batched GEMMs
+    /// over all tiles (bitwise identical); the per-tile projections are skipped.
+    projections_precomputed: bool,
 }
 impl AttentionBuffers {
     pub fn new(ctx: &CudaContext, tokens: usize, profile: PrecisionProfile) -> Result<Self> {
@@ -132,7 +135,57 @@ impl AttentionBuffers {
             attended,
             gated: ctx.allocate_output(vec![tokens, 4096].into(), dt)?,
             output: ctx.allocate_output(vec![tokens, 2048].into(), dt)?,
+            projections_precomputed: false,
         })
+    }
+
+    /// Point the q/k/v projection buffers (and their prepared views) at
+    /// multi-tile prefill slices (host descriptor only).
+    pub(super) fn retarget_projections(
+        &mut self,
+        query_gate: Tensor,
+        key: Tensor,
+        value: Tensor,
+    ) -> Result<()> {
+        let tokens = self.query_projection.shape().dims()[0];
+        let dt = self.query_projection.dtype();
+        if query_gate.shape().dims() != [tokens, 8192]
+            || key.shape().dims() != [tokens, 512]
+            || value.shape().dims() != [tokens, 512]
+            || query_gate.dtype() != dt
+            || key.dtype() != dt
+            || value.dtype() != dt
+        {
+            return Err(Error::Contract(
+                "retargeted attention projection shape/dtype mismatch",
+            ));
+        }
+        self.query_gate_view = query_gate.reshape(vec![tokens, 16, 512])?;
+        self.key_view = key.reshape(vec![tokens, 2, 256])?;
+        self.value_view = value.reshape(vec![tokens, 2, 256])?;
+        self.query_projection = query_gate;
+        self.key_projection = key;
+        self.value_projection = value;
+        self.projections_precomputed = true;
+        Ok(())
+    }
+    /// Restore the phase-owned projection buffers and the per-tile GEMM path.
+    pub(super) fn restore_projections(
+        &mut self,
+        query_gate: Tensor,
+        key: Tensor,
+        value: Tensor,
+    ) -> Result<()> {
+        self.retarget_projections(query_gate, key, value)?;
+        self.projections_precomputed = false;
+        Ok(())
+    }
+    pub(super) fn projection_tensors(&self) -> (Tensor, Tensor, Tensor) {
+        (
+            self.query_projection.clone(),
+            self.key_projection.clone(),
+            self.value_projection.clone(),
+        )
     }
 }
 
@@ -237,15 +290,17 @@ pub fn prepare(
             "invalid Qwen4 main attention preparation input",
         ));
     }
-    let mut q = GemmArgs::new(hidden, &weights.query_gate, &mut buffers.query_projection);
-    q.weight_layout = GemmWeightLayout::OutputMajor;
-    gemm(ctx, q)?;
-    let mut k = GemmArgs::new(hidden, &weights.key, &mut buffers.key_projection);
-    k.weight_layout = GemmWeightLayout::OutputMajor;
-    gemm(ctx, k)?;
-    let mut v = GemmArgs::new(hidden, &weights.value, &mut buffers.value_projection);
-    v.weight_layout = GemmWeightLayout::OutputMajor;
-    gemm(ctx, v)?;
+    if !buffers.projections_precomputed {
+        let mut q = GemmArgs::new(hidden, &weights.query_gate, &mut buffers.query_projection);
+        q.weight_layout = GemmWeightLayout::OutputMajor;
+        gemm(ctx, q)?;
+        let mut k = GemmArgs::new(hidden, &weights.key, &mut buffers.key_projection);
+        k.weight_layout = GemmWeightLayout::OutputMajor;
+        gemm(ctx, k)?;
+        let mut v = GemmArgs::new(hidden, &weights.value, &mut buffers.value_projection);
+        v.weight_layout = GemmWeightLayout::OutputMajor;
+        gemm(ctx, v)?;
+    }
     paged_gated_qkv_prepare(
         ctx,
         PagedGatedQkvArgs {

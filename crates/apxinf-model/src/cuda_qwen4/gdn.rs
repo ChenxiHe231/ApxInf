@@ -213,6 +213,9 @@ pub struct GdnBuffers {
     verifier: Option<VerifierBuffers>,
     chunk: Option<PreparedGdnChunkScan>,
     side: Option<GdnSideStream>,
+    /// Multi-tile prefill supplies `qkv` from one batched projection over all
+    /// tiles (bitwise identical GEMM); the per-tile qkv GEMM is then skipped.
+    qkv_precomputed: bool,
     pub proposed_history: Tensor,
     pub proposed_recurrent: Tensor,
     pub output: Tensor,
@@ -284,6 +287,7 @@ impl GdnBuffers {
             tokens,
             verifier: None,
             chunk: None,
+            qkv_precomputed: false,
             side: if tokens > 1 {
                 Some(GdnSideStream {
                     stream: CudaStream::new().map_err(Error::Cuda)?,
@@ -297,6 +301,28 @@ impl GdnBuffers {
             proposed_recurrent: alloc(vec![32, 128, 128], DType::F32)?,
             output: alloc(vec![tokens, 2048], dt)?,
         })
+    }
+
+    /// Point `qkv` at a multi-tile prefill slice (host descriptor only).
+    pub(super) fn retarget_qkv(&mut self, qkv: Tensor) -> Result<()> {
+        if qkv.shape().dims() != [self.tokens, 8192] || qkv.dtype() != self.qkv.dtype() {
+            return Err(Error::Contract("retargeted GDN qkv shape/dtype mismatch"));
+        }
+        self.qkv = qkv;
+        self.qkv_precomputed = true;
+        Ok(())
+    }
+    /// Restore the phase-owned `qkv` buffer and the per-tile projection path.
+    pub(super) fn restore_qkv(&mut self, qkv: Tensor) -> Result<()> {
+        if qkv.shape().dims() != [self.tokens, 8192] || qkv.dtype() != self.qkv.dtype() {
+            return Err(Error::Contract("restored GDN qkv shape/dtype mismatch"));
+        }
+        self.qkv = qkv;
+        self.qkv_precomputed = false;
+        Ok(())
+    }
+    pub(super) fn qkv_tensor(&self) -> Tensor {
+        self.qkv.clone()
     }
 
     /// Bind the source chunk transform to the canonical FP32 recurrent state.
@@ -442,11 +468,12 @@ pub(super) fn forward_with_scalar_state(
             }
         }
     } else {
-        for (weight, out) in [
-            (&weights.qkv, &mut buffers.qkv),
-            (&weights.a, &mut buffers.a),
-            (&weights.b, &mut buffers.b),
-        ] {
+        if !buffers.qkv_precomputed {
+            let mut args = GemmArgs::new(hidden, &weights.qkv, &mut buffers.qkv);
+            args.weight_layout = GemmWeightLayout::OutputMajor;
+            gemm(ctx, args)?;
+        }
+        for (weight, out) in [(&weights.a, &mut buffers.a), (&weights.b, &mut buffers.b)] {
             let mut args = GemmArgs::new(hidden, weight, out);
             args.weight_layout = GemmWeightLayout::OutputMajor;
             gemm(ctx, args)?;

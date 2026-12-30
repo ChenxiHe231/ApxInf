@@ -85,6 +85,8 @@ impl IndexerCache {
 
 pub struct IndexerBuffers {
     projection: Tensor,
+    /// Multi-tile prefill supplies `projection` from one batched GEMM.
+    projection_precomputed: bool,
     pub query: Tensor,
 }
 
@@ -96,9 +98,33 @@ impl IndexerBuffers {
         Ok(Self {
             projection: ctx
                 .allocate_output(vec![tokens, 640].into(), profile.nonquantized_dtype())?,
+            projection_precomputed: false,
             query: ctx
                 .allocate_output(vec![tokens, 4, 128].into(), profile.nonquantized_dtype())?,
         })
+    }
+    /// Point `projection` at a multi-tile prefill slice (host descriptor only).
+    pub(super) fn retarget_projection(&mut self, projection: Tensor) -> Result<()> {
+        let tokens = self.projection.shape().dims()[0];
+        if projection.shape().dims() != [tokens, 640]
+            || projection.dtype() != self.projection.dtype()
+        {
+            return Err(Error::Contract(
+                "retargeted indexer projection shape/dtype mismatch",
+            ));
+        }
+        self.projection = projection;
+        self.projection_precomputed = true;
+        Ok(())
+    }
+    /// Restore the phase-owned projection buffer and per-tile GEMM path.
+    pub(super) fn restore_projection(&mut self, projection: Tensor) -> Result<()> {
+        self.retarget_projection(projection)?;
+        self.projection_precomputed = false;
+        Ok(())
+    }
+    pub(super) fn projection_tensor(&self) -> Tensor {
+        self.projection.clone()
     }
 }
 
@@ -124,9 +150,11 @@ pub fn prepare(
     {
         return Err(Error::Contract("invalid Qwen4 indexer phase input"));
     }
-    let mut args = GemmArgs::new(hidden, &weights.projection, &mut buffers.projection);
-    args.weight_layout = GemmWeightLayout::OutputMajor;
-    gemm(ctx, args)?;
+    if !buffers.projection_precomputed {
+        let mut args = GemmArgs::new(hidden, &weights.projection, &mut buffers.projection);
+        args.weight_layout = GemmWeightLayout::OutputMajor;
+        gemm(ctx, args)?;
+    }
     block_indexer_prepare(
         ctx,
         BlockIndexerPrepareArgs {

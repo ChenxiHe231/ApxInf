@@ -217,6 +217,29 @@ impl HyperConnectionBuffers {
     pub(super) fn rms_lanes(&self) -> u32 {
         self.rms_lanes
     }
+    /// Point the mixed output at a multi-tile slice (host descriptor only).
+    pub(super) fn retarget_mixed(&mut self, mixed: Tensor) -> Result<()> {
+        if mixed.shape().dims() != self.mixed.shape().dims()
+            || mixed.dtype() != self.mixed.dtype()
+        {
+            return Err(Error::Contract("retargeted HC mixed shape/dtype mismatch"));
+        }
+        self.mixed = mixed;
+        Ok(())
+    }
+    /// Point the injection logits at a multi-tile slice (non-verifier only).
+    pub(super) fn retarget_injection_logits(&mut self, logits: Tensor) -> Result<()> {
+        if !self.injection_rows.is_empty()
+            || logits.shape().dims() != self.injection_logits.shape().dims()
+            || logits.dtype() != self.injection_logits.dtype()
+        {
+            return Err(Error::Contract(
+                "retargeted HC injection logits shape/dtype mismatch",
+            ));
+        }
+        self.injection_logits = logits;
+        Ok(())
+    }
 }
 
 fn project(ctx: &CudaContext, input: &Tensor, weight: &Tensor, output: &mut Tensor) -> Result<()> {

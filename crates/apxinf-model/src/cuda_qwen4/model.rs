@@ -151,6 +151,14 @@ struct MultiTileBuffers {
     after_attn: Tensor,
     inj: Tensor,
     positions: Tensor,
+    /// Shared multi-tile attention input (attention HC read outputs) and the
+    /// batched dense projection outputs (one layer runs at a time).
+    attn_mixed: Tensor,
+    attn_inj: Tensor,
+    proj_qkv: Tensor,
+    proj_key: Tensor,
+    proj_val: Tensor,
+    indexer_proj: Tensor,
 }
 
 impl MultiTileBuffers {
@@ -183,6 +191,12 @@ impl MultiTileBuffers {
             after_attn: alloc(8192, dt)?,
             inj: alloc(4, dt)?,
             positions,
+            attn_mixed: alloc(2048, dt)?,
+            attn_inj: alloc(4, dt)?,
+            proj_qkv: alloc(8192, dt)?,
+            proj_key: alloc(512, dt)?,
+            proj_val: alloc(512, dt)?,
+            indexer_proj: alloc(640, dt)?,
         })
     }
 }
@@ -509,59 +523,181 @@ impl ModelPhase {
             copy_cuda_to_cuda(ctx, &self.accepted_context, &state.token_context)?;
         }
         let layers = self.layers.len();
-        let originals: Vec<(Tensor, Tensor, Tensor, Tensor)> = self
+        struct SavedViews {
+            input: Tensor,
+            after: Tensor,
+            output: Tensor,
+            routed: Tensor,
+            mixed: Tensor,
+            inj: Tensor,
+            moe_input: Tensor,
+            ids: Tensor,
+            weights: Tensor,
+            shared: Tensor,
+            shared_gate: Tensor,
+            attn_mixed: Tensor,
+            attn_inj: Tensor,
+            gdn_qkv: Option<Tensor>,
+            sparse_proj: Option<(Tensor, Tensor, Tensor)>,
+            indexer_proj: Option<Tensor>,
+        }
+        let originals: Vec<SavedViews> = self
             .layers
             .iter()
-            .map(|layer| {
-                (
-                    layer.input_tensor().clone(),
-                    layer.after_attention_tensor().clone(),
-                    layer.output_tensor().clone(),
-                    layer.moe_buffers().routed.clone(),
-                )
+            .map(|layer| SavedViews {
+                input: layer.input_tensor().clone(),
+                after: layer.after_attention_tensor().clone(),
+                output: layer.output_tensor().clone(),
+                routed: layer.moe_buffers().routed.clone(),
+                mixed: layer.mlp_hc_buffers().mixed.clone(),
+                inj: layer.mlp_hc_buffers().injection_logits_view().clone(),
+                moe_input: layer.moe_buffers().input.clone(),
+                ids: layer.moe_buffers().expert_ids.clone(),
+                weights: layer.moe_buffers().expert_weights.clone(),
+                shared: layer.moe_buffers().shared.clone(),
+                shared_gate: layer.moe_buffers().shared_gate.clone(),
+                attn_mixed: layer.attention_mixed_tensor(),
+                attn_inj: layer.attention_injection_tensor(),
+                gdn_qkv: layer.gdn_qkv_tensor(),
+                sparse_proj: layer.sparse_projection_tensors(),
+                indexer_proj: layer.indexer_projection_tensor(),
             })
             .collect();
         let mut cur = 0usize;
         for l in 0..layers {
-            for t in 0..tiles {
-                let multi = self.multi.as_ref().expect("multi-tile buffers were checked");
-                let in_hidden = &multi.hidden[cur];
-                let in_view = matrix_rows(ctx, in_hidden, t * ROWS, ROWS)?
-                    .reshape(vec![ROWS, 4, 2048])?;
-                let after_view = matrix_rows(ctx, &multi.after_attn, t * ROWS, ROWS)?
-                    .reshape(vec![ROWS, 4, 2048])?;
-                let position = matrix_rows(ctx, &multi.positions, t, 1)?.reshape(vec![1])?;
-                copy_cuda_to_cuda(ctx, &position, &self.position)?;
-                let layer = &mut self.layers[l];
-                if l == 1 {
-                    let emb = matrix_rows(ctx, &multi.tile_emb, t * ROWS, ROWS)?;
-                    layer.set_ple_embeddings(ctx, &emb)?;
+            if self.layers[l].has_ple() {
+                // PLE layers keep the sequential per-tile path: PLE history
+                // chains across tiles and owns the attention HC residual bus.
+                for t in 0..tiles {
+                    let multi = self.multi.as_ref().expect("multi-tile buffers were checked");
+                    let in_hidden = &multi.hidden[cur];
+                    let in_view = matrix_rows(ctx, in_hidden, t * ROWS, ROWS)?
+                        .reshape(vec![ROWS, 4, 2048])?;
+                    let after_view = matrix_rows(ctx, &multi.after_attn, t * ROWS, ROWS)?
+                        .reshape(vec![ROWS, 4, 2048])?;
+                    let position = matrix_rows(ctx, &multi.positions, t, 1)?.reshape(vec![1])?;
+                    copy_cuda_to_cuda(ctx, &position, &self.position)?;
+                    let layer = &mut self.layers[l];
+                    if l == 1 {
+                        let emb = matrix_rows(ctx, &multi.tile_emb, t * ROWS, ROWS)?;
+                        layer.set_ple_embeddings(ctx, &emb)?;
+                    }
+                    layer.retarget_input(in_view)?;
+                    layer.retarget_after_attention(after_view)?;
+                    // Point the per-tile MoE/HC outputs directly at their multi-tile
+                    // slices so the routed MoE reads them without staging copies.
+                    let mixed_dst = matrix_rows(ctx, &multi.tile_input, t * ROWS, ROWS)?;
+                    layer.mlp_hc_buffers_mut().retarget_mixed(mixed_dst.clone())?;
+                    layer.moe_buffers_mut().retarget_input(mixed_dst)?;
+                    let inj_dst = matrix_rows(ctx, &multi.inj, t * ROWS, ROWS)?;
+                    layer
+                        .mlp_hc_buffers_mut()
+                        .retarget_injection_logits(inj_dst)?;
+                    let ids_dst = matrix_rows(ctx, &multi.tile_ids, t * ROWS, ROWS)?;
+                    let weight_dst = matrix_rows(ctx, &multi.tile_weights, t * ROWS, ROWS)?;
+                    layer
+                        .moe_buffers_mut()
+                        .retarget_route_outputs(ids_dst, weight_dst)?;
+                    let shared_dst = matrix_rows(ctx, &multi.tile_shared, t * ROWS, ROWS)?;
+                    let gate_dst = matrix_rows(ctx, &multi.tile_gate, t * ROWS, ROWS)?;
+                    layer
+                        .moe_buffers_mut()
+                        .retarget_shared(shared_dst, gate_dst)?;
+                    let indexer = source_indexer.as_deref().map(|w| (w, t * ROWS));
+                    layer.forward_pre_moe(ctx, false, indexer)?;
+                    layer.moe_prepare_inputs(ctx)?;
+                    layer.moe_prepare_shared(ctx)?;
+                    // Publish GDN/PLE state for this tile before the next tile of
+                    // the same layer reads the canonical state.
+                    layer.commit_final(ctx, false)?;
                 }
-                layer.retarget_input(in_view)?;
-                layer.retarget_after_attention(after_view)?;
-                let indexer = source_indexer.as_deref().map(|w| (w, t * ROWS));
-                layer.forward_pre_moe(ctx, false, indexer)?;
-                let inj_dst = matrix_rows(ctx, &multi.inj, t * ROWS, ROWS)?;
-                copy_cuda_to_cuda(
-                    ctx,
-                    layer.mlp_hc_buffers().injection_logits_view(),
-                    &inj_dst,
-                )?;
-                layer.moe_prepare_inputs(ctx)?;
-                let input_dst = matrix_rows(ctx, &multi.tile_input, t * ROWS, ROWS)?;
-                copy_cuda_to_cuda(ctx, &layer.moe_buffers().input, &input_dst)?;
-                let ids_dst = matrix_rows(ctx, &multi.tile_ids, t * ROWS, ROWS)?;
-                copy_cuda_to_cuda(ctx, &layer.moe_buffers().expert_ids, &ids_dst)?;
-                let weight_dst = matrix_rows(ctx, &multi.tile_weights, t * ROWS, ROWS)?;
-                copy_cuda_to_cuda(ctx, &layer.moe_buffers().expert_weights, &weight_dst)?;
-                layer.moe_prepare_shared(ctx)?;
-                let shared_dst = matrix_rows(ctx, &multi.tile_shared, t * ROWS, ROWS)?;
-                copy_cuda_to_cuda(ctx, &layer.moe_buffers().shared, &shared_dst)?;
-                let gate_dst = matrix_rows(ctx, &multi.tile_gate, t * ROWS, ROWS)?;
-                copy_cuda_to_cuda(ctx, &layer.moe_buffers().shared_gate, &gate_dst)?;
-                // Publish GDN/PLE state for this tile before the next tile of
-                // the same layer reads the canonical state.
-                layer.commit_final(ctx, false)?;
+            } else {
+                // Phase A: attention HC read for every tile into shared slices.
+                // The HC read output feeds the dense projections below.
+                for t in 0..tiles {
+                    let multi = self.multi.as_ref().expect("multi-tile buffers were checked");
+                    let in_view = matrix_rows(ctx, &multi.hidden[cur], t * ROWS, ROWS)?
+                        .reshape(vec![ROWS, 4, 2048])?;
+                    let mixed_view = matrix_rows(ctx, &multi.attn_mixed, t * ROWS, ROWS)?;
+                    let inj_view = matrix_rows(ctx, &multi.attn_inj, t * ROWS, ROWS)?;
+                    let layer = &mut self.layers[l];
+                    layer.retarget_input(in_view)?;
+                    layer.multi_read_attention_hc(ctx, mixed_view, inj_view)?;
+                }
+                // Phase B: one batched dense projection over all tiles. The
+                // plain bf16 cuBLAS GEMM is bitwise identical to the per-tile
+                // calls while reading each weight matrix once instead of 16x.
+                {
+                    let multi = self.multi.as_ref().expect("multi-tile buffers were checked");
+                    let layer = &self.layers[l];
+                    if layer.is_gdn() {
+                        let mut out = multi.proj_qkv.clone();
+                        layer.multi_project_gdn(ctx, &multi.attn_mixed, &mut out)?;
+                    } else {
+                        let mut q = multi.proj_qkv.clone();
+                        let mut k = multi.proj_key.clone();
+                        let mut v = multi.proj_val.clone();
+                        let mut indexer = multi.indexer_proj.clone();
+                        layer.multi_project_sparse(
+                            ctx,
+                            &multi.attn_mixed,
+                            &mut q,
+                            &mut k,
+                            &mut v,
+                            &mut indexer,
+                        )?;
+                    }
+                }
+                // Phase C: per-tile attention (reading the projected slices and
+                // the sequential GDN/KV state) and MoE input preparation.
+                for t in 0..tiles {
+                    let multi = self.multi.as_ref().expect("multi-tile buffers were checked");
+                    let in_view = matrix_rows(ctx, &multi.hidden[cur], t * ROWS, ROWS)?
+                        .reshape(vec![ROWS, 4, 2048])?;
+                    let after_view = matrix_rows(ctx, &multi.after_attn, t * ROWS, ROWS)?
+                        .reshape(vec![ROWS, 4, 2048])?;
+                    let position = matrix_rows(ctx, &multi.positions, t, 1)?.reshape(vec![1])?;
+                    copy_cuda_to_cuda(ctx, &position, &self.position)?;
+                    let layer = &mut self.layers[l];
+                    layer.retarget_input(in_view)?;
+                    layer.retarget_after_attention(after_view)?;
+                    let mixed_view = matrix_rows(ctx, &multi.attn_mixed, t * ROWS, ROWS)?;
+                    let inj_view = matrix_rows(ctx, &multi.attn_inj, t * ROWS, ROWS)?;
+                    layer.retarget_attention_views(mixed_view, inj_view)?;
+                    if layer.is_gdn() {
+                        let qkv_slice = matrix_rows(ctx, &multi.proj_qkv, t * ROWS, ROWS)?;
+                        layer.retarget_gdn_qkv(qkv_slice)?;
+                    } else {
+                        let q = matrix_rows(ctx, &multi.proj_qkv, t * ROWS, ROWS)?;
+                        let k = matrix_rows(ctx, &multi.proj_key, t * ROWS, ROWS)?;
+                        let v = matrix_rows(ctx, &multi.proj_val, t * ROWS, ROWS)?;
+                        layer.retarget_sparse_projections(q, k, v)?;
+                        let idx = matrix_rows(ctx, &multi.indexer_proj, t * ROWS, ROWS)?;
+                        layer.retarget_indexer_projection(idx)?;
+                    }
+                    let mixed_dst = matrix_rows(ctx, &multi.tile_input, t * ROWS, ROWS)?;
+                    layer.mlp_hc_buffers_mut().retarget_mixed(mixed_dst.clone())?;
+                    layer.moe_buffers_mut().retarget_input(mixed_dst)?;
+                    let inj_dst = matrix_rows(ctx, &multi.inj, t * ROWS, ROWS)?;
+                    layer
+                        .mlp_hc_buffers_mut()
+                        .retarget_injection_logits(inj_dst)?;
+                    let ids_dst = matrix_rows(ctx, &multi.tile_ids, t * ROWS, ROWS)?;
+                    let weight_dst = matrix_rows(ctx, &multi.tile_weights, t * ROWS, ROWS)?;
+                    layer
+                        .moe_buffers_mut()
+                        .retarget_route_outputs(ids_dst, weight_dst)?;
+                    let shared_dst = matrix_rows(ctx, &multi.tile_shared, t * ROWS, ROWS)?;
+                    let gate_dst = matrix_rows(ctx, &multi.tile_gate, t * ROWS, ROWS)?;
+                    layer
+                        .moe_buffers_mut()
+                        .retarget_shared(shared_dst, gate_dst)?;
+                    let indexer = source_indexer.as_deref().map(|w| (w, t * ROWS));
+                    layer.forward_attention_pre_moe(ctx, false, indexer)?;
+                    layer.moe_prepare_inputs(ctx)?;
+                    layer.moe_prepare_shared(ctx)?;
+                    layer.commit_final(ctx, false)?;
+                }
             }
             {
                 let multi = self.multi.as_ref().expect("multi-tile buffers were checked");
@@ -593,24 +729,41 @@ impl ModelPhase {
                 layer.moe_buffers_mut().retarget_routed(routed_src)?;
                 layer.retarget_output(out_view)?;
                 let inj_src = matrix_rows(ctx, &multi.inj, t * ROWS, ROWS)?;
-                copy_cuda_to_cuda(
-                    ctx,
-                    &inj_src,
-                    layer.mlp_hc_buffers().injection_logits_view(),
-                )?;
+                layer
+                    .mlp_hc_buffers_mut()
+                    .retarget_injection_logits(inj_src)?;
                 let shared_src = matrix_rows(ctx, &multi.tile_shared, t * ROWS, ROWS)?;
-                copy_cuda_to_cuda(ctx, &shared_src, &layer.moe_buffers().shared)?;
                 let gate_src = matrix_rows(ctx, &multi.tile_gate, t * ROWS, ROWS)?;
-                copy_cuda_to_cuda(ctx, &gate_src, &layer.moe_buffers().shared_gate)?;
+                layer
+                    .moe_buffers_mut()
+                    .retarget_shared(shared_src, gate_src)?;
                 layer.forward_post_moe(ctx)?;
             }
             cur = 1 - cur;
         }
-        for (layer, (input, after, output, routed)) in self.layers.iter_mut().zip(originals) {
-            layer.retarget_input(input)?;
-            layer.retarget_after_attention(after)?;
-            layer.retarget_output(output)?;
-            layer.moe_buffers_mut().retarget_routed(routed)?;
+        for (layer, saved) in self.layers.iter_mut().zip(originals) {
+            layer.retarget_input(saved.input)?;
+            layer.retarget_after_attention(saved.after)?;
+            layer.retarget_output(saved.output)?;
+            layer.moe_buffers_mut().retarget_routed(saved.routed)?;
+            layer.mlp_hc_buffers_mut().retarget_mixed(saved.mixed)?;
+            layer
+                .mlp_hc_buffers_mut()
+                .retarget_injection_logits(saved.inj)?;
+            layer.moe_buffers_mut().retarget_input(saved.moe_input)?;
+            layer
+                .moe_buffers_mut()
+                .retarget_route_outputs(saved.ids, saved.weights)?;
+            layer
+                .moe_buffers_mut()
+                .retarget_shared(saved.shared, saved.shared_gate)?;
+            layer.restore_multi_attention_views(
+                saved.attn_mixed,
+                saved.attn_inj,
+                saved.gdn_qkv,
+                saved.sparse_proj,
+                saved.indexer_proj,
+            )?;
             layer.set_norm_fusion_suppressed(false);
         }
         for t in 0..tiles {

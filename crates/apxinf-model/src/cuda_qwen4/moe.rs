@@ -109,6 +109,49 @@ impl MoeBuffers {
         self.routed = routed;
         Ok(())
     }
+    /// Point the routed MoE input at a multi-tile slice (host descriptor only).
+    pub(super) fn retarget_input(&mut self, input: Tensor) -> Result<()> {
+        if input.shape().dims() != self.input.shape().dims() || input.dtype() != self.input.dtype()
+        {
+            return Err(Error::Contract("retargeted MoE input shape/dtype mismatch"));
+        }
+        self.input = input;
+        Ok(())
+    }
+    /// Point the router outputs at multi-tile slices (host descriptor only).
+    pub(super) fn retarget_route_outputs(&mut self, ids: Tensor, weights: Tensor) -> Result<()> {
+        if ids.shape().dims() != self.expert_ids.shape().dims()
+            || ids.dtype() != self.expert_ids.dtype()
+            || weights.shape().dims() != self.expert_weights.shape().dims()
+            || weights.dtype() != self.expert_weights.dtype()
+        {
+            return Err(Error::Contract(
+                "retargeted MoE route outputs shape/dtype mismatch",
+            ));
+        }
+        self.expert_ids = ids;
+        self.expert_weights = weights;
+        Ok(())
+    }
+    /// Point the shared expert outputs at multi-tile slices (host descriptor only).
+    pub(super) fn retarget_shared(&mut self, shared: Tensor, shared_gate: Tensor) -> Result<()> {
+        if shared.shape().dims() != self.shared.shape().dims()
+            || shared.dtype() != self.shared.dtype()
+            || shared_gate.shape().dims() != self.shared_gate.shape().dims()
+            || shared_gate.dtype() != self.shared_gate.dtype()
+        {
+            return Err(Error::Contract(
+                "retargeted MoE shared outputs shape/dtype mismatch",
+            ));
+        }
+        let groups = shared_gate
+            .clone()
+            .reshape(vec![shared_gate.shape().dims()[0], 1, 1])?;
+        self.shared = shared;
+        self.shared_gate = shared_gate;
+        self.shared_gate_groups = groups;
+        Ok(())
+    }
     pub(super) fn diagnostic_tensors(&self) -> Vec<(&'static str, Tensor)> {
         vec![
             ("router_logits", self.logits.clone()),
